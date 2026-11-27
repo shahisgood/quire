@@ -139,6 +139,9 @@ struct RootView: View {
         .sheet(isPresented: $app.settingsOpen) {
             SettingsSheet()
                 .environment(menu)
+                // A sheet is a presentation of its own: told the scheme too, so picking light or
+                // dark in Appearance changes the sheet you're picking it in at once.
+                .preferredColorScheme(app.settings.ui.theme.colorScheme)
                 .presentationDragIndicator(.visible)
                 .presentationBackground(Color.qBase)
         }

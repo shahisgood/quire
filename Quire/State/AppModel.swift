@@ -192,6 +192,8 @@ final class AppModel {
 
     /// Opens a chat as the home screen, from anywhere: the menu, Chats, a search hit, a toast.
     func openChat(_ id: String, highlight: String? = nil) {
+        // Not one that's gone (deleted, or incognito and cleared), say from an old notification.
+        guard chat(id) != nil || sessions[id] != nil else { return }
         if let highlight { session(for: id)?.highlightId = highlight }
         home = .chat(id)
         path = []
@@ -274,7 +276,8 @@ final class AppModel {
         if inFront && !menuOpen && !settingsOpen { return }
         let name = title.count > 32 ? String(title.prefix(31)) + "…" : title
         Haptics.success()
-        toasts.show("Reply ready in “\(name)”", symbol: "text.bubble",
+        // An incognito chat has no name to give, and shouldn't be given one here.
+        toasts.show(incognito ? "Reply ready in your incognito chat" : "Reply ready in “\(name)”", symbol: "text.bubble",
                     action: (label: "Open", run: { [weak self] in self?.openChat(chatId) }), tapRunsAction: true)
     }
 

@@ -265,6 +265,7 @@ struct SideMenu: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
             .accessibilityHint("Hold for a page of settings")
+            .contentShape(.contextMenuPreview, .circle)
             // Hold for a page of it straight away.
             .contextMenu {
                 settingsShortcut("Models", "cpu", .section(.generation))
