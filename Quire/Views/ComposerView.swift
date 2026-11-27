@@ -227,7 +227,7 @@ struct ComposerView: View {
 
     private var placeholder: String {
         if session.quote != nil { return "Ask about this…" }
-        if !session.chat.memoryEnabled { return "Incognito message" }
+        if session.chat.isIncognito { return "Incognito message" }
         return session.path.isEmpty ? "Ask anything" : "Reply…"
     }
 

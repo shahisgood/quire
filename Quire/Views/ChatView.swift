@@ -301,13 +301,23 @@ struct ChatView: View {
         if atHome {
             ToolbarItem(placement: .topBarLeading) { MenuButton() }
         }
-        if session.path.isEmpty {
+        if session.path.isEmpty && !session.persisted {
             ToolbarItem(placement: .topBarTrailing) {
                 IncognitoToggle(session: session)
             }
         } else {
+            // Under way off the record: said, quietly, where a title would go.
+            if session.chat.isIncognito {
+                ToolbarItem(placement: .principal) {
+                    Label("Incognito", systemImage: "eye.slash")
+                        .labelStyle(.titleAndIcon)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.qInk2)
+                        .accessibilityLabel("Incognito chat. It isn't saved, and goes once you leave it")
+                }
+            }
             // How full the context is, in a circle of its own beside the new-chat button.
-            if app.settings.ui.showContext {
+            if app.settings.ui.showContext && !session.path.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     ContextRingButton(session: session) { panels.toggle(.context) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.context] = $0 }
@@ -430,16 +440,16 @@ private final class ScrollTracker {
 
 // MARK: - Top bar
 
-/// Before anything is said: make this chat incognito (nothing read from or written to memory), or
-/// not. The eye fills in with the accent while it's on.
+/// Before anything is said: make this chat incognito (never saved or named, nothing read from or
+/// written to memory, gone once you leave it), or not. The eye fills in with the accent while it's on.
 private struct IncognitoToggle: View {
     let session: ChatSession
 
     var body: some View {
-        let on = !session.chat.memoryEnabled
+        let on = session.chat.isIncognito
         Button {
             Haptics.selection()
-            withAnimation(Motion.standard) { session.setMemoryEnabled(on) }
+            withAnimation(Motion.standard) { session.setIncognito(!on) }
         } label: {
             Image(systemName: on ? "eye.slash.fill" : "eye.slash")
                 .foregroundStyle(on ? Color.qAccent : Color.qInk)
@@ -447,7 +457,7 @@ private struct IncognitoToggle: View {
         }
         .accessibilityLabel("Incognito")
         .accessibilityValue(on ? "On" : "Off")
-        .accessibilityHint(on ? "This chat won't use or add to memory" : "Keep this chat out of memory")
+        .accessibilityHint(on ? "Back to a chat that's saved" : "A chat that isn't saved, named or remembered, and goes once you leave it")
     }
 }
 
@@ -485,7 +495,7 @@ private struct EmptyChatView: View {
                 content(compact: true)
             }
             .padding(.horizontal, Space.xxl)
-            .animation(Motion.standard, value: session.chat.memoryEnabled)
+            .animation(Motion.standard, value: session.chat.isIncognito)
             .onAppear { shown = true }
         }
     }
@@ -544,7 +554,7 @@ private struct EmptyChatView: View {
 
     private var greeting: String {
         if let egg { return egg }
-        guard session.chat.memoryEnabled else { return "Off the record." }
+        guard !session.chat.isIncognito else { return "Off the record." }
         // Shared by every new chat until the app comes back from the background or the hour turns.
         let hour = Calendar.current.component(.hour, from: Date())
         return Greeting.line(seed: "\(app.greetingSeed)-\(hour)", returning: app.chats.contains { $0.id != session.chat.id })
@@ -565,7 +575,7 @@ private struct EmptyChatView: View {
     }
 
     private var note: String? {
-        session.chat.memoryEnabled ? nil : "Nothing in this chat is remembered."
+        session.chat.isIncognito ? "Not saved, named or remembered. Gone once you leave." : nil
     }
 
     /// The project and persona this chat starts with. Either opens chat settings, where both change.

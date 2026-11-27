@@ -107,8 +107,10 @@ struct SideMenu: View {
             .accessibilityLabel("Search chats")
             .accessibilityHint("Or pull down at the top of the menu")
         }
+        // The height of the chat's own bar, from the same top, so the name and the search sit
+        // level with the bar's buttons on the page beside them.
+        .frame(height: 44)
         .padding(.horizontal, Space.xl)
-        .padding(.top, Space.s)
         .padding(.bottom, Space.m)
         .background {
             // Under the blur, a fade into the menu's colour, so the name always stands clear.
@@ -237,6 +239,15 @@ struct SideMenu: View {
 
     // MARK: Foot
 
+    private func settingsShortcut(_ title: String, _ symbol: String, _ route: Route) -> some View {
+        Button {
+            app.openSettings()
+            app.push(route)
+        } label: {
+            Label(title, systemImage: symbol)
+        }
+    }
+
     /// Settings and a new chat, in glass, over a fade so the list goes under them.
     private var footer: some View {
         HStack(spacing: Space.m) {
@@ -253,6 +264,17 @@ struct SideMenu: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
+            .accessibilityHint("Hold for a page of settings")
+            // Hold for a page of it straight away.
+            .contextMenu {
+                settingsShortcut("Models", "cpu", .section(.generation))
+                settingsShortcut("Memory", "brain", .section(.memory))
+                settingsShortcut("Appearance", "paintbrush", .section(.appearance))
+                settingsShortcut("Data & backup", "externaldrive", .section(.data))
+                if app.settings.ui.showCosts {
+                    settingsShortcut("Spending", "chart.bar", .spending)
+                }
+            }
             Spacer(minLength: 0)
             NewChatButton(capsule: true)
         }
@@ -401,9 +423,7 @@ private struct RecentRow: View {
         } label: {
             HStack(spacing: Space.l) {
                 Group {
-                    if !chat.memoryEnabled {
-                        Image(systemName: "eye.slash")
-                    } else if let project {
+                    if let project {
                         Image(systemName: project.symbolName)
                             .foregroundStyle(project.tintColor)
                     } else {

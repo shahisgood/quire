@@ -540,7 +540,6 @@ struct ChatRow: View {
         if !chat.modelId.isEmpty && chat.modelId != usual {
             tags.append(ChatTag(id: "model", label: app.modelName(chat.modelId)))
         }
-        if !chat.memoryEnabled { tags.append(ChatTag(id: "incognito", symbol: "eye.slash", label: "Incognito")) }
         return tags
     }
 }

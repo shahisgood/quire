@@ -43,22 +43,12 @@ struct QuireApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawer = SettingsDrawer()
+    @Environment(\.scenePhase) private var phase
     @State private var menu = MenuDrawer()
     /// What was on screen, kept by iOS with the scene (see `AppModel.screen`).
     @SceneStorage("quire.screen") private var savedScreen = ""
     /// Launch has put you somewhere. Until then a plain page covers the stack.
     @State private var landed = false
-
-    /// 0 with settings closed, 1 with it covering everything; follows the finger mid-swipe.
-    private var reveal: CGFloat {
-        let w = max(drawer.width, 1)
-        let r: CGFloat
-        if app.settingsOpen { r = 1 + drawer.closing / w }
-        else if let opening = drawer.opening { r = opening / w }
-        else { r = 0 }
-        return min(1, max(0, r))
-    }
 
     /// 0 with the menu away, 1 with it open; follows the finger mid-swipe, either way, and goes
     /// a little past 1 while it's pulled further than it opens.
@@ -77,19 +67,6 @@ struct RootView: View {
     /// The menu is on screen while open, and while it's being pulled in.
     private var menuShown: Bool { app.menuOpen || menu.opening != nil }
 
-    /// Settings is on screen while open, and while it's being pulled in over the chats.
-    private var settingsShown: Bool { app.settingsOpen || drawer.opening != nil }
-
-    private var settingsOffset: CGFloat {
-        app.settingsOpen ? drawer.closing : (drawer.opening ?? 0) - drawer.width
-    }
-
-    /// Read as the new value lands: arriving uses `drawerIn`, leaving the quicker `drawerOut`.
-    private var layerAnimation: Animation {
-        if reduceMotion { return .easeInOut(duration: 0.2) }
-        return app.settingsOpen ? Motion.drawerIn : Motion.drawerOut
-    }
-
     private var menuAnimation: Animation {
         if reduceMotion { return .easeInOut(duration: 0.2) }
         return app.menuOpen ? Motion.drawerIn : Motion.drawerOut
@@ -97,89 +74,85 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var app = app
-        ZStack {
-            // The menu lies under the home screen, which slides aside to show it; it comes from a
-            // little way off as it does, so the two read as layers, not one sheet moving.
-            ZStack(alignment: .leading) {
-                // The menu's own colour behind it all, so the stretch past open shows no seam.
-                Color.qMenu
-                    .ignoresSafeArea()
-                    .accessibilityHidden(true)
-                SideMenu(width: menu.width)
-                    .offset(x: reduceMotion ? 0 : (menuTravel - 1) * menu.width * 0.25)
-                    .opacity(reduceMotion ? Double(menuReveal) : 1)
-                    .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
-                                          ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
-                    .allowsHitTesting(app.menuOpen)
-                    .accessibilityHidden(!app.menuOpen)
-                    .accessibilityAction(.escape) { app.closeMenu() }
+        // The menu lies under the home screen, which slides aside to show it; it comes from a
+        // little way off as it does, so the two read as layers, not one sheet moving.
+        ZStack(alignment: .leading) {
+            // The menu's own colour behind it all, so the stretch past open shows no seam.
+            Color.qMenu
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            SideMenu(width: menu.width)
+                .offset(x: reduceMotion ? 0 : (menuTravel - 1) * menu.width * 0.25)
+                .opacity(reduceMotion ? Double(menuReveal) : 1)
+                .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
+                                      ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
+                .allowsHitTesting(app.menuOpen)
+                .accessibilityHidden(!app.menuOpen)
+                .accessibilityAction(.escape) { app.closeMenu() }
 
-                NavigationStack(path: $app.path) {
-                    HomeView()
-                        .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.path) }
-                }
-                .background(Color.qBase.ignoresSafeArea())
-                .allowsHitTesting(!app.menuOpen)
-                .overlay {
-                    // Fades as the menu comes in, toward its own page rather than toward black, so
-                    // what's on it recedes while the page itself stays lighter than the menu, the
-                    // thing in front. Open, a tap or a swipe back on what's left of it closes the menu.
-                    ZStack {
-                        Color.qBase.opacity(0.42 * Double(menuReveal))
-                            .ignoresSafeArea()
-                            .allowsHitTesting(false)
-                        if app.menuOpen {
-                            Color.clear
-                                .contentShape(.rect)
-                                .ignoresSafeArea()
-                                .onTapGesture {
-                                    Haptics.selection()
-                                    app.closeMenu()
-                                }
-                                .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
-                                                      ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
-                                .accessibilityElement()
-                                .accessibilityLabel("Close menu")
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction { app.closeMenu() }
-                        }
-                    }
-                }
-                .overlay {
-                    // Aside, the page becomes a sheet laid over the menu: its corners round as it
-                    // goes, and a hairline traces its edge.
-                    PanelEdge(reveal: menuReveal)
+            NavigationStack(path: $app.path) {
+                HomeView()
+                    .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.path) }
+            }
+            .background(Color.qBase.ignoresSafeArea())
+            .allowsHitTesting(!app.menuOpen)
+            .overlay {
+                // Fades as the menu comes in, toward its own page rather than toward black, so
+                // what's on it recedes while the page itself stays lighter than the menu, the
+                // thing in front. Open, a tap or a swipe back on what's left of it closes the menu.
+                ZStack {
+                    Color.qBase.opacity(0.42 * Double(menuReveal))
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    if app.menuOpen {
+                        Color.clear
+                            .contentShape(.rect)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                Haptics.selection()
+                                app.closeMenu()
+                            }
+                            .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
+                                                  ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
+                            .accessibilityElement()
+                            .accessibilityLabel("Close menu")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { app.closeMenu() }
+                    }
                 }
-                .offset(x: menuTravel * menu.width)
-                .accessibilityHidden(app.menuOpen)
             }
-            // A push in mirror image: everything gives way a little in the direction settings
-            // travels, and dims, so the two layers read as side by side.
-            .offset(x: reduceMotion ? 0 : reveal * drawer.width * 0.3)
             .overlay {
-                Color.black.opacity(reduceMotion ? 0 : 0.12 * Double(reveal))
+                // Aside, the page becomes a sheet laid over the menu: its corners round as it
+                // goes, and a hairline traces its edge.
+                PanelEdge(reveal: menuReveal)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .allowsHitTesting(!app.settingsOpen)
-            .accessibilityHidden(app.settingsOpen)
-
-            if settingsShown {
-                SettingsLayer()
-                    .offset(x: settingsOffset)
-                    .transition(reduceMotion ? .opacity : .move(edge: .leading))
-                    .zIndex(1)
+            .offset(x: menuTravel * menu.width)
+            .accessibilityHidden(app.menuOpen)
+        }
+        .environment(menu)
+        .animation(menuAnimation, value: app.menuOpen)
+        // Settings rises from the foot of the menu, where its gear is, as a sheet: swipe it down,
+        // or tap its ✕, and it goes back down onto the menu it came from.
+        .sheet(isPresented: $app.settingsOpen) {
+            SettingsSheet()
+                .environment(menu)
+                .presentationDragIndicator(.visible)
+                .presentationBackground(Color.qBase)
+        }
+        // An incognito chat leaves no trace once you've left it, whichever way you went.
+        .onChange(of: app.home) { app.clearIncognito() }
+        .onChange(of: app.path) { app.clearIncognito() }
+        // Nor in the app switcher: with one in front, Quire shows a plain page there instead.
+        .overlay {
+            if phase != .active && app.incognitoInFront {
+                IncognitoCover()
+                    .transition(.opacity)
             }
         }
-        .environment(drawer)
-        .environment(menu)
-        .animation(layerAnimation, value: app.settingsOpen)
-        .animation(menuAnimation, value: app.menuOpen)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
-            drawer.width = w
             // About three quarters of the screen, as Claude's is, leaving a good strip of the
             // chat beside it to tap or swipe back on.
             menu.width = min((w * 0.75).rounded(), 336)
@@ -247,15 +220,16 @@ private struct PanelEdge: View {
     /// About the curve of an iPhone's own screen corners.
     private static let radius: CGFloat = 44
 
+    // Always drawn, never added or taken away: something taken away while the page slides back
+    // fades where it last stood, leaving a ghost of the edge over the chat. At rest it's simply
+    // nothing (no radius, no line).
     var body: some View {
-        if reveal > 0.001 {
-            let r = Self.radius * min(1, reveal * 1.6)
-            ZStack {
-                CornerFill(radius: r)
-                    .fill(Color.qMenu, style: FillStyle(eoFill: true))
-                RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .strokeBorder(Color.qInk.opacity(0.1 * Double(reveal)), lineWidth: 1 / displayScale)
-            }
+        let r = Self.radius * min(1, reveal * 1.6)
+        ZStack {
+            CornerFill(radius: r)
+                .fill(Color.qMenu, style: FillStyle(eoFill: true))
+            RoundedRectangle(cornerRadius: r, style: .continuous)
+                .strokeBorder(Color.qInk.opacity(0.1 * Double(reveal)), lineWidth: 1 / displayScale)
         }
     }
 }
@@ -308,12 +282,11 @@ struct HomeView: View {
     }
 }
 
-/// Settings with its own stack, shown over everything (it opens from the menu, and closes back
-/// onto it). Its top level goes the way it came, toward the leading edge: with the back button, or
-/// a right-to-left swipe from anywhere on it (deeper pages keep the system's back swipe instead).
-private struct SettingsLayer: View {
+/// Settings with its own stack, in a sheet over everything: it rises from the menu's gear and goes
+/// back down onto the menu, by its ✕ or a swipe down. Deeper pages go back with the system's swipe,
+/// felt as it goes through.
+private struct SettingsSheet: View {
     @Environment(AppModel.self) private var app
-    @Environment(SettingsDrawer.self) private var drawer
 
     var body: some View {
         @Bindable var app = app
@@ -321,28 +294,35 @@ private struct SettingsLayer: View {
             SettingsView()
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { app.closeSettings() } label: { Image(systemName: "chevron.backward") }
+                        Button {
+                            Haptics.selection()
+                            app.closeSettings()
+                        } label: { Image(systemName: "xmark") }
                             .accessibilityLabel("Close settings")
                     }
                 }
                 .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.settingsPath) }
-                .background {
-                    StackSwipes(pull: .init(direction: -1,
-                                            allowed: { [app] in app.settingsOpen && app.settingsPath.isEmpty },
-                                            changed: { [drawer] in drawer.pushChanged($0) },
-                                            ended: { [drawer, app] in drawer.pushEnded($0, velocity: $1, app: app) }))
-                }
+                .background { StackSwipes() }
         }
         .background(Color.qBase.ignoresSafeArea())
-        .overlay(alignment: .trailing) {
-            // Soft edge shadow, seen only while the layer is moving.
-            LinearGradient(colors: [.black.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 14)
-                .offset(x: 14)
-                .allowsHitTesting(false)
-                .ignoresSafeArea()
+    }
+}
+
+/// What the app switcher shows of Quire while an incognito chat is in front: the page, the eye and
+/// a word, and nothing of the chat.
+private struct IncognitoCover: View {
+    var body: some View {
+        ZStack {
+            Color.qBase.ignoresSafeArea()
+            VStack(spacing: Space.m) {
+                Image(systemName: "eye.slash")
+                    .font(.system(size: 30, weight: .regular))
+                Text("Incognito")
+                    .font(.headline)
+            }
+            .foregroundStyle(Color.qInk2)
         }
-        .accessibilityAction(.escape) { app.closeSettings() }
+        .accessibilityHidden(true)
     }
 }
 

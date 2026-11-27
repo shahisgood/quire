@@ -226,8 +226,9 @@ final class ChatSession {
         app.upsertChat(chat)
     }
 
+    /// The one place a chat becomes saved. Never an incognito one: it stays in this session alone.
     private func ensurePersisted() {
-        guard !persisted else { return }
+        guard !persisted, !chat.isIncognito else { return }
         persisted = true
         app.settings.lastChatId = chat.id
     }
@@ -292,8 +293,17 @@ final class ChatSession {
     }
 
     func setMemoryEnabled(_ on: Bool) {
+        guard !chat.isIncognito else { return }
         chat.memoryEnabled = on
         saveChat()
+    }
+
+    /// Before anything is said, and only then: off the record, or back on it. Incognito takes
+    /// memory with it; back on, the chat uses memory as Settings says.
+    func setIncognito(_ on: Bool) {
+        guard !persisted, messages.isEmpty else { return }
+        chat.incognito = on ? true : nil
+        chat.memoryEnabled = !on
     }
 
     func setOverrides(_ o: GenerationSettings) {
@@ -649,7 +659,7 @@ final class ChatSession {
         // `BackgroundReplies`). Without one, a reply still gets the ~30 seconds iOS allows after
         // backgrounding; if those run out, the stream is cancelled and the partial reply kept.
         stoppedFromCard = false
-        let run = BackgroundReplies.shared.begin(chat: chat.memoryEnabled ? chat.title : nil, model: app.modelName(modelId)) { [weak self] in
+        let run = BackgroundReplies.shared.begin(chat: chat.isIncognito ? nil : chat.title, model: app.modelName(modelId)) { [weak self] in
             self?.stoppedFromCard = true
             self?.task?.cancel()
         }
@@ -866,7 +876,8 @@ final class ChatSession {
         app.applyCostDelta(chatId: chat.id, delta: (usage.costUsd ?? 0) - prev)
     }
 
-    private var titleMode: ChatTitleMode { app.settings.chatTitles ?? .smart }
+    /// An incognito chat is never named, by the titles model or from its opening line.
+    private var titleMode: ChatTitleMode { chat.isIncognito ? .off : (app.settings.chatTitles ?? .smart) }
 
     /// What a chat is called before (or instead of) a smart title: its opening message, or the name
     /// of what was attached when there were no words.
@@ -916,7 +927,7 @@ final class ChatSession {
     /// answer isn't spent on thinking. Never touches a chat you've renamed; if every attempt fails,
     /// the opening line stays, and it tries again next time.
     private func smartTitle() async {
-        guard titleMode == .smart, !titling, hasPlaceholderTitle, let opening = openingExchange else { return }
+        guard !chat.isIncognito, titleMode == .smart, !titling, hasPlaceholderTitle, let opening = openingExchange else { return }
         titling = true
         defer { titling = false }
         let userText = opening.user.content.isEmpty

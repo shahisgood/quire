@@ -257,14 +257,16 @@ final class AppModel {
         // Unless it's the chat in front (under the menu or settings or not, it's what you come back
         // to), its row shows a dot until you open it. Marking the one in front would leave a dot
         // nothing clears, since closing the menu doesn't bring the chat back on screen anew.
+        let incognito = sessions[chatId]?.chat.isIncognito == true
+        // A chat that's gone (deleted, or incognito and cleared) has nothing to announce.
+        guard incognito || chat(chatId) != nil else { return }
         let inFront = chatInFront == chatId
-        if !inFront { patchChat(chatId) { $0.unread = true } }
+        if !inFront && !incognito { patchChat(chatId) { $0.unread = true } }
         // Away from Quire: a notification, if you asked for one, whichever chat it was.
         guard UIApplication.shared.applicationState == .active else {
             if settings.ui.notifyReplies {
                 // An incognito chat says only that a reply is ready, never what it's about.
-                let open = chat(chatId)?.memoryEnabled != false
-                ReplyNotices.post(chatId: chatId, title: open ? title : "", body: open ? preview : "")
+                ReplyNotices.post(chatId: chatId, title: incognito ? "" : title, body: incognito ? "" : preview)
             }
             return
         }
@@ -274,6 +276,33 @@ final class AppModel {
         Haptics.success()
         toasts.show("Reply ready in “\(name)”", symbol: "text.bubble",
                     action: (label: "Open", run: { [weak self] in self?.openChat(chatId) }), tapRunsAction: true)
+    }
+
+    /// The chat in front is an incognito one.
+    var incognitoInFront: Bool {
+        guard let id = chatInFront else { return false }
+        return sessions[id]?.chat.isIncognito == true
+    }
+
+    /// An incognito chat lasts only while it's in front: once you've left it, by any way at all (a
+    /// new chat, another one, a place in the menu, back from a project), it's stopped and let go,
+    /// with nothing of it written anywhere. Called whenever what's in front changes.
+    func clearIncognito() {
+        var kept = Set(path.compactMap { route -> String? in
+            if case .chat(let id) = route { return id }
+            return nil
+        })
+        if case .chat(let id) = home { kept.insert(id) }
+        let gone = sessions.filter { $0.value.chat.isIncognito && !kept.contains($0.key) }
+        guard !gone.isEmpty else { return }
+        var said = false
+        for (id, s) in gone {
+            if !s.messages.isEmpty { said = true }
+            s.markDeleted()
+            sessions[id] = nil
+        }
+        generationChanged()
+        if said { toasts.show("Incognito chat cleared", symbol: "eye.slash") }
     }
 
     func markRead(_ id: String) {
@@ -297,8 +326,11 @@ final class AppModel {
     func newChat(persona: Preset? = nil, incognito: Bool = false, modelId: String? = nil, projectId: String? = nil) -> ChatSession {
         evictIdleSessions(keeping: nil)
         let project = self.project(projectId)
+        // Memory on unless it's incognito: whether memory is used at all is Settings' to say, so
+        // with Memory off there these are ordinary chats, and they join in if it's turned on.
         var chat = Chat(modelId: modelId ?? persona?.modelId ?? project?.modelId ?? settings.defaultModelId,
-                        memoryEnabled: !incognito && settings.memory.enabled)
+                        memoryEnabled: !incognito)
+        if incognito { chat.incognito = true }
         chat.systemPromptId = persona?.id
         chat.folderId = project?.id
         let s = ChatSession(app: self, chat: chat, persisted: false)
@@ -306,8 +338,10 @@ final class AppModel {
         return s
     }
 
+    /// Lets go of chats not being looked at. Not an incognito one: it lives only in its session, so
+    /// it goes when it's cleared (see `clearIncognito`), stopped and with a word, never quietly.
     private func evictIdleSessions(keeping id: String?) {
-        for (k, s) in sessions where k != id && !s.generating {
+        for (k, s) in sessions where k != id && !s.generating && !s.chat.isIncognito {
             s.flushDraft()
             sessions[k] = nil
         }
@@ -325,8 +359,9 @@ final class AppModel {
 
     // MARK: Chats
 
-    /// Insert or replace a chat in the list and persist it.
+    /// Insert or replace a chat in the list and persist it. Never an incognito one.
     func upsertChat(_ chat: Chat) {
+        guard !chat.isIncognito else { return }
         if let i = chats.firstIndex(where: { $0.id == chat.id }) { chats[i] = chat } else { chats.append(chat) }
         chats.sort { $0.updatedAt > $1.updatedAt }
         store.saveChats(chats)
@@ -371,6 +406,7 @@ final class AppModel {
 
     /// Add a complete chat (from duplicate or branch) and its messages.
     func insertChat(_ chat: Chat, messages: [Message]) {
+        guard !chat.isIncognito else { return }
         store.saveMessages(chat.id, messages)
         upsertChat(chat)
     }
@@ -564,7 +600,14 @@ final class AppModel {
     func applyCostDelta(chatId: String, delta: Double, countMessage: Bool = false) {
         guard delta.isFinite, delta != 0 || countMessage else { return }
         if delta != 0 {
-            patchChat(chatId) { $0.totalCostUsd = max(0, $0.totalCostUsd + delta) }
+            if chat(chatId) != nil {
+                patchChat(chatId) { $0.totalCostUsd = max(0, $0.totalCostUsd + delta) }
+            } else if let s = sessions[chatId], s.chat.isIncognito {
+                // An incognito chat isn't in the list: its running total is kept on its session.
+                var c = s.chat
+                c.totalCostUsd = max(0, c.totalCostUsd + delta)
+                s.chatDidChangeExternally(c)
+            }
         }
         let day = dayKey()
         if let i = costs.firstIndex(where: { $0.day == day }) {

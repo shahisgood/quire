@@ -49,6 +49,11 @@ nonisolated struct Chat: Codable, Identifiable, Hashable, Sendable {
     /// The titles model has named this chat (or answered and had nothing better than its opening
     /// line), so it's never asked again.
     var titled: Bool?
+    /// Off the record: never written to this iPhone, never named, never reading or adding to memory,
+    /// and gone once you leave it. Never read back from disk either, so nothing saved can claim it.
+    var incognito: Bool? = nil
+
+    var isIncognito: Bool { incognito == true }
 
     init(id: String = newID(), modelId: String, memoryEnabled: Bool) {
         let now = nowMs()

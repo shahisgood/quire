@@ -96,8 +96,11 @@ struct UserMessageView: View {
         Button { actions.selectText(message) } label: { Label("Select text", systemImage: "selection.pin.in.out") }
         Button { actions.edit(message) } label: { Label("Edit and resend", systemImage: "pencil") }
             .disabled(session.generating)
-        Button { actions.branch(message) } label: { Label("Branch into a new chat", systemImage: "arrow.triangle.branch") }
-            .disabled(!session.persisted)
+        // An incognito chat is never saved, so it can't be copied into one that is.
+        if !session.chat.isIncognito {
+            Button { actions.branch(message) } label: { Label("Branch into a new chat", systemImage: "arrow.triangle.branch") }
+                .disabled(!session.persisted)
+        }
         Divider()
         Button(role: .danger) { actions.delete(message) } label: { Label("Delete from here", systemImage: "trash") }
             .disabled(session.generating)
@@ -500,10 +503,12 @@ private struct ReplyMenuItems: View {
                 Button { session.continueReply(message.id) } label: { Label("Continue", systemImage: "text.append") }
                     .disabled(session.generating)
             }
-            Button { actions.branch(message) } label: { Label("Branch into a new chat", systemImage: "arrow.triangle.branch") }
-                .disabled(!session.persisted)
-            Button(action: actions.exportPDF) { Label("Export as PDF", systemImage: "doc.richtext") }
-                .disabled(!session.persisted)
+            if !session.chat.isIncognito {
+                Button { actions.branch(message) } label: { Label("Branch into a new chat", systemImage: "arrow.triangle.branch") }
+                    .disabled(!session.persisted)
+                Button(action: actions.exportPDF) { Label("Export as PDF", systemImage: "doc.richtext") }
+                    .disabled(!session.persisted)
+            }
             Button(action: actions.shareThread) { Label("Share as Markdown", systemImage: "square.and.arrow.up") }
         }
         Section {

@@ -185,10 +185,7 @@ struct HistoryRow: View {
         let unread = chat.unread == true
         HStack(alignment: .center, spacing: Space.l) {
             Group {
-                if !chat.memoryEnabled {
-                    Image(systemName: "eye.slash")
-                        .foregroundStyle(Color.qInk2)
-                } else if let project {
+                if let project {
                     Image(systemName: project.symbolName)
                         .foregroundStyle(project.tintColor)
                 } else {
@@ -233,8 +230,8 @@ struct HistoryRow: View {
         .animation(Motion.quick, value: writing)
         .animation(Motion.bouncy, value: unread)
         .accessibilityElement(children: .combine)
-        .accessibilityValue([unread ? "New reply" : nil, chat.pinned ? "Pinned" : nil, project.map { "In \($0.name)" },
-                             chat.memoryEnabled ? nil : "Incognito"].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([unread ? "New reply" : nil, chat.pinned ? "Pinned" : nil, project.map { "In \($0.name)" }]
+            .compactMap { $0 }.joined(separator: ", "))
     }
 
     /// "3 hours ago", "Yesterday", "Last month".

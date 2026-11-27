@@ -44,12 +44,13 @@ struct ChatSettingsSheet: View {
                         LinkRow(title: "Project", value: projectDetail)
                     }
                     .buttonStyle(.row)
-                    SettingRow("Memory", detail: session.chat.memoryEnabled ? "Reads and writes remembered facts" : "Incognito: neither reads nor writes") {
-                        Toggle("Memory", isOn: Binding(get: { session.chat.memoryEnabled }, set: { session.setMemoryEnabled($0) }))
+                    SettingRow("Memory", detail: memoryDetail) {
+                        Toggle("Memory", isOn: Binding(get: { session.chat.memoryEnabled && !session.chat.isIncognito },
+                                                       set: { session.setMemoryEnabled($0) }))
                             .labelsHidden()
                     }
-                    .disabled(!app.settings.memory.enabled)
-                    .opacity(app.settings.memory.enabled ? 1 : 0.5)
+                    .disabled(!memoryChangeable)
+                    .opacity(memoryChangeable ? 1 : 0.5)
                 }
 
                 ParamsEditor(model: session.model,
@@ -125,6 +126,15 @@ struct ChatSettingsSheet: View {
         if let p = session.project, p.hasInstructions { lines.append("“\(p.name)” instructions are added after the system prompt.") }
         if !app.settings.memory.enabled { lines.append("Memory is off for the whole app in Settings → Memory.") }
         return lines.isEmpty ? nil : Text(lines.joined(separator: " "))
+    }
+
+    /// The chat's own say over memory: only with Memory on in Settings, and never incognito.
+    private var memoryChangeable: Bool { app.settings.memory.enabled && !session.chat.isIncognito }
+
+    private var memoryDetail: String {
+        if session.chat.isIncognito { return "Incognito: nothing read, written or kept" }
+        if !app.settings.memory.enabled { return "Memory is off in Settings" }
+        return session.chat.memoryEnabled ? "Reads and writes remembered facts" : "This chat neither reads nor writes"
     }
 
     private var projectDetail: String {
