@@ -37,6 +37,8 @@ struct SettingsGroup<Content: View>: View {
     var label: String? = nil
     var detail: String? = nil
     var footer: Text? = nil
+    /// How far in the hairlines between rows start: past a row's symbol, to its words.
+    var inset: CGFloat = 0
     @ViewBuilder var content: Content
     @Environment(\.displayScale) private var displayScale
 
@@ -54,7 +56,7 @@ struct SettingsGroup<Content: View>: View {
                             .contentTransition(.opacity)
                     }
                 }
-                .padding(.horizontal, Space.xs)
+                .padding(.horizontal, Space.l)
             }
             Group(subviews: content) { rows in
                 VStack(spacing: 0) {
@@ -63,22 +65,37 @@ struct SettingsGroup<Content: View>: View {
                             Rectangle()
                                 .fill(Color.qRule)
                                 .frame(height: 1 / displayScale)
+                                .padding(.leading, inset)
                         }
                         row
                     }
                 }
             }
             .padding(.horizontal, Space.l)
-            .card(radius: Radius.l)
+            .settingsCard()
             if let footer {
                 footer
                     .font(.footnote)
                     .foregroundStyle(Color.qInk2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Space.xs)
+                    .padding(.horizontal, Space.l)
                     .contentTransition(.opacity)
             }
         }
+    }
+}
+
+// MARK: - Card
+
+extension View {
+    /// A card on a settings page, after Claude's: a rounder surface a step lighter than the page,
+    /// with no outline. Only under Pitch, where card and page all but meet, a hairline marks it.
+    func settingsCard() -> some View {
+        background(Color.qRaised, in: .rect(cornerRadius: Radius.panel, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
+                    .strokeBorder(Color.tone(.clear, mono: Color.qRule), lineWidth: 1)
+            }
     }
 }
 

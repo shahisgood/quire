@@ -3,63 +3,115 @@ import UIKit
 import Charts
 import UniformTypeIdentifiers
 
-/// Settings home: account and spending up top, then the sections, each with a one-line summary
-/// so you can see the state of things without opening anything. Laid out like every page under it:
-/// cards of rows under small labels, with the title kept small in the bar.
+/// Settings home, in Claude's manner: groups of plain rows under quiet labels, each a line symbol,
+/// its name, how it stands and a chevron. Your key leads, with its credit; spending, when costs
+/// are shown, is a row like the rest, into a page of its own, rather than a chart always open here.
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
+    /// The rows' hairlines start at their words, past the symbol.
+    @ScaledMetric(relativeTo: .body) private var inset: CGFloat = SettingsLink.symbolBox + Space.l
 
     var body: some View {
         SettingsPage(title: "Settings") {
-            AccountCard()
-                .padding(.horizontal, Space.l)
-                .padding(.vertical, Space.s)
-                .card(radius: Radius.l)
-
-            if app.settings.ui.showCosts {
-                SettingsGroup(label: "Spending") {
-                    SpendingCard()
-                    link(Route.spending, "Breakdown", "chart.bar.xaxis", .qTileBlue, "By model, tokens and chat")
+            SettingsGroup(label: "Account", inset: inset) {
+                // Not connected, the card itself is the way to Connection.
+                AccountCard()
+                if app.apiKey != nil {
+                    link(.section(.connection), "Connection", "key", connectionDetail)
+                }
+                if app.settings.ui.showCosts {
+                    link(.spending, "Spending", "chart.bar", "\(Fmt.usd(app.todayCost)) today")
                 }
             }
 
-            SettingsGroup {
-                link(.section(.generation), "Models", "cpu", .qTileBlue, app.modelName(app.settings.defaultModelId))
-                link(.section(.prompts), "Personas", "person.crop.rectangle.stack", .qTileViolet,
-                     app.presets.isEmpty ? "No personas" : "\(app.presets.count) persona\(app.presets.count == 1 ? "" : "s")")
-                link(.section(.memory), "Memory", "brain", .qTileTeal,
-                     app.settings.memory.enabled ? "\(app.memory.count) facts · on" : "Off")
-                link(.section(.appearance), "Appearance", "textformat", .qTileAmber,
-                     "\(app.settings.ui.colorTheme.name) · \(app.settings.ui.theme.label) · \(app.settings.ui.titleFace.name)")
+            SettingsGroup(label: "Chats", inset: inset) {
+                link(.section(.generation), "Models", "cpu", app.modelName(app.settings.defaultModelId))
+                link(.section(.prompts), "Personas", "person.crop.rectangle.stack",
+                     app.presets.isEmpty ? "None" : app.presets.count.formatted())
+                link(.section(.memory), "Memory", "brain",
+                     app.settings.memory.enabled ? "\(app.memory.count) fact\(app.memory.count == 1 ? "" : "s")" : "Off")
             }
 
-            SettingsGroup {
-                link(.section(.connection), "Connection", "key", .qTileSlate, app.apiKey == nil ? "No key" : (app.settings.keyMeta?.label ?? "Key saved"))
-                link(.section(.data), "Data & backup", "externaldrive", .qTileRose, backupDetail)
-                link(.section(.about), "About", "info.circle", .qTileSlate,
-                     (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).map { "Version \($0)" })
+            SettingsGroup(label: "App", inset: inset) {
+                link(.section(.appearance), "Appearance", "paintbrush", app.settings.ui.colorTheme.name)
+                link(.section(.data), "Data & backup", "externaldrive", backupDetail)
+                link(.section(.about), "About", "info.circle",
+                     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
             }
         }
+    }
+
+    /// Where replies come from. The key's own name is on the card above, so not again here.
+    private var connectionDetail: String {
+        if let base = app.settings.proxyBaseUrl, !base.isEmpty { return "Own proxy" }
+        return "OpenRouter"
     }
 
     private var backupDetail: String {
-        guard let last = app.settings.lastExportAt, last > 0 else { return "Never backed up" }
-        return "Backed up \(Fmt.relative(last))"
+        guard let last = app.settings.lastExportAt, last > 0 else { return "Never" }
+        let ago = Fmt.relative(last)
+        return ago == "now" ? "Just now" : "\(ago) ago"
     }
 
-    private func link(_ route: Route, _ title: String, _ symbol: String, _ color: Color, _ detail: String?) -> some View {
+    private func link(_ route: Route, _ title: String, _ symbol: String, _ value: String?) -> some View {
         NavigationLink(value: route) {
-            HStack(spacing: Space.m) {
-                TileLabel(title: title, symbol: symbol, color: color, detail: detail)
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.qInk2)
-            }
-            .padding(.vertical, Space.s)
-            .contentShape(.rect)
+            SettingsLink(title: title, symbol: symbol, value: value)
         }
         .buttonStyle(.row)
+    }
+}
+
+/// A row on the settings home: a line symbol in the ink (no coloured tile), its name, how it stands
+/// at the trailing edge, and a chevron. Where both don't fit on one line (a long model name, the
+/// largest text sizes), how it stands drops under the name rather than being cut short.
+struct SettingsLink: View {
+    /// The symbol's column, at the default text size.
+    static let symbolBox: CGFloat = 26
+
+    let title: String
+    let symbol: String
+    var value: String? = nil
+    @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 19
+    @ScaledMetric(relativeTo: .body) private var box: CGFloat = SettingsLink.symbolBox
+
+    var body: some View {
+        HStack(spacing: Space.l) {
+            Image(systemName: symbol)
+                .font(.system(size: glyph, weight: .regular))
+                .foregroundStyle(Color.qInk)
+                .frame(width: box)
+                .accessibilityHidden(true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.m) {
+                    Text(title)
+                        .foregroundStyle(Color.qInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let value {
+                        Text(value)
+                            .foregroundStyle(Color.qInk2)
+                            .lineLimit(1)
+                    }
+                }
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    Text(title)
+                        .foregroundStyle(Color.qInk)
+                    if let value {
+                        Text(value)
+                            .font(.footnote)
+                            .foregroundStyle(Color.qInk2)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.qInk2.opacity(0.7))
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 52)
+        .contentShape(.rect)
     }
 }
 
@@ -309,7 +361,7 @@ private struct ConnectionSettings: View {
         }
         .padding(Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: Radius.l)
+        .settingsCard()
         .animation(Motion.quick, value: checking)
         .animation(Motion.quick, value: keyError)
     }
@@ -588,7 +640,7 @@ private struct GenerationSettingsView: View {
             }
             .padding(Space.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(radius: Radius.l)
+            .settingsCard()
             .contentShape(.rect(cornerRadius: Radius.l))
         }
         .buttonStyle(PressableStyle(scale: 0.98))
@@ -824,7 +876,7 @@ struct PersonaEditor: View {
                         .foregroundStyle(Color.qInk)
                 }
                 .padding(Space.l)
-                .card(radius: Radius.l)
+                .settingsCard()
 
                 SettingsGroup(label: "System prompt",
                               footer: Text("\(draft.systemPrompt.count.formatted()) characters · about \(Tokens.estimate(draft.systemPrompt).formatted()) tokens")
@@ -1005,7 +1057,7 @@ private struct MemorySettingsView: View {
             }
             .padding(Space.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(radius: Radius.l)
+            .settingsCard()
 
             SettingsGroup(label: "Behaviour", footer: footer) {
                 SettingRow("Use memory", help: "Put remembered facts into chats, inside a <user_memory> block in the system message, with an instruction not to announce it.") {
@@ -1096,7 +1148,7 @@ private struct AppearanceSettings: View {
                                size: size, compact: density == "compact", ink: strength)
                     .environment(\.displayFace, face.face(geist))
                     .padding(Space.xl)
-                    .card(radius: Radius.l)
+                    .settingsCard()
                     .animation(reduceMotion ? nil : Motion.standard, value: size)
                     .animation(reduceMotion ? nil : Motion.standard, value: density)
             }
@@ -1116,7 +1168,7 @@ private struct AppearanceSettings: View {
             }
 
             VStack(alignment: .leading, spacing: Space.s) {
-                SectionLabel(text: "Typeface").padding(.horizontal, Space.xs)
+                SectionLabel(text: "Typeface").padding(.horizontal, Space.l)
                 TypefacePicker(selection: face, geist: geist) { picked in
                     // Replies follow the typeface; they can be set apart again below.
                     let reading: ReadingFace = picked == .geist ? geist.readingFace : (picked == .newYork ? .serif : .sans)
@@ -1246,7 +1298,7 @@ private struct AppearanceSettings: View {
 
     private func labelled<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            SectionLabel(text: label).padding(.horizontal, Space.xs)
+            SectionLabel(text: label).padding(.horizontal, Space.l)
             content()
         }
     }
@@ -1466,7 +1518,7 @@ private struct GeistCutPicker: View {
         }
         .padding(.horizontal, Space.l)
         .padding(.vertical, Space.m)
-        .card(radius: Radius.l)
+        .settingsCard()
         .animation(Motion.quick, value: selection)
     }
 }
@@ -1703,7 +1755,7 @@ private struct DataSettings: View {
         }
         .padding(Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: Radius.l)
+        .settingsCard()
     }
 
     private func figure(_ value: Int, _ caption: String) -> some View {
@@ -1858,7 +1910,7 @@ private struct AboutView: View {
     private var gathered: some View {
         let live = shown || reduceMotion
         return VStack(alignment: .leading, spacing: Space.s) {
-            SectionLabel(text: "Your quire").padding(.horizontal, Space.xs)
+            SectionLabel(text: "Your quire").padding(.horizontal, Space.l)
             VStack(alignment: .leading, spacing: Space.l) {
                 HStack(alignment: .top, spacing: 0) {
                     figure(live ? app.chats.count : 0, app.chats.count == 1 ? "Chat" : "Chats")
@@ -1878,7 +1930,7 @@ private struct AboutView: View {
             }
             .padding(.horizontal, Space.xl)
             .padding(.vertical, Space.l)
-            .card(radius: Radius.l)
+            .settingsCard()
         }
     }
 

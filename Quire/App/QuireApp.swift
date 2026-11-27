@@ -102,7 +102,7 @@ struct RootView: View {
             // little way off as it does, so the two read as layers, not one sheet moving.
             ZStack(alignment: .leading) {
                 // The menu's own colour behind it all, so the stretch past open shows no seam.
-                Color.qBase
+                Color.qMenu
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
                 SideMenu(width: menu.width)
@@ -121,17 +121,21 @@ struct RootView: View {
                 .background(Color.qBase.ignoresSafeArea())
                 .allowsHitTesting(!app.menuOpen)
                 .overlay {
-                    // Dims as the menu comes in; open, a tap or a swipe back on what's left of it
-                    // closes the menu.
+                    // Fades as the menu comes in, toward its own page rather than toward black, so
+                    // what's on it recedes while the page itself stays lighter than the menu, the
+                    // thing in front. Open, a tap or a swipe back on what's left of it closes the menu.
                     ZStack {
-                        Color.black.opacity(0.24 * Double(menuReveal))
+                        Color.qBase.opacity(0.42 * Double(menuReveal))
                             .ignoresSafeArea()
                             .allowsHitTesting(false)
                         if app.menuOpen {
                             Color.clear
                                 .contentShape(.rect)
                                 .ignoresSafeArea()
-                                .onTapGesture { app.closeMenu() }
+                                .onTapGesture {
+                                    Haptics.selection()
+                                    app.closeMenu()
+                                }
                                 .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
                                                       ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
                                 .accessibilityElement()
@@ -141,13 +145,13 @@ struct RootView: View {
                         }
                     }
                 }
-                .overlay(alignment: .leading) {
-                    // A soft edge where the home screen meets the menu, seen only while it's aside.
-                    LinearGradient(colors: [.black.opacity(0.18 * Double(menuReveal)), .clear], startPoint: .trailing, endPoint: .leading)
-                        .frame(width: 16)
-                        .offset(x: -16)
-                        .allowsHitTesting(false)
+                .overlay {
+                    // Aside, the page becomes a sheet laid over the menu: its corners round as it
+                    // goes, and a hairline traces its edge.
+                    PanelEdge(reveal: menuReveal)
                         .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
                 .offset(x: menuTravel * menu.width)
                 .accessibilityHidden(app.menuOpen)
@@ -176,7 +180,9 @@ struct RootView: View {
         .animation(menuAnimation, value: app.menuOpen)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
             drawer.width = w
-            menu.width = min(w - 64, 380)
+            // About three quarters of the screen, as Claude's is, leaving a good strip of the
+            // chat beside it to tap or swipe back on.
+            menu.width = min((w * 0.75).rounded(), 336)
         }
         // Toasts live in a window of their own above everything, so their buttons get the tap
         // rather than whatever is underneath (the bar's buttons, a sheet).
@@ -226,6 +232,47 @@ struct RootView: View {
         case .incognito: app.startNewChat(incognito: true)
         case .open(let id): if app.chat(id) != nil { app.openChat(id) }
         }
+    }
+}
+
+/// The edge of the page while the menu is beside it: the menu's colour filling in where the
+/// page's square corners would show, so they read as rounded, and a hairline along the rounded
+/// edge. Both grow with the menu, from nothing with it away (so a phone without rounded corners
+/// shows none at rest). Drawn over the page rather than by clipping it, which would cut into the
+/// bars and the space around them.
+private struct PanelEdge: View {
+    let reveal: CGFloat
+    @Environment(\.displayScale) private var displayScale
+
+    /// About the curve of an iPhone's own screen corners.
+    private static let radius: CGFloat = 44
+
+    var body: some View {
+        if reveal > 0.001 {
+            let r = Self.radius * min(1, reveal * 1.6)
+            ZStack {
+                CornerFill(radius: r)
+                    .fill(Color.qMenu, style: FillStyle(eoFill: true))
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(Color.qInk.opacity(0.1 * Double(reveal)), lineWidth: 1 / displayScale)
+            }
+        }
+    }
+}
+
+/// The parts of a rectangle outside its rounded version: just the four corners.
+private struct CornerFill: Shape {
+    var radius: CGFloat
+
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path(rect)
+        p.addRoundedRect(in: rect, cornerSize: CGSize(width: radius, height: radius), style: .continuous)
+        return p
     }
 }
 

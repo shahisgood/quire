@@ -53,6 +53,7 @@ final class SettingsDrawer {
         if !pushing {
             pushing = true
             swipe += 1
+            Haptics.prepare()
         }
         closing = min(0, x)
     }
@@ -62,6 +63,8 @@ final class SettingsDrawer {
         let id = swipe
         let closes = v < -500 || (-x > width * 0.33 && v < 200)
         let to: CGFloat = closes ? -width : 0
+        // Felt as the finger lets go, the moment the swipe commits; nothing for one that falls short.
+        if closes { Haptics.tap() }
         withAnimation(Self.settle(from: closing, to: to, velocity: v)) {
             closing = to
         } completion: { [self] in
@@ -104,9 +107,12 @@ final class MenuDrawer {
     /// How far the open menu has been pushed back toward the leading edge (≤ 0), or a little
     /// further open (> 0) when it's pushed the other way.
     private(set) var closing: CGFloat = 0
-    /// Counts swipes, so the settle of one can't tidy up after the next.
+    /// Counts swipes, so the settle of one can't tidy up after the next, even one caught mid-way.
     private var swipe = 0
+    private var pulling = false
     private var pushing = false
+    /// Where a swipe started from: where the one before it was headed, if it was still settling.
+    private var base: CGFloat = 0
 
     /// The menu is on its way in or out under a finger.
     var moving: Bool { opening != nil || pushing }
@@ -114,20 +120,29 @@ final class MenuDrawer {
     // Home screen → menu, left to right.
 
     func pullChanged(_ x: CGFloat, app: AppModel) {
-        if opening == nil {
+        if !pulling {
+            // A new swipe every time, settling or not, so a pull that catches the menu on its
+            // way can't have the last one's ending land under the finger.
+            pulling = true
             swipe += 1
+            base = opening ?? 0
+            Haptics.prepare()
             // The keyboard goes as the menu starts to come in, not once it's there.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        let pulled = max(x, 0)
+        let pulled = max(base + x, 0)
         opening = pulled > width ? width + Self.give(pulled - width) : pulled
     }
 
     func pullEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
+        pulling = false
         guard let from = opening else { return }
         let id = swipe
-        let opens = v > 500 || (x > width * 0.33 && v > -200)
+        let reached = base + x
+        let opens = v > 500 || (reached > width * 0.33 && v > -200)
         let to: CGFloat = opens ? width : 0
+        // Felt as the finger lets go, the moment the swipe commits; nothing for one that falls short.
+        if opens { Haptics.tap() }
         withAnimation(Self.settle(from: from, to: to, velocity: v, snapBack: !opens)) {
             opening = to
         } completion: { [self] in
@@ -146,15 +161,20 @@ final class MenuDrawer {
         if !pushing {
             pushing = true
             swipe += 1
+            base = closing
+            Haptics.prepare()
         }
-        closing = x > 0 ? Self.give(x) : max(x, -width)
+        let pushed = base + x
+        closing = pushed > 0 ? Self.give(pushed) : max(pushed, -width)
     }
 
     func pushEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
         pushing = false
         let id = swipe
-        let closes = v < -500 || (-x > width * 0.33 && v < 200)
+        let reached = base + x
+        let closes = v < -500 || (-reached > width * 0.33 && v < 200)
         let to: CGFloat = closes ? -width : 0
+        if closes { Haptics.tap() }
         withAnimation(Self.settle(from: closing, to: to, velocity: v, snapBack: !closes)) {
             closing = to
         } completion: { [self] in
@@ -298,6 +318,8 @@ struct StackSwipes: UIViewRepresentable {
         private let pullPan = UIPanGestureRecognizer()
         private let backPan = UIPanGestureRecognizer()
         private weak var touched: UIView?
+        /// The pop under way has been asked to say how it ends.
+        private var heard = false
 
         init(goesBack: Bool) {
             self.goesBack = goesBack
@@ -314,11 +336,14 @@ struct StackSwipes: UIViewRepresentable {
             detach()
             self.nav = nav
             nav.view.addGestureRecognizer(pullPan)
+            // Both ways back (the edge, and anywhere) are felt when they go through.
+            nav.interactivePopGestureRecognizer?.addTarget(self, action: #selector(wentBack(_:)))
             // Going back drives the navigation controller's own interactive pop, so it tracks the
             // finger, can be abandoned midway, and keeps the path in step, exactly like the edge
             // swipe. If that can't be found, nothing changes and the edge swipe still works.
             if goesBack, let handler = Self.popHandler(of: nav) {
                 backPan.addTarget(handler.target, action: handler.action)
+                backPan.addTarget(self, action: #selector(wentBack(_:)))
                 nav.view.addGestureRecognizer(backPan)
                 // The system's own content swipe would compete for the same pop.
                 Self.contentPop(of: nav)?.isEnabled = false
@@ -326,11 +351,34 @@ struct StackSwipes: UIViewRepresentable {
         }
 
         func detach() {
+            nav?.interactivePopGestureRecognizer?.removeTarget(self, action: #selector(wentBack(_:)))
             pullPan.view?.removeGestureRecognizer(pullPan)
             backPan.view?.removeGestureRecognizer(backPan)
             backPan.removeTarget(nil, action: nil)
             if goesBack, let nav { Self.contentPop(of: nav)?.isEnabled = true }
             nav = nil
+        }
+
+        /// A swipe back, as it goes: once the pop it drives is under way, asks to hear how it ends,
+        /// so a swipe that goes through is felt the moment the finger lets go, and one abandoned
+        /// midway isn't. Asked from whichever call first finds the pop, whatever order this
+        /// target and the pop's own run in.
+        @objc private func wentBack(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .began:
+                heard = false
+                Haptics.prepare()
+                fallthrough
+            case .changed:
+                guard !heard, let coordinator = nav?.transitionCoordinator, coordinator.isInteractive else { return }
+                heard = true
+                coordinator.notifyWhenInteractionChanges { context in
+                    let through = !context.isCancelled
+                    MainActor.assumeIsolated { if through { Haptics.tap() } }
+                }
+            default:
+                break
+            }
         }
 
         /// Measured in the window: the screen under the finger moves with it, so its own

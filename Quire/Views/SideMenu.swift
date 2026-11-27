@@ -1,14 +1,17 @@
 import SwiftUI
 
 // The menu, after Claude's and ChatGPT's: pulled in from the leading edge of a home screen with a
-// swipe, or opened with the bar's ☰. Quire's name and a search; the places (Projects and Images);
-// your recent chats, the one in front marked; and a way to all of them. At its foot, in glass,
-// settings and a new chat.
+// swipe, or opened with the bar's ☰. Quire's name and a search, floating over the list as it
+// scrolls; the places (Projects and Images); your recent chats, the one in front marked; and a way
+// to all of them. At its foot, in glass, settings and a new chat. Pull down past the top and a
+// ring closes round the search; let go then, and you're searching.
 
 struct SideMenu: View {
     let width: CGFloat
     @Environment(AppModel.self) private var app
+    @Environment(MenuDrawer.self) private var menu
     @State private var sheets = ListSheets()
+    @State private var pull = SearchPull()
     /// VoiceOver goes to the top of the menu when it opens, as it does into a window.
     @AccessibilityFocusState private var headFocused: Bool
 
@@ -25,9 +28,7 @@ struct SideMenu: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header
                 places
-                    .padding(.top, Space.l)
                 if app.exportNudgeDue {
                     backupNudge
                         .padding(.top, Space.l)
@@ -36,13 +37,29 @@ struct SideMenu: View {
                     .padding(.top, Space.xxl)
             }
             .padding(.horizontal, Space.m)
-            .padding(.top, Space.s)
+            .padding(.top, Space.xs)
             .padding(.bottom, Space.xl)
         }
         .scrollIndicators(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .scrollBounceBehavior(.always, axes: .vertical)
+        // The list goes soft under the head and the foot, as it does under a bar.
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            -(geo.contentOffset.y + geo.contentInsets.top)
+        } action: { _, pulled in
+            pull.moved(pulled)
+        }
+        .onScrollPhaseChange { old, new in
+            if new.isHeld && !old.isHeld {
+                if app.menuOpen && !menu.moving { pull.began() }
+            } else if old.isHeld && !new.isHeld {
+                if pull.ended() && app.menuOpen && !menu.moving { searchFromPull() }
+            }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) { header }
+        .safeAreaBar(edge: .bottom, spacing: 0) { footer }
         .frame(width: width)
-        .background(Color.qBase.ignoresSafeArea())
+        .background(Color.qMenu.ignoresSafeArea())
         .listSheets(sheets)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Menu")
@@ -63,6 +80,8 @@ struct SideMenu: View {
 
     // MARK: Head
 
+    /// Quire's name and the search, over the list rather than above it: the list scrolls on under
+    /// them, softening into the menu's colour as it goes.
     private var header: some View {
         HStack(alignment: .center, spacing: Space.m) {
             Text("Quire")
@@ -74,8 +93,7 @@ struct SideMenu: View {
             Spacer(minLength: 0)
             Button {
                 Haptics.selection()
-                app.searchPending = true
-                app.openHome(.chats)
+                openSearch()
             } label: {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 17, weight: .medium))
@@ -83,11 +101,36 @@ struct SideMenu: View {
                     .frame(width: 44, height: 44)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .contentShape(.circle)
+                    .overlay { SearchRing(pull: pull) }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Search chats")
+            .accessibilityHint("Or pull down at the top of the menu")
         }
-        .padding(.horizontal, Space.s)
+        .padding(.horizontal, Space.xl)
+        .padding(.top, Space.s)
+        .padding(.bottom, Space.m)
+        .background {
+            // Under the blur, a fade into the menu's colour, so the name always stands clear.
+            LinearGradient(stops: [.init(color: Color.qMenu, location: 0),
+                                   .init(color: Color.qMenu, location: 0.55),
+                                   .init(color: Color.qMenu.opacity(0), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .padding(.bottom, -Space.m)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func openSearch() {
+        app.searchPending = true
+        app.openHome(.chats)
+    }
+
+    /// Let go with the ring closed: felt, then searching.
+    private func searchFromPull() {
+        Haptics.tap()
+        openSearch()
     }
 
     // MARK: Places
@@ -171,7 +214,10 @@ struct SideMenu: View {
                 RecentRow(chat: chat, current: app.chatInFront == chat.id, sheets: sheets)
             }
             if !app.chats.isEmpty {
-                Button { app.openHome(.chats) } label: {
+                Button {
+                    Haptics.selection()
+                    app.openHome(.chats)
+                } label: {
                     HStack(spacing: Space.xs) {
                         Text(moreThanShown ? "View all" : "All chats")
                             .font(.subheadline.weight(.medium))
@@ -211,16 +257,88 @@ struct SideMenu: View {
             NewChatButton(capsule: true)
         }
         .padding(.horizontal, Space.l)
-        .padding(.top, Space.xl)
+        .padding(.top, Space.m)
         .padding(.bottom, Space.s)
         .background {
-            LinearGradient(stops: [.init(color: Color.qBase.opacity(0), location: 0),
-                                   .init(color: Color.qBase, location: 0.45)],
+            LinearGradient(stops: [.init(color: Color.qMenu.opacity(0), location: 0),
+                                   .init(color: Color.qMenu, location: 0.5)],
                            startPoint: .top, endPoint: .bottom)
+                .padding(.top, -Space.l)
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
         }
     }
+}
+
+// MARK: - Pull to search
+
+/// How far the menu has been pulled down past its top, for the ring round the search. Its own
+/// little model, so a pull redraws the ring alone and not the whole menu on every frame.
+@Observable
+final class SearchPull {
+    /// How far past the top the ring takes to close.
+    static let reach: CGFloat = 72
+
+    /// 0 at rest, 1 with the ring closed.
+    private(set) var progress: CGFloat = 0
+    /// Closed under a finger: let go now, and it searches.
+    private(set) var armed = false
+    @ObservationIgnored private var holding = false
+
+    func began() {
+        holding = true
+        Haptics.prepare()
+    }
+
+    func moved(_ pulled: CGFloat) {
+        let p = min(1, max(0, pulled / Self.reach))
+        // Only real changes, so a still list doesn't keep redrawing its ring.
+        if abs(p - progress) > 0.004 || (p == 0) != (progress == 0) || (p == 1) != (progress == 1) {
+            progress = p
+        }
+        guard holding else { return }
+        if p >= 1, !armed {
+            armed = true
+            // The ring catching shut: a step, felt as it's seen.
+            Haptics.selection()
+        } else if p < 0.8, armed {
+            // Eased back off it: no search after all. A little room, so it doesn't flicker on the mark.
+            armed = false
+        }
+    }
+
+    /// The finger's lifted. Whether the ring was closed as it did.
+    func ended() -> Bool {
+        holding = false
+        let searches = armed
+        armed = false
+        return searches
+    }
+}
+
+/// The ring round the search, drawn as far as the pull has come, closing as it reaches its mark
+/// and swelling a touch once it has.
+private struct SearchRing: View {
+    let pull: SearchPull
+
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: pull.progress)
+            .stroke(Color.qInk.opacity(pull.armed ? 0.9 : 0.4),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+            .padding(-4)
+            .scaleEffect(pull.armed ? 1.08 : 1)
+            .opacity(pull.progress > 0.02 ? 1 : 0)
+            .animation(Motion.bouncy, value: pull.armed)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private extension ScrollPhase {
+    /// A finger is on the list.
+    var isHeld: Bool { self == .tracking || self == .interacting }
 }
 
 // MARK: - Rows
@@ -235,7 +353,10 @@ private struct MenuRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            Haptics.selection()
+            action()
+        } label: {
             HStack(spacing: Space.l) {
                 Image(systemName: symbol)
                     .font(.system(size: 19, weight: .regular))

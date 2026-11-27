@@ -24,29 +24,45 @@ final class Connectivity {
 enum Haptics {
     static var enabled = true
 
+    // Kept, not made per call, so a haptic warmed at the start of a gesture lands on the very
+    // frame it's meant for (a fresh generator can lag its first tap).
+    private static let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    private static let softImpact = UIImpactFeedbackGenerator(style: .soft)
+    private static let picker = UISelectionFeedbackGenerator()
+    private static let notice = UINotificationFeedbackGenerator()
+
+    /// Warms the engine as a gesture begins, ahead of the moment it commits.
+    static func prepare() {
+        guard enabled else { return }
+        lightImpact.prepare()
+        picker.prepare()
+    }
+
+    /// A commit: a swipe that opens or closes something, a pull let go of past its mark.
     static func tap() {
         guard enabled else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightImpact.impactOccurred()
     }
 
     static func soft() {
         guard enabled else { return }
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
+        softImpact.impactOccurred(intensity: 0.7)
     }
 
+    /// A step: a choice changed, a button pressed, a pull reaching its mark.
     static func selection() {
         guard enabled else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
+        picker.selectionChanged()
     }
 
     static func success() {
         guard enabled else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notice.notificationOccurred(.success)
     }
 
     static func warning() {
         guard enabled else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        notice.notificationOccurred(.warning)
     }
 }
 

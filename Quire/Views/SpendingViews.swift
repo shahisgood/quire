@@ -1,76 +1,6 @@
 import SwiftUI
 import Charts
 
-// MARK: - The card in Settings
-
-/// The last 30 days at a glance: the total and how it compares with the 30 before, a bar for each
-/// day (today's lit), and today, this week and the daily average underneath.
-struct SpendingCard: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var grown = false
-
-    var body: some View {
-        let series = app.dailySeries(days: 30)
-        let total = series.reduce(0) { $0 + $1.cost }
-        let before = max(0, app.costSince(daysAgo: 59) - total)
-        VStack(alignment: .leading, spacing: Space.l) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.m) {
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(Fmt.usd(total))
-                        .displayFont { .system(.largeTitle, design: $0).weight(.semibold).monospacedDigit() }
-                        .foregroundStyle(Color.qInk)
-                        .contentTransition(.numericText(value: total))
-                    Text("Last 30 days")
-                        .font(.footnote)
-                        .foregroundStyle(Color.qInk2)
-                }
-                Spacer(minLength: 8)
-                if before > 0 {
-                    ChangeBadge(change: (total - before) / before, against: "the 30 before")
-                }
-            }
-
-            Chart(series) { p in
-                BarMark(x: .value("Day", p.date, unit: .day),
-                        y: .value("Cost", grown ? p.cost : 0))
-                    .foregroundStyle(Calendar.current.isDateInToday(p.date) ? Color.qAccent : Color.qAccent.opacity(0.4))
-                    .cornerRadius(2)
-            }
-            .chartYAxis(.hidden)
-            .chartXAxis(.hidden)
-            .frame(height: 64)
-            .accessibilityLabel("Spending each day for the last 30 days")
-            .accessibilityValue("\(Fmt.usd(total)) in total")
-
-            HStack(alignment: .top, spacing: 0) {
-                stat("Today", app.todayCost)
-                Spacer(minLength: 8)
-                stat("7 days", app.costSince(daysAgo: 6))
-                Spacer(minLength: 8)
-                stat("Daily average", total / 30)
-            }
-        }
-        .padding(.vertical, Space.s)
-        .onAppear {
-            withAnimation(reduceMotion ? nil : Motion.entrance) { grown = true }
-        }
-    }
-
-    private func stat(_ label: String, _ value: Double) -> some View {
-        VStack(alignment: .leading, spacing: Space.xxs) {
-            Text(Fmt.usd(value))
-                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
-                .foregroundStyle(Color.qInk)
-                .contentTransition(.numericText(value: value))
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(Color.qInk2)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// "▲ 12%" against an earlier period. Neutral ink: more spending isn't an error, just a change.
 struct ChangeBadge: View {
     let change: Double
@@ -287,7 +217,7 @@ struct SpendingView: View {
             legend(r)
         }
         .padding(Space.l)
-        .card(radius: Radius.l)
+        .settingsCard()
     }
 
     /// Above the chart: the day (or week, or month) under your finger, with what it was made of;
@@ -378,6 +308,7 @@ struct SpendingView: View {
     private func breakdown(_ r: SpendReport) -> some View {
         VStack(alignment: .leading, spacing: Space.m) {
             SectionLabel(text: "By model")
+                .padding(.horizontal, Space.l)
             VStack(spacing: 0) {
                 ForEach(Array(r.rows.enumerated()), id: \.element.id) { i, row in
                     if i > 0 { Rectangle().fill(Color.qRule).frame(height: 1).padding(.leading, 34) }
@@ -386,7 +317,7 @@ struct SpendingView: View {
             }
             .padding(.horizontal, Space.l)
             .padding(.vertical, Space.xs)
-            .card(radius: Radius.l)
+            .settingsCard()
         }
     }
 
@@ -467,6 +398,7 @@ struct SpendingView: View {
         ].filter { $0.count > 0 }
         return VStack(alignment: .leading, spacing: Space.m) {
             SectionLabel(text: "Tokens")
+                .padding(.horizontal, Space.l)
             VStack(alignment: .leading, spacing: Space.l) {
                 GeometryReader { geo in
                     HStack(spacing: Space.xxs) {
@@ -505,7 +437,7 @@ struct SpendingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(Space.l)
-            .card(radius: Radius.l)
+            .settingsCard()
         }
     }
 
@@ -514,6 +446,7 @@ struct SpendingView: View {
     private func topChats(_ r: SpendReport) -> some View {
         VStack(alignment: .leading, spacing: Space.m) {
             SectionLabel(text: "Costliest chats")
+                .padding(.horizontal, Space.l)
             VStack(spacing: 0) {
                 ForEach(Array(r.chats.enumerated()), id: \.element.id) { i, c in
                     if i > 0 { Rectangle().fill(Color.qRule).frame(height: 1) }
@@ -558,7 +491,7 @@ struct SpendingView: View {
             }
             .padding(.horizontal, Space.l)
             .padding(.vertical, Space.xxs)
-            .card(radius: Radius.l)
+            .settingsCard()
         }
     }
 

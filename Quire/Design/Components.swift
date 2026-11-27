@@ -154,55 +154,15 @@ private struct MarkDrawing: View, Animatable {
 
 // MARK: - Small pieces
 
-/// Small-caps section label: the "folio" voice used for headers throughout.
+/// The label over a group, as Claude sets its own: a quiet word or two in the secondary ink,
+/// in sentence case, the size of a caption line rather than shouting in capitals.
 struct SectionLabel: View {
     let text: String
     var body: some View {
-        Text(text.uppercased())
-            .font(.caption.weight(.semibold))
-            .tracking(1.1)
+        Text(text)
+            .font(.subheadline)
             .foregroundStyle(Color.qInk2)
             .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// Rounded-square symbol tile for settings rows. Scales with Dynamic Type.
-struct IconTile: View {
-    let symbol: String
-    let color: Color
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 30
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: side * 0.5, weight: .semibold))
-            .foregroundStyle(Color.white)
-            .frame(width: side, height: side)
-            .background(color, in: .rect(cornerRadius: side * 0.27, style: .continuous))
-            .accessibilityHidden(true)
-    }
-}
-
-/// A settings row label: tile, title, optional one-line detail.
-struct TileLabel: View {
-    let title: String
-    let symbol: String
-    let color: Color
-    var detail: String? = nil
-
-    var body: some View {
-        HStack(spacing: Space.l) {
-            IconTile(symbol: symbol, color: color)
-            VStack(alignment: .leading, spacing: Space.xxs) {
-                Text(title).foregroundStyle(Color.qInk)
-                if let detail, !detail.isEmpty {
-                    Text(detail)
-                        .font(.footnote)
-                        .foregroundStyle(Color.qInk2)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .padding(.vertical, Space.xxs)
     }
 }
 
