@@ -260,7 +260,7 @@ struct ModelPickerView: View {
             }
             .padding(Space.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(radius: Radius.l)
+            .settingsCard()
             .contentShape(.rect(cornerRadius: Radius.l))
         }
         .buttonStyle(PressableStyle(scale: 0.98))
@@ -369,15 +369,12 @@ struct ModelPickerView: View {
             }
         }
         .padding(Space.l)
-        .card(radius: Radius.l)
+        .settingsCard()
     }
 
     private func filterLine<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(title.uppercased())
-                .font(.caption2.weight(.semibold))
-                .tracking(1.1)
-                .foregroundStyle(Color.qInk2)
+            SectionLabel(text: title)
                 .padding(.horizontal, Space.xs)
             control()
         }
@@ -505,7 +502,7 @@ struct ModelPickerView: View {
                     row(m)
                 }
             }
-            .card(radius: Radius.l)
+            .settingsCard()
             .clipShape(.rect(cornerRadius: Radius.l, style: .continuous))
         }
     }
@@ -732,7 +729,7 @@ struct ModelCardView: View {
         }
         .padding(Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: Radius.l)
+        .settingsCard()
     }
 
     private func line(_ label: String, _ value: String) -> some View {

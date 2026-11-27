@@ -8,8 +8,9 @@ import UniformTypeIdentifiers
 /// are shown, is a row like the rest, into a page of its own, rather than a chart always open here.
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
-    /// The rows' hairlines start at their words, past the symbol.
-    @ScaledMetric(relativeTo: .body) private var inset: CGFloat = SettingsLink.symbolBox + Space.l
+    /// The symbol's column as the rows scale it; their hairlines start past it, at the words.
+    @ScaledMetric(relativeTo: .body) private var box: CGFloat = SettingsLink.symbolBox
+    private var inset: CGFloat { box + Space.l }
 
     var body: some View {
         SettingsPage(title: "Settings") {

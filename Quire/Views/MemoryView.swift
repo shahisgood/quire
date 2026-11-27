@@ -60,10 +60,10 @@ struct MemoryView: View {
                     Section {
                         ForEach(items) { e in entryRow(e) }
                     } header: {
-                        Label(cat.title.uppercased(), systemImage: cat.symbol)
-                            .font(.caption.weight(.semibold))
-                            .tracking(1.1)
+                        Label(cat.title, systemImage: cat.symbol)
+                            .font(.subheadline)
                             .foregroundStyle(Color.qInk2)
+                            .textCase(nil)
                     }
                 }
             }

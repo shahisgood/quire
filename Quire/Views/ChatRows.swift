@@ -257,17 +257,16 @@ struct HistoryPressStyle: ButtonStyle {
     }
 }
 
-/// A label over a group of search results in Chats: what they are in small capitals and how many
-/// there are, with an optional action at its end. Stays pinned while its group scrolls under it.
+/// A label over a group of search results in Chats: what they are, quietly, as every group's label
+/// is set, and how many there are, with an optional action at its end. Stays pinned while its group scrolls under it.
 struct ListLabel: View {
     let text: String
     var count: Int? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Text(text.uppercased())
-                .font(.caption.weight(.semibold))
-                .tracking(1.1)
+            Text(text)
+                .font(.subheadline)
                 .foregroundStyle(Color.qInk2)
             if let count {
                 Text(count.formatted())

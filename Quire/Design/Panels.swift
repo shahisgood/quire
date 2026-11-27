@@ -298,9 +298,8 @@ struct PanelHeading: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(text.uppercased())
-                .font(.caption2.weight(.semibold))
-                .tracking(1.1)
+            Text(text)
+                .font(.footnote)
                 .foregroundStyle(Color.qInk2)
             Spacer(minLength: 8)
             if let detail {
