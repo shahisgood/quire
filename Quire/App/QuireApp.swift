@@ -60,15 +60,19 @@ struct RootView: View {
         return min(1, max(0, r))
     }
 
-    /// 0 with the menu away, 1 with it open; follows the finger mid-swipe, either way.
-    private var menuReveal: CGFloat {
+    /// 0 with the menu away, 1 with it open; follows the finger mid-swipe, either way, and goes
+    /// a little past 1 while it's pulled further than it opens.
+    private var menuTravel: CGFloat {
         let w = max(menu.width, 1)
         let r: CGFloat
         if app.menuOpen { r = 1 + menu.closing / w }
         else if let opening = menu.opening { r = opening / w }
         else { r = 0 }
-        return min(1, max(0, r))
+        return max(0, r)
     }
+
+    /// `menuTravel` held to 0…1, for what fades with it.
+    private var menuReveal: CGFloat { min(1, menuTravel) }
 
     /// The menu is on screen while open, and while it's being pulled in.
     private var menuShown: Bool { app.menuOpen || menu.opening != nil }
@@ -97,8 +101,12 @@ struct RootView: View {
             // The menu lies under the home screen, which slides aside to show it; it comes from a
             // little way off as it does, so the two read as layers, not one sheet moving.
             ZStack(alignment: .leading) {
+                // The menu's own colour behind it all, so the stretch past open shows no seam.
+                Color.qBase
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
                 SideMenu(width: menu.width)
-                    .offset(x: reduceMotion ? 0 : (menuReveal - 1) * menu.width * 0.25)
+                    .offset(x: reduceMotion ? 0 : (menuTravel - 1) * menu.width * 0.25)
                     .opacity(reduceMotion ? Double(menuReveal) : 1)
                     .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
                                           ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
@@ -141,7 +149,7 @@ struct RootView: View {
                         .allowsHitTesting(false)
                         .ignoresSafeArea()
                 }
-                .offset(x: menuReveal * menu.width)
+                .offset(x: menuTravel * menu.width)
                 .accessibilityHidden(app.menuOpen)
             }
             // A push in mirror image: everything gives way a little in the direction settings
@@ -229,7 +237,9 @@ struct HomeView: View {
     @Environment(MenuDrawer.self) private var menu
 
     var body: some View {
-        Group {
+        // A ZStack, not a Group: a Group hands its modifiers to whichever screen is showing, so
+        // the swipes below would be taken down and put up again on every change of home screen.
+        ZStack {
             switch app.home {
             case .chat(let id):
                 // Its own identity per chat, so opening another one reads it as new: marked read,

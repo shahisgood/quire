@@ -9,6 +9,8 @@ struct SideMenu: View {
     let width: CGFloat
     @Environment(AppModel.self) private var app
     @State private var sheets = ListSheets()
+    /// VoiceOver goes to the top of the menu when it opens, as it does into a window.
+    @AccessibilityFocusState private var headFocused: Bool
 
     private static let recentCount = 12
 
@@ -44,6 +46,19 @@ struct SideMenu: View {
         .listSheets(sheets)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Menu")
+        .onChange(of: app.menuOpen) { _, open in
+            Task {
+                // A beat, so the menu is no longer hidden from VoiceOver when focus moves.
+                try? await Task.sleep(for: .milliseconds(120))
+                guard app.menuOpen == open else { return }
+                if open {
+                    headFocused = true
+                } else {
+                    // Back on the screen underneath, which VoiceOver reads afresh.
+                    UIAccessibility.post(notification: .screenChanged, argument: nil)
+                }
+            }
+        }
     }
 
     // MARK: Head
@@ -55,6 +70,7 @@ struct SideMenu: View {
                 .tracking(-0.4)
                 .foregroundStyle(Color.qInk)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($headFocused)
             Spacer(minLength: 0)
             Button {
                 Haptics.selection()

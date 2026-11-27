@@ -68,20 +68,17 @@ enum ChatOps {
 }
 
 /// A chat row that opens the chat, with archive, pin and delete on a trailing swipe and everything
-/// else in its menu. Nothing on the leading side: a left-to-right swipe belongs to navigation (back
-/// from a screen, or settings in from the chat list).
+/// else in its menu. Nothing on the leading side: a left-to-right swipe belongs to navigation (the
+/// menu in, or back from a screen).
 ///
-/// In the chat list (`plain`) each chat is a card on the page that gives a little under your
-/// finger; on the project screen it's a row on the screen's grouped card.
+/// In Chats (`history`) it's a plain row on the page that lights up under your finger; on the
+/// project screen it's a row on the screen's grouped card.
 struct ChatListRow: View {
     let chat: Chat
     let sheets: ListSheets
     var showsProject = false
-    var plain = false
     var dayShown = false
     var showsPin = true
-    /// In the chat list, where the row sits in its day's card; nil for a card of its own.
-    var position: RowPosition? = nil
     /// In Chats (View all): a plain row of what kind of chat it is, its title and how long ago.
     var history = false
     @Environment(AppModel.self) private var app
@@ -89,7 +86,7 @@ struct ChatListRow: View {
 
     var body: some View {
         Group {
-            if history { historyRow } else if plain, let position { segment(position) } else if plain { card } else { groupedRow }
+            if history { historyRow } else { groupedRow }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button { ChatOps.archive(app, [chat.id], to: !chat.archived) } label: {
@@ -107,28 +104,8 @@ struct ChatListRow: View {
         }
     }
 
-    /// While selecting, taps go to the list (which ticks the row) rather than opening the chat.
-    private var card: some View {
-        Button {
-            app.show(chat: chat.id)
-        } label: {
-            ChatRow(chat: chat, showsProject: showsProject, dayShown: dayShown, showsPin: showsPin)
-                .padding(.horizontal, Space.l)
-                .padding(.vertical, Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(CardSurface(radius: Radius.l))
-                .contentShape(.rect(cornerRadius: Radius.l, style: .continuous))
-        }
-        .buttonStyle(PressableStyle(scale: 0.98))
-        .allowsHitTesting(editMode?.wrappedValue.isEditing != true)
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: Radius.l, style: .continuous))
-        .contextMenu { menu }
-        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-        .listRowBackground(Color.qBase)
-        .listRowSeparator(.hidden)
-    }
-
-    /// A row in Chats: no card, nothing but the chat, lighting up under the finger.
+    /// A row in Chats: no card, nothing but the chat, lighting up under the finger. While
+    /// selecting, taps go to the list (which ticks the row) rather than opening the chat.
     private var historyRow: some View {
         Button {
             app.show(chat: chat.id)
@@ -145,28 +122,6 @@ struct ChatListRow: View {
         .contextMenu { menu }
         .listRowInsets(EdgeInsets(top: 0, leading: Space.l, bottom: 0, trailing: Space.l))
         .listRowBackground(Color.qBase)
-        .listRowSeparator(.hidden)
-    }
-
-    /// A row in one of the chat list's cards: the card is drawn behind the row by its position,
-    /// rounded at the ends and divided by hairlines, so a day's chats read as one piece; a row
-    /// lights up under the finger like a settings row.
-    private func segment(_ position: RowPosition) -> some View {
-        Button {
-            app.show(chat: chat.id)
-        } label: {
-            ChatRow(chat: chat, showsProject: showsProject, dayShown: dayShown, showsPin: showsPin)
-                .padding(.horizontal, Space.l)
-                .padding(.vertical, Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(position.shape)
-        }
-        .buttonStyle(SegmentPressStyle(position: position))
-        .allowsHitTesting(editMode?.wrappedValue.isEditing != true)
-        .contentShape(.contextMenuPreview, position.shape)
-        .contextMenu { menu }
-        .listRowInsets(EdgeInsets(top: 0, leading: Space.l, bottom: 0, trailing: Space.l))
-        .listRowBackground(SegmentBackground(position: position))
         .listRowSeparator(.hidden)
     }
 
@@ -302,64 +257,8 @@ struct HistoryPressStyle: ButtonStyle {
     }
 }
 
-// MARK: - Cards of rows
-
-/// Where a row sits in its card, which decides which of its corners are rounded.
-enum RowPosition {
-    case only, first, middle, last
-
-    static func of(_ index: Int, in count: Int) -> RowPosition {
-        if count == 1 { return .only }
-        if index == 0 { return .first }
-        return index == count - 1 ? .last : .middle
-    }
-
-    var roundsTop: Bool { self == .only || self == .first }
-    var roundsBottom: Bool { self == .only || self == .last }
-
-    var shape: UnevenRoundedRectangle {
-        let top: CGFloat = roundsTop ? Radius.l : 0
-        let bottom: CGFloat = roundsBottom ? Radius.l : 0
-        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
-                                      bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
-    }
-}
-
-/// A row's share of its card: the raised surface, inset from the screen's edges, with a hairline
-/// above every row but the first.
-struct SegmentBackground: View {
-    let position: RowPosition
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        position.shape
-            .fill(Color.qRaised)
-            .overlay(alignment: .top) {
-                if !position.roundsTop {
-                    Rectangle()
-                        .fill(Color.qRule)
-                        .frame(height: 1 / displayScale)
-                        .padding(.leading, Space.l)
-                }
-            }
-            .padding(.horizontal, Space.l)
-    }
-}
-
-/// The finger's mark on a row in a card: the row lights up, in the card's own shape, the moment it
-/// lands, and lets go gently.
-struct SegmentPressStyle: ButtonStyle {
-    let position: RowPosition
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(Color.qInk.opacity(configuration.isPressed ? 0.06 : 0), in: position.shape)
-            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.25), value: configuration.isPressed)
-    }
-}
-
-/// A label over a card in the chat list: the day in small capitals and how many chats it holds,
-/// with an optional action at its end. Stays pinned while its card scrolls under it.
+/// A label over a group of search results in Chats: what they are in small capitals and how many
+/// there are, with an optional action at its end. Stays pinned while its group scrolls under it.
 struct ListLabel: View {
     let text: String
     var count: Int? = nil

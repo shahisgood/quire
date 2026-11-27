@@ -99,9 +99,10 @@ final class SettingsDrawer {
 final class MenuDrawer {
     /// How far the menu reaches across the screen when open.
     var width: CGFloat = 320
-    /// How far the menu has been pulled in (0…width) before it's open.
+    /// How far the menu has been pulled in (0…width, and a little past) before it's open.
     private(set) var opening: CGFloat? = nil
-    /// How far the open menu has been pushed back toward the leading edge (≤ 0).
+    /// How far the open menu has been pushed back toward the leading edge (≤ 0), or a little
+    /// further open (> 0) when it's pushed the other way.
     private(set) var closing: CGFloat = 0
     /// Counts swipes, so the settle of one can't tidy up after the next.
     private var swipe = 0
@@ -118,7 +119,8 @@ final class MenuDrawer {
             // The keyboard goes as the menu starts to come in, not once it's there.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        opening = min(max(x, 0), width)
+        let pulled = max(x, 0)
+        opening = pulled > width ? width + Self.give(pulled - width) : pulled
     }
 
     func pullEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
@@ -126,7 +128,7 @@ final class MenuDrawer {
         let id = swipe
         let opens = v > 500 || (x > width * 0.33 && v > -200)
         let to: CGFloat = opens ? width : 0
-        withAnimation(Self.settle(from: from, to: to, velocity: v)) {
+        withAnimation(Self.settle(from: from, to: to, velocity: v, snapBack: !opens)) {
             opening = to
         } completion: { [self] in
             guard swipe == id else { return }
@@ -145,7 +147,7 @@ final class MenuDrawer {
             pushing = true
             swipe += 1
         }
-        closing = min(0, x)
+        closing = x > 0 ? Self.give(x) : max(x, -width)
     }
 
     func pushEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
@@ -153,7 +155,7 @@ final class MenuDrawer {
         let id = swipe
         let closes = v < -500 || (-x > width * 0.33 && v < 200)
         let to: CGFloat = closes ? -width : 0
-        withAnimation(Self.settle(from: closing, to: to, velocity: v)) {
+        withAnimation(Self.settle(from: closing, to: to, velocity: v, snapBack: !closes)) {
             closing = to
         } completion: { [self] in
             guard swipe == id, closes else { return }
@@ -164,14 +166,22 @@ final class MenuDrawer {
         }
     }
 
+    /// Past where it opens to, the menu gives a little, then less and less (never more than
+    /// 36pt), so pulling further meets resistance instead of a wall.
+    private static func give(_ beyond: CGFloat) -> CGFloat {
+        let most: CGFloat = 36
+        return (1 - 1 / (beyond * 0.55 / most + 1)) * most
+    }
+
     /// Carries on at the finger's speed and settles without a bounce, so a flick lands as quickly
-    /// as it was thrown.
-    private static func settle(from: CGFloat, to: CGFloat, velocity: CGFloat) -> Animation {
+    /// as it was thrown. A swipe that didn't go far enough goes back quicker still, so the menu
+    /// doesn't seem to argue.
+    private static func settle(from: CGFloat, to: CGFloat, velocity: CGFloat, snapBack: Bool) -> Animation {
         if UIAccessibility.isReduceMotionEnabled { return .easeOut(duration: 0.2) }
         let distance = to - from
         guard abs(distance) > 1 else { return Motion.quick }
         let relative = max(-12, min(12, Double(velocity / distance)))
-        return .interpolatingSpring(duration: 0.4, bounce: 0, initialVelocity: relative)
+        return .interpolatingSpring(duration: snapBack ? 0.3 : 0.4, bounce: 0, initialVelocity: relative)
     }
 
     private static func instantly(_ body: () -> Void) {

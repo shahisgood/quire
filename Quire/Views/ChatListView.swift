@@ -115,8 +115,6 @@ struct ChatListView: View {
                     Toggle(isOn: $showArchived) {
                         Label("Show archived (\(app.chats.filter(\.archived).count))", systemImage: "archivebox")
                     }
-                    Divider()
-                    Button { app.push(.memory) } label: { Label("Memory", systemImage: "brain") }
                 } label: {
                     Image(systemName: "ellipsis")
                 }

@@ -158,7 +158,10 @@ struct ProjectGridCard: View {
 /// One image a model drew, and where: enough to show it in the gallery and open its chat. The
 /// picture itself stays in the chat; only a small thumbnail is kept here.
 nonisolated struct DrawnImage: Identifiable, Hashable, Sendable {
-    let id: String
+    /// The chat's and the picture's ids together: a branched or duplicated chat keeps its pictures'
+    /// ids, so the picture's alone can turn up twice.
+    var id: String { "\(chatId)/\(attachmentId)" }
+    let attachmentId: String
     let chatId: String
     let createdAt: Double
     let modelId: String?
@@ -187,6 +190,7 @@ nonisolated enum DrawnImageScan {
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         let decoder = JSONDecoder()
         var out: [(DrawnImage, UIImage?)] = []
+        var seen = Set<String>()
         for f in files where f.pathExtension == "json" {
             if Task.isCancelled { return [] }
             guard let data = try? Data(contentsOf: f), let msgs = try? decoder.decode([LiteMessage].self, from: data) else { continue }
@@ -194,8 +198,11 @@ nonisolated enum DrawnImageScan {
                 guard let chatId = m.chatId, chats.contains(chatId) else { continue }
                 for a in m.attachments ?? [] where a.kind == "image" {
                     guard let url = a.dataUrl else { continue }
+                    let image = DrawnImage(attachmentId: a.id, chatId: chatId, createdAt: m.createdAt ?? 0, modelId: m.modelId)
+                    // The same picture kept in two branches of a chat shows once.
+                    guard seen.insert(image.id).inserted else { continue }
                     let thumb = await ThumbnailMaker.make(dataUrl: url, maxPixel: thumbnail)
-                    out.append((DrawnImage(id: a.id, chatId: chatId, createdAt: m.createdAt ?? 0, modelId: m.modelId), thumb))
+                    out.append((image, thumb))
                 }
             }
         }
@@ -301,17 +308,17 @@ struct ImagesView: View {
 
     private func open(_ item: DrawnImage) {
         let images = chatImages(item)
-        guard images.contains(where: { $0.id == item.id }) else { return }
-        viewing = GalleryRequest(images: images, start: item.id)
+        guard images.contains(where: { $0.id == item.attachmentId }) else { return }
+        viewing = GalleryRequest(images: images, start: item.attachmentId)
     }
 
     private func picture(_ item: DrawnImage) -> UIImage? {
-        chatImages(item).first(where: { $0.id == item.id }).flatMap { ThumbnailCache.image(for: $0) }
+        chatImages(item).first(where: { $0.id == item.attachmentId }).flatMap { ThumbnailCache.image(for: $0) }
     }
 
     private func shareImage(_ item: DrawnImage) {
         guard let img = picture(item), let data = img.pngData() else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Quire image \(item.id.prefix(6)).png")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Quire image \(item.attachmentId.prefix(6)).png")
         do {
             try data.write(to: url, options: .atomic)
             share = SharedFile(url: url)

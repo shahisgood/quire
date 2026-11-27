@@ -254,10 +254,11 @@ final class AppModel {
     /// A reply finished in a chat that isn't the one on screen (replies keep streaming while you
     /// browse): say so, with a way straight back to it.
     func replyFinished(chatId: String, title: String, preview: String = "") {
-        // Unless you're looking at the chat (or will be, the moment settings closes), its row in the
-        // list shows a dot until you open it.
-        let onTop = chatInFront == chatId && !menuOpen
-        if !onTop { patchChat(chatId) { $0.unread = true } }
+        // Unless it's the chat in front (under the menu or settings or not, it's what you come back
+        // to), its row shows a dot until you open it. Marking the one in front would leave a dot
+        // nothing clears, since closing the menu doesn't bring the chat back on screen anew.
+        let inFront = chatInFront == chatId
+        if !inFront { patchChat(chatId) { $0.unread = true } }
         // Away from Quire: a notification, if you asked for one, whichever chat it was.
         guard UIApplication.shared.applicationState == .active else {
             if settings.ui.notifyReplies {
@@ -267,7 +268,8 @@ final class AppModel {
             }
             return
         }
-        if onTop && !settingsOpen { return }
+        // Looking right at it, no toast; with the menu or settings over it, one says it's ready.
+        if inFront && !menuOpen && !settingsOpen { return }
         let name = title.count > 32 ? String(title.prefix(31)) + "…" : title
         Haptics.success()
         toasts.show("Reply ready in “\(name)”", symbol: "text.bubble",
