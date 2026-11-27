@@ -146,7 +146,7 @@ struct SpendingView: View {
         }
         .background(Color.qBase)
         .navigationTitle("Spending")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .task {
             await app.store.flush()
             let found = await SpendScan.run(in: app.store.messagesDir)

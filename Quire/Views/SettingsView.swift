@@ -4,51 +4,42 @@ import Charts
 import UniformTypeIdentifiers
 
 /// Settings home: account and spending up top, then the sections, each with a one-line summary
-/// so you can see the state of things without opening anything.
+/// so you can see the state of things without opening anything. Laid out like every page under it:
+/// cards of rows under small labels, with the title kept small in the bar.
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        List {
-            Section { AccountCard() }
-                .listRowBackground(Color.qRaised)
+        SettingsPage(title: "Settings") {
+            AccountCard()
+                .padding(.horizontal, Space.l)
+                .padding(.vertical, Space.s)
+                .card(radius: Radius.l)
 
             if app.settings.ui.showCosts {
-                Section {
+                SettingsGroup(label: "Spending") {
                     SpendingCard()
-                    NavigationLink(value: Route.spending) {
-                        TileLabel(title: "Breakdown", symbol: "chart.bar.xaxis", color: .qTileBlue,
-                                  detail: "By model, tokens and chat")
-                    }
-                } header: {
-                    SectionLabel(text: "Spending")
+                    link(Route.spending, "Breakdown", "chart.bar.xaxis", .qTileBlue, "By model, tokens and chat")
                 }
-                .listRowBackground(Color.qRaised)
             }
 
-            Section {
-                link(.generation, "Models", "cpu", .qTileBlue, app.modelName(app.settings.defaultModelId))
-                link(.prompts, "Personas", "person.crop.rectangle.stack", .qTileViolet,
+            SettingsGroup {
+                link(.section(.generation), "Models", "cpu", .qTileBlue, app.modelName(app.settings.defaultModelId))
+                link(.section(.prompts), "Personas", "person.crop.rectangle.stack", .qTileViolet,
                      app.presets.isEmpty ? "No personas" : "\(app.presets.count) persona\(app.presets.count == 1 ? "" : "s")")
-                link(.memory, "Memory", "brain", .qTileTeal,
+                link(.section(.memory), "Memory", "brain", .qTileTeal,
                      app.settings.memory.enabled ? "\(app.memory.count) facts · on" : "Off")
-                link(.appearance, "Appearance", "textformat", .qTileAmber,
+                link(.section(.appearance), "Appearance", "textformat", .qTileAmber,
                      "\(app.settings.ui.colorTheme.name) · \(app.settings.ui.theme.label) · \(app.settings.ui.titleFace.name)")
             }
-            .listRowBackground(Color.qRaised)
 
-            Section {
-                link(.connection, "Connection", "key", .qTileSlate, app.apiKey == nil ? "No key" : (app.settings.keyMeta?.label ?? "Key saved"))
-                link(.data, "Data & backup", "externaldrive", .qTileRose, backupDetail)
-                link(.about, "About", "info.circle", .qTileSlate,
+            SettingsGroup {
+                link(.section(.connection), "Connection", "key", .qTileSlate, app.apiKey == nil ? "No key" : (app.settings.keyMeta?.label ?? "Key saved"))
+                link(.section(.data), "Data & backup", "externaldrive", .qTileRose, backupDetail)
+                link(.section(.about), "About", "info.circle", .qTileSlate,
                      (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).map { "Version \($0)" })
             }
-            .listRowBackground(Color.qRaised)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color.qBase)
-        .navigationTitle("Settings")
     }
 
     private var backupDetail: String {
@@ -56,10 +47,19 @@ struct SettingsView: View {
         return "Backed up \(Fmt.relative(last))"
     }
 
-    private func link(_ s: SettingsSection, _ title: String, _ symbol: String, _ color: Color, _ detail: String?) -> some View {
-        NavigationLink(value: Route.section(s)) {
-            TileLabel(title: title, symbol: symbol, color: color, detail: detail)
+    private func link(_ route: Route, _ title: String, _ symbol: String, _ color: Color, _ detail: String?) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: Space.m) {
+                TileLabel(title: title, symbol: symbol, color: color, detail: detail)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.qInk2)
+            }
+            .padding(.vertical, Space.s)
+            .contentShape(.rect)
         }
+        .buttonStyle(.row)
     }
 }
 

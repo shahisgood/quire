@@ -88,7 +88,11 @@ struct ChatView: View {
                 panelContent(panel)
             }
         }
-        .background { BarTapCatcher(active: panels.open != nil, onTap: panels.close) }
+        .background {
+            BarTapCatcher(active: panels.open != nil,
+                          spared: { [panels] in panels.origins[.context].map { [$0] } ?? [] },
+                          onTap: panels.closeFromBar)
+        }
         // A window left open doesn't wait for you to come back to the chat.
         .onDisappear { panels.close() }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }

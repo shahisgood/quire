@@ -46,7 +46,22 @@ final class ChatPanels {
     /// Set by the attach window; the message box takes it and clears it.
     var request: AttachRequest? = nil
 
+    /// The window a tap in the bar has just closed, and when: the tap may land on that window's own
+    /// button too, whose toggle must then not open it straight back up.
+    @ObservationIgnored private var barClosed: (panel: ChatPanel, at: Date)? = nil
+
+    /// Closes the window from a tap in the bar.
+    func closeFromBar() {
+        if let open { barClosed = (open, Date()) }
+        open = nil
+    }
+
     func toggle(_ panel: ChatPanel) {
+        if open == nil, let closed = barClosed, closed.panel == panel, Date().timeIntervalSince(closed.at) < 0.4 {
+            barClosed = nil
+            return
+        }
+        barClosed = nil
         open = open == panel ? nil : panel
     }
 
@@ -404,6 +419,9 @@ struct PanelRowStyle: ButtonStyle {
 /// switched on only while a window is open, so the bar behaves as ever the rest of the time.
 struct BarTapCatcher: UIViewRepresentable {
     var active: Bool
+    /// Where the bar's own window buttons are (in the window's coordinates): a tap there is the
+    /// button's, which opens and closes its window itself.
+    var spared: () -> [CGRect] = { [] }
     var onTap: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -417,6 +435,7 @@ struct BarTapCatcher: UIViewRepresentable {
 
     func updateUIView(_ probe: StackSwipes.Probe, context: Context) {
         context.coordinator.onTap = onTap
+        context.coordinator.spared = spared
         context.coordinator.tap.isEnabled = active
     }
 
@@ -427,6 +446,7 @@ struct BarTapCatcher: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let tap = UITapGestureRecognizer()
         var onTap: () -> Void = {}
+        var spared: () -> [CGRect] = { [] }
         private weak var nav: UINavigationController?
 
         override init() {
@@ -452,6 +472,8 @@ struct BarTapCatcher: UIViewRepresentable {
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let bar = nav?.navigationBar else { return false }
+            let point = touch.location(in: nil)
+            if spared().contains(where: { $0.insetBy(dx: -8, dy: -8).contains(point) }) { return false }
             return touch.location(in: bar).y <= bar.bounds.maxY
         }
 

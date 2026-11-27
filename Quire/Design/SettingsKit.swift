@@ -8,11 +8,11 @@ import UIKit.UIGestureRecognizerSubclass
 
 // MARK: - Page
 
-/// A scrolling settings page with a large title that hands over to the bar as it scrolls (or an
-/// inline one, in a sheet).
+/// A scrolling settings page, its title kept small in the bar's glass rather than set large over
+/// the page.
 struct SettingsPage<Content: View>: View {
     let title: String
-    var inlineTitle = false
+    var inlineTitle = true
     @ViewBuilder var content: Content
 
     var body: some View {

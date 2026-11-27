@@ -84,6 +84,7 @@ struct MemoryView: View {
         .scrollContentBackground(.hidden)
         .background(Color.qBase)
         .navigationTitle("Memory")
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search memory")
         .animation(Motion.standard, value: app.memory)
         .animation(Motion.quick, value: adding)
