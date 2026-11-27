@@ -82,12 +82,14 @@ struct ChatListRow: View {
     var showsPin = true
     /// In the chat list, where the row sits in its day's card; nil for a card of its own.
     var position: RowPosition? = nil
+    /// In Chats (View all): a plain row of what kind of chat it is, its title and how long ago.
+    var history = false
     @Environment(AppModel.self) private var app
     @Environment(\.editMode) private var editMode
 
     var body: some View {
         Group {
-            if plain, let position { segment(position) } else if plain { card } else { groupedRow }
+            if history { historyRow } else if plain, let position { segment(position) } else if plain { card } else { groupedRow }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button { ChatOps.archive(app, [chat.id], to: !chat.archived) } label: {
@@ -122,6 +124,26 @@ struct ChatListRow: View {
         .contentShape(.contextMenuPreview, .rect(cornerRadius: Radius.l, style: .continuous))
         .contextMenu { menu }
         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        .listRowBackground(Color.qBase)
+        .listRowSeparator(.hidden)
+    }
+
+    /// A row in Chats: no card, nothing but the chat, lighting up under the finger.
+    private var historyRow: some View {
+        Button {
+            app.show(chat: chat.id)
+        } label: {
+            HistoryRow(chat: chat)
+                .padding(.horizontal, Space.xs)
+                .padding(.vertical, Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(HistoryPressStyle())
+        .allowsHitTesting(editMode?.wrappedValue.isEditing != true)
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: Radius.m, style: .continuous))
+        .contextMenu { menu }
+        .listRowInsets(EdgeInsets(top: 0, leading: Space.l, bottom: 0, trailing: Space.l))
         .listRowBackground(Color.qBase)
         .listRowSeparator(.hidden)
     }
@@ -190,6 +212,93 @@ extension View {
         listRowInsets(EdgeInsets(top: vertical, leading: 16, bottom: vertical, trailing: 16))
             .listRowBackground(Color.qBase)
             .listRowSeparator(.hidden)
+    }
+}
+
+// MARK: - Chats
+
+/// One chat in Chats, as Claude lists its own: a mark for what kind it is (a chat, a project's in
+/// that project's colour, an incognito one), its title, and under it how long ago it was touched,
+/// or that a reply is being written. At the end, a dot for a reply you haven't read, or a pin.
+struct HistoryRow: View {
+    let chat: Chat
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let project = app.project(of: chat)
+        let writing = app.sessions[chat.id]?.generating == true
+        let unread = chat.unread == true
+        HStack(alignment: .center, spacing: Space.l) {
+            Group {
+                if !chat.memoryEnabled {
+                    Image(systemName: "eye.slash")
+                        .foregroundStyle(Color.qInk2)
+                } else if let project {
+                    Image(systemName: project.symbolName)
+                        .foregroundStyle(project.tintColor)
+                } else {
+                    Image(systemName: "bubble.left")
+                        .foregroundStyle(Color.qInk2)
+                }
+            }
+            .font(.system(size: 18, weight: .regular))
+            .frame(width: 28)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chat.title)
+                    .font(.body.weight(unread ? .semibold : .regular))
+                    .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                if writing {
+                    HStack(spacing: Space.xs) {
+                        LiveDot(size: 6)
+                        Text("Writing…")
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.qAccent)
+                } else {
+                    Text(Self.ago(chat.updatedAt))
+                        .font(.subheadline)
+                        .foregroundStyle(Color.qInk2)
+                }
+            }
+            Spacer(minLength: 0)
+            if unread {
+                Circle()
+                    .fill(Color.qAccent)
+                    .frame(width: 8, height: 8)
+                    .transition(.pop)
+            } else if chat.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption2)
+                    .foregroundStyle(Color.qInk2)
+            }
+        }
+        .animation(Motion.quick, value: writing)
+        .animation(Motion.bouncy, value: unread)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue([unread ? "New reply" : nil, chat.pinned ? "Pinned" : nil, project.map { "In \($0.name)" },
+                             chat.memoryEnabled ? nil : "Incognito"].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// "3 hours ago", "Yesterday", "Last month".
+    static func ago(_ ms: Double) -> String {
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        if Date().timeIntervalSince(date) < 60 { return "Just now" }
+        let s = date.formatted(.relative(presentation: .named, unitsStyle: .wide))
+        return s.prefix(1).uppercased() + s.dropFirst()
+    }
+}
+
+/// The finger's mark on a row in Chats: a soft wash in a rounded shape that reaches a little past
+/// the row's text, lit the moment it lands and let go gently.
+struct HistoryPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Color.qInk.opacity(configuration.isPressed ? 0.06 : 0),
+                        in: .rect(cornerRadius: Radius.m, style: .continuous))
+            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.25), value: configuration.isPressed)
     }
 }
 

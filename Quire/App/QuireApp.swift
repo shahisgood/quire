@@ -251,9 +251,9 @@ struct HomeView: View {
     }
 }
 
-/// Settings with its own stack, shown over the chats. Its top level goes back to the chats the way
-/// it came, toward the leading edge: with the back button, or a right-to-left swipe from anywhere
-/// on it (deeper pages keep the system's back swipe instead).
+/// Settings with its own stack, shown over everything (it opens from the menu, and closes back
+/// onto it). Its top level goes the way it came, toward the leading edge: with the back button, or
+/// a right-to-left swipe from anywhere on it (deeper pages keep the system's back swipe instead).
 private struct SettingsLayer: View {
     @Environment(AppModel.self) private var app
     @Environment(SettingsDrawer.self) private var drawer
@@ -265,7 +265,7 @@ private struct SettingsLayer: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { app.closeSettings() } label: { Image(systemName: "chevron.backward") }
-                            .accessibilityLabel("Chats")
+                            .accessibilityLabel("Close settings")
                     }
                 }
                 .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.settingsPath) }

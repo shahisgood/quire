@@ -1,11 +1,16 @@
 import SwiftUI
 
+/// Every chat, as Claude lists its own: a plain column of titles, each with what kind of chat it
+/// is and how long ago it was touched, pinned ones first. Search sits in glass at the foot of the
+/// screen, within the thumb's reach, with New chat above it; typing turns the list into what
+/// matches, titles first and then words inside messages. A chat's row swipes left for archive, pin
+/// and delete, and holds for everything else; ··· selects several, or shows the archive.
 struct ChatListView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var hits: [SearchHit] = []
     @State private var searching = false
-    @State private var searchOpen = false
     @FocusState private var searchFocused: Bool
     @State private var emptyShown = false
     @State private var showArchived = false
@@ -13,26 +18,25 @@ struct ChatListView: View {
     @State private var selection: Set<String> = []
     @State private var sheets = ListSheets()
     @State private var confirmBulkDelete = false
-    /// The masthead has scrolled up under the bar, so the bar carries the name instead.
-    @State private var mastheadAway = false
 
     private var isSearching: Bool { query.trimmingCharacters(in: .whitespaces).count > 0 }
+    /// The field has the keyboard or holds something: the list is about search now.
+    private var searchActive: Bool { searchFocused || isSearching }
     private var isEditing: Bool { editMode.isEditing }
-    private var visible: [Chat] { app.chats.filter { $0.archived == showArchived } }
-    /// What the main list shows: chats outside any project (each project has its own screen).
-    /// Archived shows everything archived, with the project named on each row.
-    private var listed: [Chat] { showArchived ? visible : visible.filter { app.project(of: $0) == nil } }
-
-    /// Only once there's a project to show (until then, New project is in the menu and the empty
-    /// state), and not while archived or selecting.
-    private var showsProjects: Bool {
-        !showArchived && !isEditing && !app.projects.isEmpty
+    /// Every chat, in or out of a project; the archive instead when that's shown. Pinned first,
+    /// then the most recently touched.
+    private var listed: [Chat] {
+        let visible = app.chats.filter { $0.archived == showArchived }
+        return visible.filter(\.pinned) + visible.filter { !$0.pinned }
     }
-
-    private var showsMasthead: Bool { !isEditing && !searchOpen }
 
     private var bulkDeleteTitle: String {
         selection.count == 1 ? "Delete this chat?" : "Delete \(selection.count) chats?"
+    }
+
+    private var title: String {
+        if isEditing { return selection.isEmpty ? "Select chats" : "\(selection.count) selected" }
+        return showArchived ? "Archived" : "Chats"
     }
 
     var body: some View {
@@ -40,50 +44,41 @@ struct ChatListView: View {
             if isSearching {
                 searchSections
             } else {
-                if showsMasthead { mastheadSection }
-                if app.exportNudgeDue && !showArchived && !isEditing { backupNudge }
-                if showsProjects { projectSections }
-                listSections
+                ForEach(listed) { chat in
+                    ChatListRow(chat: chat, sheets: sheets, history: true)
+                }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .background(Color.qBase)
         .environment(\.editMode, $editMode)
-        .navigationTitle(showArchived ? "Archived" : "Quire")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .onScrollGeometryChange(for: Bool.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top > 62
-        } action: { _, away in
-            withAnimation(Motion.quick) { mastheadAway = away }
-        }
-        // Search is a button. It slides its own field in where the title bar was (which steps aside),
-        // rather than using the system search controller, whose bar dropped in late and once left
-        // the toolbar half-empty.
-        .toolbar(searchOpen ? .hidden : .visible, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if searchOpen {
-                searchBar
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
         .task(id: query) { await runSearch() }
         .toolbar { toolbarContent }
-        .overlay {
-            if listed.isEmpty && !isSearching && (showArchived || app.folders.isEmpty) { emptyState }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isEditing { foot }
         }
-        // Searching or selecting, a sideways pull is the list's own, not the menu's.
-        .onChange(of: searchOpen || isEditing, initial: true) { _, busy in app.chatsBusy = busy }
+        .overlay {
+            if listed.isEmpty && !isSearching { emptyState }
+        }
+        // Selecting, a sideways pull is the list's own, not the menu's.
+        .onChange(of: isEditing, initial: true) { _, busy in app.chatsBusy = busy }
         .onDisappear { app.chatsBusy = false }
-        // The menu's search button lands here with the field open.
+        // The menu's search button lands here with the field ready.
         .onChange(of: app.searchPending, initial: true) { _, pending in
             guard pending else { return }
             app.searchPending = false
-            if !searchOpen { openSearch() }
+            Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                searchFocused = true
+            }
         }
         .animation(Motion.standard, value: showArchived)
         .animation(Motion.standard, value: isEditing)
-        .animation(Motion.standard, value: searchOpen)
+        .animation(reduceMotion ? nil : Motion.quick, value: searchActive)
         .listSheets(sheets)
         // Deleting a selection ends selecting in the same update, so the list changes once.
         .confirmationDialog(bulkDeleteTitle, isPresented: $confirmBulkDelete, titleVisibility: .visible) {
@@ -103,27 +98,8 @@ struct ChatListView: View {
 
     // MARK: Toolbar
 
-    /// The bar's own title: the name once the masthead has gone under it, or the count while
-    /// selecting.
-    private var barTitle: String {
-        if isEditing { return selection.isEmpty ? "Select chats" : "\(selection.count) selected" }
-        return showArchived ? "Archived" : "Quire"
-    }
-
-    private var barTitleShown: Bool { isEditing || mastheadAway }
-
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Text(barTitle)
-                .displayFont { .system(.headline, design: $0).weight(.semibold) }
-                .foregroundStyle(Color.qInk)
-                .contentTransition(.numericText())
-                .opacity(barTitleShown ? 1 : 0)
-                .offset(y: barTitleShown ? 0 : 6)
-                .animation(Motion.quick, value: barTitle)
-                .accessibilityHidden(!barTitleShown)
-        }
         ToolbarItem(placement: .topBarLeading) {
             if isEditing {
                 Button("Done") { withAnimation { editMode = .inactive; selection = [] } }
@@ -134,26 +110,17 @@ struct ChatListView: View {
         }
         if !isEditing {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: openSearch) { Image(systemName: "magnifyingglass") }
-                    .accessibilityLabel("Search")
-                    .accessibilityHint("Searches every message")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { withAnimation { editMode = .active } } label: { Label("Select chats", systemImage: "checkmark.circle") }
-                    Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true) } label: { Label("New project", systemImage: "folder.badge.plus") }
-                    Divider()
-                    Button { app.push(.memory) } label: { Label("Memory", systemImage: "brain") }
                     Toggle(isOn: $showArchived) {
                         Label("Show archived (\(app.chats.filter(\.archived).count))", systemImage: "archivebox")
                     }
+                    Divider()
+                    Button { app.push(.memory) } label: { Label("Memory", systemImage: "brain") }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
                 .accessibilityLabel("More")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                NewChatButton()
             }
         }
         if isEditing {
@@ -190,208 +157,75 @@ struct ChatListView: View {
         }
     }
 
-    // MARK: Search
+    // MARK: Foot
 
-    /// A glass field with the keyboard up and Cancel beside it. Results replace the list as you type
-    /// (titles first, then matches inside messages); with nothing typed, your chats stay in view.
-    private var searchBar: some View {
-        HStack(spacing: Space.m) {
-            HStack(spacing: Space.s) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Color.qInk2)
-                TextField("Search every message", text: $query)
-                    .focused($searchFocused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .foregroundStyle(Color.qInk)
-                    .tint(Color.qAccent)
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Color.qInk2)
+    /// New chat, then the search field, in glass at the foot, over a fade so the list goes under
+    /// them. While you search, New chat steps aside and Cancel comes in.
+    private var foot: some View {
+        VStack(alignment: .trailing, spacing: Space.m) {
+            if !searchActive && !showArchived {
+                NewChatButton(capsule: true)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
+            HStack(spacing: Space.m) {
+                HStack(spacing: Space.s) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(Color.qInk2)
+                        .accessibilityHidden(true)
+                    TextField(showArchived ? "Search the archive" : "Search", text: $query)
+                        .focused($searchFocused)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .foregroundStyle(Color.qInk)
+                        .tint(Color.qAccent)
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(Color.qInk2)
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.pop)
+                        .accessibilityLabel("Clear search")
                     }
+                }
+                .padding(.horizontal, Space.l)
+                .frame(height: 50)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .contentShape(.capsule)
+                .onTapGesture { searchFocused = true }
+                if searchActive {
+                    Button("Cancel") {
+                        searchFocused = false
+                        query = ""
+                    }
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.qAccent)
                     .buttonStyle(.plain)
-                    .transition(.pop)
-                    .accessibilityLabel("Clear search")
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
             }
-            .padding(.horizontal, Space.l)
-            .frame(height: 44)
-            .glassEffect(.regular, in: .capsule)
-
-            Button("Cancel", action: closeSearch)
-                .font(.body.weight(.medium))
-                .foregroundStyle(Color.qAccent)
-                .buttonStyle(.plain)
         }
         .padding(.horizontal, Space.l)
-        .padding(.top, Space.s)
-        .padding(.bottom, Space.m)
+        .padding(.top, Space.xl)
+        .padding(.bottom, Space.s)
         .background {
-            // The list fades out under the field instead of running into it.
-            LinearGradient(stops: [.init(color: Color.qBase, location: 0), .init(color: Color.qBase, location: 0.7),
-                                   .init(color: Color.qBase.opacity(0), location: 1)],
+            LinearGradient(stops: [.init(color: Color.qBase.opacity(0), location: 0),
+                                   .init(color: Color.qBase, location: 0.5)],
                            startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea(edges: .top)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
         }
-        .animation(Motion.quick, value: query.isEmpty)
+        .animation(reduceMotion ? nil : Motion.quick, value: query.isEmpty)
     }
 
-    private func openSearch() {
-        Haptics.selection()
-        withAnimation(Motion.drawerIn) { searchOpen = true }
-        Task {
-            try? await Task.sleep(for: .milliseconds(150))
-            searchFocused = true
-        }
-    }
-
-    private func closeSearch() {
-        searchFocused = false
-        withAnimation(Motion.drawerOut) {
-            searchOpen = false
-            query = ""
-        }
-    }
-
-    // MARK: Masthead
-
-    private var writingCount: Int { app.sessions.values.filter(\.generating).count }
-
-    /// Above the name, in small capitals: the day, then anything alive or wrong (a reply being
-    /// written, being offline).
-    private var eyebrow: Text {
-        if showArchived {
-            let n = visible.count
-            return Text(n == 0 ? "Archive" : "Archive · \(n) \(n == 1 ? "chat" : "chats")")
-        }
-        var parts = [Text(Date.now, format: .dateTime.weekday(.wide).month(.wide).day())]
-        let writing = writingCount
-        if writing > 0 { parts.append(Text(writing == 1 ? "Writing" : "Writing \(writing)")) }
-        if !app.connectivity.online { parts.append(Text("Offline").foregroundStyle(Color.qWarn)) }
-        return parts.dropFirst().reduce(parts[0]) { Text("\($0) · \($1)") }
-    }
-
-    private var mastheadSection: some View {
-        Section {
-            HStack(alignment: .lastTextBaseline, spacing: Space.m) {
-                Masthead(title: showArchived ? "Archived" : "Quire", eyebrow: eyebrow, writing: writingCount > 0)
-                if showArchived {
-                    Button("Done") {
-                        Haptics.selection()
-                        showArchived = false
-                    }
-                    .buttonStyle(.borderless)
-                    .fontWeight(.semibold)
-                    .tint(Color.qAccent)
-                    .transition(.opacity)
-                } else if app.settings.ui.showCosts && app.todayCost > 0 {
-                    // Today's spend mirrors the left side: a small-capital label over a figure that
-                    // sits on the name's baseline.
-                    VStack(alignment: .trailing, spacing: Space.xs) {
-                        Text("Today")
-                            .font(.caption.weight(.semibold))
-                            .tracking(1.1)
-                            .textCase(.uppercase)
-                            .foregroundStyle(Color.qInk2)
-                        Text(Fmt.usd(app.todayCost))
-                            .displayFont { .system(.title2, design: $0).weight(.semibold).monospacedDigit() }
-                            .foregroundStyle(Color.qInk)
-                            .contentTransition(.numericText())
-                    }
-                    .accessibilityElement(children: .combine)
-                    .transition(.opacity)
-                }
-            }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            .padding(.top, Space.xxs)
-            .listRowInsets(EdgeInsets(top: 4, leading: 17, bottom: 2, trailing: 17))
-            .listRowBackground(Color.qBase)
-            .listRowSeparator(.hidden)
-            .selectionDisabled()
-        }
-        .listSectionSeparator(.hidden)
-    }
-
-    // MARK: Sections
-
-    private var backupNudge: some View {
-        Section {
-            VStack(alignment: .leading, spacing: Space.m) {
-                HStack(alignment: .top, spacing: Space.m) {
-                    Image(systemName: "externaldrive.badge.timemachine")
-                        .font(.title3)
-                        .foregroundStyle(Color.qAccent)
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        Text("Time for a backup").font(.subheadline.weight(.semibold)).foregroundStyle(Color.qInk)
-                        Text("Your chats live only on this iPhone. Export a copy to Files or iCloud Drive.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.qInk2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                HStack {
-                    Button("Back up now") { app.push(.section(.data)) }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    Button("Later") { withAnimation(Motion.standard) { app.snoozeExportNudge() } }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-            }
-            .padding(Space.l)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.qAccentSoft, in: .rect(cornerRadius: Radius.l, style: .continuous))
-            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 4, trailing: 16))
-            .listRowBackground(Color.qBase)
-            .listRowSeparator(.hidden)
-            .selectionDisabled()
-        }
-        .listSectionSeparator(.hidden)
-    }
-
-    // MARK: Projects
-
-    /// Projects as a strip of cards that runs sideways, most recently used first, ending in a small
-    /// card that makes a new one. One row high however many there are.
-    private var projectSections: some View {
-        Section {
-            ProjectStrip(projects: app.projects, sheets: sheets, showsNew: true)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.qBase)
-                .listRowSeparator(.hidden)
-                .selectionDisabled()
-        } header: {
-            ListLabel(text: "Projects", count: app.projects.count)
-        }
-        .listSectionSeparator(.hidden)
-    }
-
-    // MARK: Chats
-
-    @ViewBuilder
-    private var listSections: some View {
-        let pinned = listed.filter(\.pinned)
-        if !pinned.isEmpty {
-            Section { rows(pinned, showsPin: false) } header: { ListLabel(text: "Pinned", count: pinned.count) }
-                .listSectionSeparator(.hidden)
-        }
-        let rest = listed.filter { !$0.pinned }
-        ForEach(Fmt.DayGroup.allCases, id: \.self) { group in
-            let items = rest.filter { Fmt.dayGroup($0.updatedAt) == group }
-            if !items.isEmpty {
-                Section { rows(items) } header: { ListLabel(text: group.rawValue, count: items.count) }
-                    .listSectionSeparator(.hidden)
-            }
-        }
-    }
+    // MARK: Search
 
     @ViewBuilder
     private var searchSections: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let projectMatches = app.projects.filter { $0.name.localizedCaseInsensitiveContains(q) }
-        if !projectMatches.isEmpty {
+        if !projectMatches.isEmpty && !showArchived {
             Section {
                 ProjectStrip(projects: projectMatches, sheets: sheets, showsNew: false)
                     .listRowInsets(EdgeInsets())
@@ -403,12 +237,11 @@ struct ChatListView: View {
             }
             .listSectionSeparator(.hidden)
         }
-        let titleMatches = app.chats.filter { $0.title.localizedCaseInsensitiveContains(q) }
+        let titleMatches = app.chats.filter { $0.archived == showArchived && $0.title.localizedCaseInsensitiveContains(q) }
         if !titleMatches.isEmpty {
             Section {
-                ForEach(Array(titleMatches.enumerated()), id: \.element.id) { i, c in
-                    ChatListRow(chat: c, sheets: sheets, showsProject: true, plain: true,
-                                position: .of(i, in: titleMatches.count))
+                ForEach(titleMatches) { c in
+                    ChatListRow(chat: c, sheets: sheets, history: true)
                 }
             } header: {
                 ListLabel(text: "Chats", count: titleMatches.count)
@@ -423,7 +256,7 @@ struct ChatListView: View {
                         .font(.subheadline)
                         .foregroundStyle(Color.qInk2)
                 }
-                .padding(.horizontal, 1)
+                .padding(.horizontal, Space.xs)
                 .plainListRow(vertical: 8)
                 .selectionDisabled()
             }
@@ -432,7 +265,7 @@ struct ChatListView: View {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                             Text(app.chat(hit.chatId)?.title ?? "Chat")
-                                .displayFont { .system(.body, design: $0).weight(.semibold) }
+                                .font(.body.weight(.medium))
                                 .foregroundStyle(Color.qInk)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
@@ -445,14 +278,13 @@ struct ChatListView: View {
                             .foregroundStyle(Color.qInk2)
                             .lineLimit(3)
                     }
-                    .padding(.horizontal, Space.l)
+                    .padding(.horizontal, Space.xs)
                     .padding(.vertical, Space.m)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(CardSurface(radius: Radius.l))
-                    .contentShape(.rect(cornerRadius: Radius.l, style: .continuous))
+                    .contentShape(.rect)
                 }
-                .buttonStyle(PressableStyle(scale: 0.98))
-                .plainListRow(vertical: 5)
+                .buttonStyle(HistoryPressStyle())
+                .plainListRow(vertical: 0)
                 .selectionDisabled()
             }
         } header: {
@@ -461,38 +293,18 @@ struct ChatListView: View {
         .listSectionSeparator(.hidden)
     }
 
-    /// Sits at the optical centre of the space under the masthead (a little above true middle,
-    /// which reads as sagging there), and drifts in when the list empties.
+    /// Sits at the optical centre of the space, and drifts in when the list empties.
     private var emptyState: some View {
         EmptyState(title: showArchived ? "Nothing archived" : "No chats yet",
                    message: showArchived ? "Swipe a chat to archive it. It stays searchable." : "Everything you write stays on this iPhone until you export it.",
                    showMark: false) {
-            if !showArchived {
-                HStack(spacing: Space.m) {
-                    Button { app.startNewChat() } label: { Label("New chat", systemImage: "square.and.pencil") }
-                        .buttonStyle(.glassProminent)
-                    Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true) } label: {
-                        Label("New project", systemImage: "folder.badge.plus")
-                    }
-                    .buttonStyle(.glass)
-                }
-            }
+            EmptyView()
         }
         .entrance(emptyShown, role: .lead)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: .center, vertical: .opticalCenter))
         .onAppear { emptyShown = true }
         .onDisappear { emptyShown = false }
-    }
-
-    // MARK: Row
-
-    /// A day's chats as the rows of one card. The labels above already name the day, so a row
-    /// gives the time on it.
-    private func rows(_ chats: [Chat], showsPin: Bool = true) -> some View {
-        ForEach(Array(chats.enumerated()), id: \.element.id) { i, chat in
-            ChatListRow(chat: chat, sheets: sheets, showsProject: showArchived, plain: true, dayShown: true,
-                        showsPin: showsPin, position: .of(i, in: chats.count))
-        }
+        .allowsHitTesting(false)
     }
 
     // MARK: Actions
@@ -527,47 +339,6 @@ struct ChatListView: View {
             a[r][AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = Color.qAccentSoft
         }
         return a
-    }
-}
-
-// MARK: - Masthead
-
-/// The top of the chat list, set like the masthead of a journal: the day in small capitals in the
-/// accent, the name large in the serif beneath it. While a reply is being written, the live dot
-/// leads the line. Scrolls away with the list, and the bar picks the name up.
-private struct Masthead: View {
-    let title: String
-    let eyebrow: Text
-    var writing = false
-    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 40
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: Space.s) {
-                if writing {
-                    LiveDot(size: 6)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                }
-                eyebrow
-                    .font(.caption.weight(.semibold))
-                    .tracking(1.1)
-                    .textCase(.uppercase)
-                    .foregroundStyle(Color.qAccent)
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-            }
-            .animation(Motion.quick, value: writing)
-            Text(title)
-                .displayFont { .system(size: size, weight: .bold, design: $0) }
-                .tracking(-0.6)
-                .foregroundStyle(Color.qInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .contentTransition(.opacity)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
