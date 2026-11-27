@@ -20,6 +20,9 @@ struct ChatView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The home screen (☰ in the bar) rather than a chat pushed over a project's page (Back).
+    @Environment(\.atHome) private var atHome
+    @Environment(MenuDrawer.self) private var menu
 
     @State private var position = ScrollPosition(edge: .bottom)
     /// Following the bottom: new text moves the view only while this is on.
@@ -93,8 +96,12 @@ struct ChatView: View {
                           spared: { [panels] in panels.origins[.context].map { [$0] } ?? [] },
                           onTap: panels.closeFromBar)
         }
-        // A window left open doesn't wait for you to come back to the chat.
+        // A window left open doesn't wait for you to come back to the chat, nor stays open as the
+        // menu comes in over it.
         .onDisappear { panels.close() }
+        .onChange(of: menu.moving || app.menuOpen) { _, aside in
+            if aside { panels.close() }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
@@ -291,6 +298,9 @@ struct ChatView: View {
     /// item of its own, so each gets the bar's own button and sits centred in it.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if atHome {
+            ToolbarItem(placement: .topBarLeading) { MenuButton() }
+        }
         if session.path.isEmpty {
             ToolbarItem(placement: .topBarTrailing) {
                 IncognitoToggle(session: session)

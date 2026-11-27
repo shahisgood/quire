@@ -118,6 +118,8 @@ extension AppModel {
         for s in sessions.values { s.stop() }
         sessions = [:]
         path = []
+        // The chat that was home may not survive the import; land on Chats, where what came in is.
+        home = .chats
         await store.flush()
 
         var byChat: [String: [Message]] = [:]

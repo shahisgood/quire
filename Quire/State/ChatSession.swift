@@ -534,9 +534,8 @@ final class ChatSession {
 
     /// This chat is the one in front of you (not one still streaming behind another screen).
     private var isOnScreen: Bool {
-        guard !app.settingsOpen, UIApplication.shared.applicationState == .active else { return false }
-        if case .chat(let open)? = app.path.last { return open == chat.id }
-        return false
+        guard !app.settingsOpen, !app.menuOpen, UIApplication.shared.applicationState == .active else { return false }
+        return app.chatInFront == chat.id
     }
 
     /// A model's image, kept as an attachment on its reply.

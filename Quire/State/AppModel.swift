@@ -6,6 +6,15 @@ nonisolated enum SettingsSection: String, Hashable, Sendable, CaseIterable {
     case connection, generation, prompts, memory, appearance, data, about
 }
 
+/// What the main stack shows at its root: a chat (the screen Quire opens on), or one of the places
+/// the menu goes to. Everything else is pushed on top.
+nonisolated enum Home: Hashable, Sendable {
+    case chat(String)
+    case chats
+    case projects
+    case images
+}
+
 nonisolated enum Route: Hashable, Sendable {
     case chat(String)
     case project(String)
@@ -48,7 +57,16 @@ final class AppModel {
     @ObservationIgnored var sessions: [String: ChatSession] = [:]
 
     /// Navigation, owned here so launch can decide where to land and search hits can deep-link.
+    /// `home` is the root (set at launch); `path` is what's pushed on top of it.
+    var home: Home = .chats
     var path: [Route] = []
+
+    /// The menu: chats, projects and images, pulled in from the leading edge over the home screen.
+    var menuOpen = false
+    /// Chats is searching or selecting, and a sideways pull there belongs to it, not the menu.
+    var chatsBusy = false
+    /// Chats should open with its search field ready (the menu's search button asked).
+    var searchPending = false
 
     /// Settings opens as its own layer that slides in from the leading edge (the gear sits top-left),
     /// with its own stack for the sections inside it.
@@ -113,8 +131,24 @@ final class AppModel {
     /// begun, or the list. iOS keeps it while the app is merely put away, even if the system ends
     /// it in the background to free memory, and throws it away when you close the app yourself.
     var screen: String {
-        guard case .chat(let id)? = path.last else { return "list" }
-        return chat(id) != nil ? "chat:\(id)" : "new"
+        if let id = chatInFront { return chat(id) != nil ? "chat:\(id)" : "new" }
+        switch home {
+        case .chats: return "chats"
+        case .projects: return "projects"
+        case .images: return "images"
+        case .chat: return "new"
+        }
+    }
+
+    /// The chat in front, if a chat is what's in front: the top of the stack, or the home chat
+    /// when nothing is pushed over it.
+    var chatInFront: String? {
+        if let last = path.last {
+            if case .chat(let id) = last { return id }
+            return nil
+        }
+        if case .chat(let id) = home { return id }
+        return nil
     }
 
     /// Where a launch lands. Only a launch decides: coming back to an app that's still open never
@@ -125,12 +159,17 @@ final class AppModel {
     /// you're back on the chat you left when it's been under half a minute; otherwise a fresh
     /// chat is waiting.
     func land(restoring saved: String) {
-        if saved == "list" {
-            path = []
-            return
+        path = []
+        menuOpen = false
+        switch saved {
+        // "list" is what the scene kept before the menu, for the chat list it was then.
+        case "list", "chats": home = .chats; return
+        case "projects": home = .projects; return
+        case "images": home = .images; return
+        default: break
         }
         if saved.hasPrefix("chat:"), let c = chat(String(saved.dropFirst(5))), !c.archived {
-            path = stack(for: c.id)
+            home = .chat(c.id)
             return
         }
         if saved.isEmpty {
@@ -138,43 +177,69 @@ final class AppModel {
             let leftAt = defaults.double(forKey: Left.at)
             let recent = leftAt > 0 && Date().timeIntervalSince1970 - leftAt < Self.resumeWindow
             if recent, let id = defaults.string(forKey: Left.chat), let c = chat(id), !c.archived {
-                path = stack(for: id)
+                home = .chat(id)
                 return
             }
         }
-        path = [.chat(newChat().chat.id)]
+        home = .chat(newChat().chat.id)
     }
 
     /// The saved chat on screen, if a chat is what's on screen.
     private var chatOnScreen: String? {
-        guard !settingsOpen, case .chat(let id)? = path.last, chat(id) != nil else { return nil }
+        guard !settingsOpen, !menuOpen, let id = chatInFront, chat(id) != nil else { return nil }
         return id
     }
 
+    /// Opens a chat as the home screen, from anywhere: the menu, Chats, a search hit, a toast.
     func openChat(_ id: String, highlight: String? = nil) {
         if let highlight { session(for: id)?.highlightId = highlight }
-        path = stack(for: id)
+        home = .chat(id)
+        path = []
+        menuOpen = false
         closeSettings()
     }
 
-    /// A chat in a project opens over its project, so going back lands there rather than on a list
-    /// the chat isn't in.
-    private func stack(for chatId: String, projectId: String? = nil) -> [Route] {
-        let pid = projectId ?? chat(chatId)?.folderId
-        if let p = project(pid) { return [.project(p.id), .chat(chatId)] }
-        return [.chat(chatId)]
+    /// Opens a chat from a list: in place of the home screen when the list is one (Chats), or on
+    /// top when it's a pushed page (a project's), so going back returns there.
+    func show(chat id: String) {
+        if path.isEmpty { openChat(id) } else { path.append(.chat(id)) }
     }
 
-    /// Opens a fresh chat; one started in a project opens over the project.
+    /// Opens a fresh chat: on top of its project's page when that's where it was started, otherwise
+    /// as the home screen.
     func startNewChat(persona: Preset? = nil, incognito: Bool = false, projectId: String? = nil) {
         let s = newChat(persona: persona, incognito: incognito, projectId: projectId)
-        path = stack(for: s.chat.id, projectId: s.chat.folderId)
+        if let pid = s.chat.folderId, case .project(pid)? = path.last {
+            path.append(.chat(s.chat.id))
+        } else {
+            home = .chat(s.chat.id)
+            path = []
+        }
+        menuOpen = false
         closeSettings()
     }
+
+    /// One of the menu's places, as the home screen.
+    func openHome(_ place: Home) {
+        home = place
+        path = []
+        menuOpen = false
+    }
+
+    func openMenu() {
+        guard !menuOpen else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        menuOpen = true
+    }
+
+    func closeMenu() { if menuOpen { menuOpen = false } }
 
     /// Pushes onto whichever stack is on screen: the settings layer when it's open, else the main one.
     func push(_ route: Route) {
-        if settingsOpen { settingsPath.append(route) } else { path.append(route) }
+        if settingsOpen { settingsPath.append(route) } else {
+            menuOpen = false
+            path.append(route)
+        }
     }
 
     /// Always opens at the top of settings, wherever it was left last time.
@@ -191,8 +256,7 @@ final class AppModel {
     func replyFinished(chatId: String, title: String, preview: String = "") {
         // Unless you're looking at the chat (or will be, the moment settings closes), its row in the
         // list shows a dot until you open it.
-        let onTop: Bool
-        if case .chat(let open)? = path.last { onTop = open == chatId } else { onTop = false }
+        let onTop = chatInFront == chatId && !menuOpen
         if !onTop { patchChat(chatId) { $0.unread = true } }
         // Away from Quire: a notification, if you asked for one, whichever chat it was.
         guard UIApplication.shared.applicationState == .active else {
@@ -294,7 +358,13 @@ final class AppModel {
         }
         chats.removeAll { ids.contains($0.id) }
         store.saveChats(chats)
-        if case .chat(let open)? = path.last, ids.contains(open) { path.removeLast() }
+        // A deleted chat leaves the screen: popped if it was pushed, and the home chat, if it was
+        // that, gives way to a fresh one.
+        path.removeAll { route in
+            if case .chat(let c) = route { return ids.contains(c) }
+            return false
+        }
+        if case .chat(let h) = home, ids.contains(h) { home = .chat(newChat().chat.id) }
     }
 
     /// Add a complete chat (from duplicate or branch) and its messages.

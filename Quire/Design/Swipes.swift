@@ -90,6 +90,120 @@ final class SettingsDrawer {
     }
 }
 
+// MARK: - Menu drawer
+
+/// Where the menu is while a finger moves it: pulled in from the leading edge over a home screen,
+/// or pushed back off it. Its own type, apart from settings' drawer, since both live in the
+/// environment. Only `RootView` and the menu read it.
+@Observable
+final class MenuDrawer {
+    /// How far the menu reaches across the screen when open.
+    var width: CGFloat = 320
+    /// How far the menu has been pulled in (0…width) before it's open.
+    private(set) var opening: CGFloat? = nil
+    /// How far the open menu has been pushed back toward the leading edge (≤ 0).
+    private(set) var closing: CGFloat = 0
+    /// Counts swipes, so the settle of one can't tidy up after the next.
+    private var swipe = 0
+    private var pushing = false
+
+    /// The menu is on its way in or out under a finger.
+    var moving: Bool { opening != nil || pushing }
+
+    // Home screen → menu, left to right.
+
+    func pullChanged(_ x: CGFloat, app: AppModel) {
+        if opening == nil {
+            swipe += 1
+            // The keyboard goes as the menu starts to come in, not once it's there.
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        opening = min(max(x, 0), width)
+    }
+
+    func pullEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
+        guard let from = opening else { return }
+        let id = swipe
+        let opens = v > 500 || (x > width * 0.33 && v > -200)
+        let to: CGFloat = opens ? width : 0
+        withAnimation(Self.settle(from: from, to: to, velocity: v)) {
+            opening = to
+        } completion: { [self] in
+            guard swipe == id else { return }
+            // Already where it belongs, so hand over without a second slide.
+            Self.instantly {
+                if opens { app.menuOpen = true }
+                opening = nil
+            }
+        }
+    }
+
+    // Menu → home screen, right to left.
+
+    func pushChanged(_ x: CGFloat) {
+        if !pushing {
+            pushing = true
+            swipe += 1
+        }
+        closing = min(0, x)
+    }
+
+    func pushEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
+        pushing = false
+        let id = swipe
+        let closes = v < -500 || (-x > width * 0.33 && v < 200)
+        let to: CGFloat = closes ? -width : 0
+        withAnimation(Self.settle(from: closing, to: to, velocity: v)) {
+            closing = to
+        } completion: { [self] in
+            guard swipe == id, closes else { return }
+            Self.instantly {
+                app.menuOpen = false
+                closing = 0
+            }
+        }
+    }
+
+    /// Carries on at the finger's speed and settles without a bounce, so a flick lands as quickly
+    /// as it was thrown.
+    private static func settle(from: CGFloat, to: CGFloat, velocity: CGFloat) -> Animation {
+        if UIAccessibility.isReduceMotionEnabled { return .easeOut(duration: 0.2) }
+        let distance = to - from
+        guard abs(distance) > 1 else { return Motion.quick }
+        let relative = max(-12, min(12, Double(velocity / distance)))
+        return .interpolatingSpring(duration: 0.4, bounce: 0, initialVelocity: relative)
+    }
+
+    private static func instantly(_ body: () -> Void) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t, body)
+    }
+}
+
+/// A sideways drag that gives way at once to one that moves more up or down than across (so a
+/// list under it still scrolls), reporting how far it has gone and, at the end, how fast, both in
+/// the window's coordinates so a view that moves with the finger doesn't skew them.
+struct SidewaysDrag: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> SidewaysPanRecognizer {
+        let pan = SidewaysPanRecognizer()
+        pan.maximumNumberOfTouches = 1
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: SidewaysPanRecognizer, context: Context) {
+        let dx = pan.translation(in: nil).x
+        switch pan.state {
+        case .began, .changed: changed(dx)
+        case .ended, .cancelled, .failed: ended(dx, pan.velocity(in: nil).x)
+        default: break
+        }
+    }
+}
+
 extension Route {
     /// Screens where a swipe from anywhere, not just the edge, goes back. Settings pages hold
     /// sliders and a scrubbable chart, so they keep the edge swipe alone.

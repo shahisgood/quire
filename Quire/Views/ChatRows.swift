@@ -108,7 +108,7 @@ struct ChatListRow: View {
     /// While selecting, taps go to the list (which ticks the row) rather than opening the chat.
     private var card: some View {
         Button {
-            app.path.append(.chat(chat.id))
+            app.show(chat: chat.id)
         } label: {
             ChatRow(chat: chat, showsProject: showsProject, dayShown: dayShown, showsPin: showsPin)
                 .padding(.horizontal, Space.l)
@@ -131,7 +131,7 @@ struct ChatListRow: View {
     /// lights up under the finger like a settings row.
     private func segment(_ position: RowPosition) -> some View {
         Button {
-            app.path.append(.chat(chat.id))
+            app.show(chat: chat.id)
         } label: {
             ChatRow(chat: chat, showsProject: showsProject, dayShown: dayShown, showsPin: showsPin)
                 .padding(.horizontal, Space.l)

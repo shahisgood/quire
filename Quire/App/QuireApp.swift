@@ -44,12 +44,13 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawer = SettingsDrawer()
+    @State private var menu = MenuDrawer()
     /// What was on screen, kept by iOS with the scene (see `AppModel.screen`).
     @SceneStorage("quire.screen") private var savedScreen = ""
     /// Launch has put you somewhere. Until then a plain page covers the stack.
     @State private var landed = false
 
-    /// 0 with settings closed, 1 with it covering the chats; follows the finger mid-swipe, either way.
+    /// 0 with settings closed, 1 with it covering everything; follows the finger mid-swipe.
     private var reveal: CGFloat {
         let w = max(drawer.width, 1)
         let r: CGFloat
@@ -58,6 +59,19 @@ struct RootView: View {
         else { r = 0 }
         return min(1, max(0, r))
     }
+
+    /// 0 with the menu away, 1 with it open; follows the finger mid-swipe, either way.
+    private var menuReveal: CGFloat {
+        let w = max(menu.width, 1)
+        let r: CGFloat
+        if app.menuOpen { r = 1 + menu.closing / w }
+        else if let opening = menu.opening { r = opening / w }
+        else { r = 0 }
+        return min(1, max(0, r))
+    }
+
+    /// The menu is on screen while open, and while it's being pulled in.
+    private var menuShown: Bool { app.menuOpen || menu.opening != nil }
 
     /// Settings is on screen while open, and while it's being pulled in over the chats.
     private var settingsShown: Bool { app.settingsOpen || drawer.opening != nil }
@@ -72,16 +86,66 @@ struct RootView: View {
         return app.settingsOpen ? Motion.drawerIn : Motion.drawerOut
     }
 
+    private var menuAnimation: Animation {
+        if reduceMotion { return .easeInOut(duration: 0.2) }
+        return app.menuOpen ? Motion.drawerIn : Motion.drawerOut
+    }
+
     var body: some View {
         @Bindable var app = app
         ZStack {
-            NavigationStack(path: $app.path) {
-                ChatListView()
-                    .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.path) }
+            // The menu lies under the home screen, which slides aside to show it; it comes from a
+            // little way off as it does, so the two read as layers, not one sheet moving.
+            ZStack(alignment: .leading) {
+                SideMenu(width: menu.width)
+                    .offset(x: reduceMotion ? 0 : (menuReveal - 1) * menu.width * 0.25)
+                    .opacity(reduceMotion ? Double(menuReveal) : 1)
+                    .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
+                                          ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
+                    .allowsHitTesting(app.menuOpen)
+                    .accessibilityHidden(!app.menuOpen)
+                    .accessibilityAction(.escape) { app.closeMenu() }
+
+                NavigationStack(path: $app.path) {
+                    HomeView()
+                        .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.path) }
+                }
+                .background(Color.qBase.ignoresSafeArea())
+                .allowsHitTesting(!app.menuOpen)
+                .overlay {
+                    // Dims as the menu comes in; open, a tap or a swipe back on what's left of it
+                    // closes the menu.
+                    ZStack {
+                        Color.black.opacity(0.24 * Double(menuReveal))
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                        if app.menuOpen {
+                            Color.clear
+                                .contentShape(.rect)
+                                .ignoresSafeArea()
+                                .onTapGesture { app.closeMenu() }
+                                .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
+                                                      ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
+                                .accessibilityElement()
+                                .accessibilityLabel("Close menu")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { app.closeMenu() }
+                        }
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    // A soft edge where the home screen meets the menu, seen only while it's aside.
+                    LinearGradient(colors: [.black.opacity(0.18 * Double(menuReveal)), .clear], startPoint: .trailing, endPoint: .leading)
+                        .frame(width: 16)
+                        .offset(x: -16)
+                        .allowsHitTesting(false)
+                        .ignoresSafeArea()
+                }
+                .offset(x: menuReveal * menu.width)
+                .accessibilityHidden(app.menuOpen)
             }
-            .background(Color.qBase.ignoresSafeArea())
-            // A push in mirror image: the chats give way a little in the direction settings travels,
-            // and dim, so the two layers read as side by side rather than one replacing the other.
+            // A push in mirror image: everything gives way a little in the direction settings
+            // travels, and dims, so the two layers read as side by side.
             .offset(x: reduceMotion ? 0 : reveal * drawer.width * 0.3)
             .overlay {
                 Color.black.opacity(reduceMotion ? 0 : 0.12 * Double(reveal))
@@ -99,8 +163,13 @@ struct RootView: View {
             }
         }
         .environment(drawer)
+        .environment(menu)
         .animation(layerAnimation, value: app.settingsOpen)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { drawer.width = $0 }
+        .animation(menuAnimation, value: app.menuOpen)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+            drawer.width = w
+            menu.width = min(w - 64, 380)
+        }
         // Toasts live in a window of their own above everything, so their buttons get the tap
         // rather than whatever is underneath (the bar's buttons, a sheet).
         .onAppear { ToastWindow.install(app: app) }
@@ -148,6 +217,36 @@ struct RootView: View {
         case .newChat: app.startNewChat()
         case .incognito: app.startNewChat(incognito: true)
         case .open(let id): if app.chat(id) != nil { app.openChat(id) }
+        }
+    }
+}
+
+/// The main stack's root: the home screen Quire is on, which the menu changes. It stays put while
+/// what's in it changes, so the stack's swipes (the menu pulled in from any home screen, and back
+/// from anywhere on a pushed chat, project or Memory) are set up once, here.
+struct HomeView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(MenuDrawer.self) private var menu
+
+    var body: some View {
+        Group {
+            switch app.home {
+            case .chat(let id):
+                // Its own identity per chat, so opening another one reads it as new: marked read,
+                // and its title caught up if it missed one.
+                ChatScreen(chatId: id).id(id)
+            case .chats: ChatListView()
+            case .projects: ProjectsHomeView()
+            case .images: ImagesView()
+            }
+        }
+        .environment(\.atHome, true)
+        .background {
+            StackSwipes(pull: .init(direction: 1,
+                                    allowed: { [app] in app.path.isEmpty && !app.menuOpen && !app.settingsOpen && !app.chatsBusy },
+                                    changed: { [menu, app] in menu.pullChanged($0, app: app) },
+                                    ended: { [menu, app] in menu.pullEnded($0, velocity: $1, app: app) }),
+                        backAllowed: { [app] in !app.settingsOpen && !app.menuOpen && app.path.last?.swipesBackAnywhere == true })
         }
     }
 }

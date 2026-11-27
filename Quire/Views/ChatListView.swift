@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ChatListView: View {
     @Environment(AppModel.self) private var app
-    @Environment(SettingsDrawer.self) private var drawer
     @State private var query = ""
     @State private var hits: [SearchHit] = []
     @State private var searching = false
@@ -73,14 +72,14 @@ struct ChatListView: View {
         .overlay {
             if listed.isEmpty && !isSearching && (showArchived || app.folders.isEmpty) { emptyState }
         }
-        .background {
-            // Left to right anywhere on the list pulls settings in; the same swipe goes back from a
-            // chat, a project or Memory.
-            StackSwipes(pull: .init(direction: 1,
-                                    allowed: { [app] in app.path.isEmpty && !app.settingsOpen && !searchOpen && !isEditing },
-                                    changed: { [drawer, app] in drawer.pullChanged($0, app: app) },
-                                    ended: { [drawer, app] in drawer.pullEnded($0, velocity: $1, app: app) }),
-                        backAllowed: { [app] in !app.settingsOpen && app.path.last?.swipesBackAnywhere == true })
+        // Searching or selecting, a sideways pull is the list's own, not the menu's.
+        .onChange(of: searchOpen || isEditing, initial: true) { _, busy in app.chatsBusy = busy }
+        .onDisappear { app.chatsBusy = false }
+        // The menu's search button lands here with the field open.
+        .onChange(of: app.searchPending, initial: true) { _, pending in
+            guard pending else { return }
+            app.searchPending = false
+            if !searchOpen { openSearch() }
         }
         .animation(Motion.standard, value: showArchived)
         .animation(Motion.standard, value: isEditing)
@@ -130,13 +129,7 @@ struct ChatListView: View {
                 Button("Done") { withAnimation { editMode = .inactive; selection = [] } }
                     .fontWeight(.semibold)
             } else {
-                Button {
-                    app.openSettings()
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("Settings")
-                .accessibilityHint("Or swipe right anywhere on the list")
+                MenuButton()
             }
         }
         if !isEditing {
@@ -797,6 +790,8 @@ struct ChatTag: Identifiable {
 /// too, with a way out of it in the menu.
 struct NewChatButton: View {
     var projectId: String? = nil
+    /// The menu's own: a glass capsule that says what it does, rather than a bar button's symbol.
+    var capsule = false
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -835,8 +830,18 @@ struct NewChatButton: View {
             Divider()
             Button { app.push(.section(.prompts)) } label: { Label("Manage personas", systemImage: "person.crop.rectangle.stack") }
         } label: {
-            // The pencil reaches past the square, so the symbol is placed by its ink, not its frame.
-            OpticalSymbol("square.and.pencil")
+            if capsule {
+                Label("New chat", systemImage: "square.and.pencil")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.qOnAccent)
+                    .padding(.horizontal, Space.xl)
+                    .frame(height: 52)
+                    .glassEffect(.regular.tint(Color.qAccent).interactive(), in: .capsule)
+                    .contentShape(.capsule)
+            } else {
+                // The pencil reaches past the square, so the symbol is placed by its ink, not its frame.
+                OpticalSymbol("square.and.pencil")
+            }
         } primaryAction: {
             Haptics.tap()
             app.startNewChat(projectId: project?.id)
