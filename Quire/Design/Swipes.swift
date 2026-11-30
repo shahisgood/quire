@@ -158,7 +158,7 @@ extension Route {
 // MARK: - Stack swipes
 
 /// Sideways swipes that start anywhere on a screen rather than at its edge: going back, and pulling
-/// a layer across (settings over the chats, or back off them). They're UIKit gesture recognizers
+/// the menu in beside a home screen. They're UIKit gesture recognizers
 /// on the navigation controller around the view this sits behind, so they can go first ahead of
 /// a list's scrolling and its rows' swipe actions, while still giving way to things that move
 /// sideways themselves: sliders, switches, code that scrolls, text being selected.
@@ -437,11 +437,14 @@ struct StackSwipes: UIViewRepresentable {
         }
 
         /// The object behind the navigation controller's interactive pop, and the message it takes
-        /// from a pan. Every step is checked first, so on a system that differs this returns nil
-        /// rather than sending anything that isn't understood.
+        /// from a pan. This reads UIKit's own bookkeeping, which Apple may change in any release, so
+        /// every step is checked first (that the list exists, that it holds an object and not some
+        /// other kind of value, that the object answers the message): on a system that differs
+        /// this returns nil, and going back falls to the system's own swipe.
         private static func popHandler(of nav: UINavigationController) -> (target: NSObject, action: Selector)? {
             let action = NSSelectorFromString("handleNavigationTransition:")
-            guard let ivar = class_getInstanceVariable(UIGestureRecognizer.self, "_targets") else { return nil }
+            guard let ivar = class_getInstanceVariable(UIGestureRecognizer.self, "_targets"),
+                  let encoding = ivar_getTypeEncoding(ivar), String(cString: encoding).hasPrefix("@") else { return nil }
             let sources = [contentPop(of: nav), nav.interactivePopGestureRecognizer].compactMap { $0 }
             for source in sources {
                 guard let targets = object_getIvar(source, ivar) as? NSArray else { continue }

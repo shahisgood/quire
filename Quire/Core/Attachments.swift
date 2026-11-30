@@ -21,7 +21,9 @@ nonisolated enum AttachmentMaker {
     }
 
     /// Downscale to ≤1600 px on the long edge and re-encode as JPEG 0.86. A small, upright JPEG or
-    /// PNG that needs no resizing is kept as it is.
+    /// PNG that needs no resizing is kept as it is, unless it records where it was taken: one
+    /// with a location in it is always re-encoded, which leaves that (and the rest of what the
+    /// camera wrote) behind, so a photo never tells a model's provider where you were.
     @concurrent
     static func image(_ data: Data, name: String) async throws -> Attachment {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { throw Failure.unreadable(name) }
@@ -30,7 +32,8 @@ nonisolated enum AttachmentMaker {
         let h = props[kCGImagePropertyPixelHeight as String] as? Int ?? 0
         let orientation = props[kCGImagePropertyOrientation as String] as? Int ?? 1
         let longest = max(w, h)
-        if longest > 0, longest <= maxEdge, orientation == 1, data.count < 1_500_000, let mime = imageMime(data) {
+        let located = props[kCGImagePropertyGPSDictionary as String] != nil
+        if longest > 0, longest <= maxEdge, orientation == 1, !located, data.count < 1_500_000, let mime = imageMime(data) {
             return Attachment(kind: .image, mime: mime, name: name, size: data.count, dataUrl: dataURL(data, mime: mime))
         }
         let options: [String: Any] = [
@@ -56,9 +59,15 @@ nonisolated enum AttachmentMaker {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let name = url.lastPathComponent
-        guard let data = try? Data(contentsOf: url) else { throw Failure.unreadable(name) }
         let type = UTType(filenameExtension: url.pathExtension)
-        if type?.conforms(to: .image) == true { return try await image(data, name: name) }
+        let isImage = type?.conforms(to: .image) == true
+        // Its size is asked before it's read: a file of gigabytes is turned away, not loaded
+        // whole into memory first. (A picture is allowed more, since it's scaled down.)
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > (isImage ? maxFileBytes * 8 : maxFileBytes) {
+            throw Failure.tooLarge(name)
+        }
+        guard let data = try? Data(contentsOf: url) else { throw Failure.unreadable(name) }
+        if isImage { return try await image(data, name: name) }
         guard data.count <= maxFileBytes else { throw Failure.tooLarge(name) }
         let mime = type?.preferredMIMEType ?? "application/octet-stream"
         return Attachment(kind: .file, mime: mime, name: name, size: data.count, dataUrl: dataURL(data, mime: mime))

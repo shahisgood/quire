@@ -28,24 +28,46 @@ nonisolated enum Site {
         return parts[parts.count - 2]
     }
 
+    /// The part of a host that someone registered: "en.wikipedia.org" is "wikipedia.org",
+    /// "news.bbc.co.uk" is "bbc.co.uk". Icons are asked for by this and nothing longer, so nothing
+    /// a reply might have been steered into putting in front of a real domain is ever sent on.
+    static func registrable(_ host: String) -> String {
+        let parts = host.split(separator: ".").map(String.init)
+        // A bare name, or an address in numbers, as it is.
+        guard parts.count > 2, !parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return host }
+        let shared: Set<String> = ["co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "gob", "nic"]
+        let keep = (parts.last?.count == 2 && shared.contains(parts[parts.count - 2])) ? 3 : 2
+        return parts.suffix(keep).joined(separator: ".")
+    }
+
     /// Whether a link is a citation rather than words in a sentence: its text is the site's name,
-    /// its address, or a reference number. A link whose text is prose ("the official guide")
-    /// stays as it is, so nothing the model wrote goes missing.
+    /// its address, or a reference number. A link whose text is prose ("the official guide",
+    /// "HTTP/2 explained", a year) stays as it is, so nothing the model wrote goes missing.
     static func isCitation(_ text: String, host: String) -> Bool {
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if t.isEmpty { return true }
-        if t.allSatisfy({ $0.isNumber || $0 == "[" || $0 == "]" || $0 == "^" }), t.count <= 4 { return true }
-        for prefix in ["https://", "http://", "www."] where t.hasPrefix(prefix) { t.removeFirst(prefix.count) }
+        // A reference number: "1", "[12]", "^3". Up to three digits, so a year isn't one.
+        let digits = t.filter { $0 != "[" && $0 != "]" && $0 != "^" }
+        if !digits.isEmpty, digits.count <= 3, digits.allSatisfy(\.isNumber) { return true }
+        // An address written out.
+        var address = false
+        for prefix in ["https://", "http://", "www."] where t.hasPrefix(prefix) {
+            t.removeFirst(prefix.count)
+            address = true
+        }
+        if address { return true }
         while t.hasSuffix("/") { t.removeLast() }
-        if t == host || t.hasPrefix(host + "/") || host.hasSuffix("." + t) { return true }
-        if t.hasPrefix("http") || t.contains("/") && t.contains(".") && !t.contains(" ") { return true }
+        if t == host || t.hasPrefix(host + "/") { return true }
+        // "wikipedia.org" for en.wikipedia.org; never a bare ending such as "ai" or "com".
+        if t.contains("."), host.hasSuffix("." + t) { return true }
+        if t.contains("/") && t.contains(".") && !t.contains(" ") { return true }
         let site = name(host)
         return t == site || t.replacingOccurrences(of: " ", with: "") == site
     }
 
     /// The citation-style links in a piece of Markdown, in order, each once.
     static func citedLinks(in markdown: String) -> [URL] {
-        guard markdown.contains("](http"), let re = try? NSRegularExpression(pattern: #"\[([^\]\n]{0,80})\]\((https?://[^)\s]+)\)"#) else { return [] }
+        guard markdown.contains("](http"), let re = try? NSRegularExpression(pattern: #"\[([^\]\n]{0,80})\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)"#) else { return [] }
         let ns = markdown as NSString
         var out: [URL] = []
         for m in re.matches(in: markdown, range: NSRange(location: 0, length: ns.length)) {
@@ -86,32 +108,52 @@ nonisolated struct Source: Identifiable, Hashable, Sendable {
 
 /// Each site's icon, fetched once from DuckDuckGo's icon service (which is told the site's name
 /// and nothing else), kept on disk, and drawn small with softened corners. Off in Settings, no
-/// icon is ever asked for.
+/// icon is ever asked for, and the ones kept are thrown away. While an incognito chat is in front
+/// (`quiet`), nothing is asked for and nothing is kept: an icon already here is shown, a site
+/// that isn't gets the globe, so the chat's sources leave no trace here or there.
 @Observable
 final class Favicons {
     static let shared = Favicons()
 
     /// Settings → Appearance → Site icons.
     var enabled = true
+    /// An incognito chat is in front: no fetching, no keeping.
+    @ObservationIgnored var quiet = false
     private(set) var icons: [String: UIImage] = [:]
     @ObservationIgnored private var asked: Set<String> = []
+    /// When a fetch last failed, so a site that couldn't be reached is tried again later rather
+    /// than never (or on every redraw).
+    @ObservationIgnored private var failed: [String: Date] = [:]
 
     /// The icon if it's here; otherwise asks for it, and whoever read this redraws when it comes.
     func icon(_ host: String) -> UIImage? {
         guard enabled else { return nil }
+        let host = Site.registrable(host)
         if let i = icons[host] { return i }
+        if let at = failed[host], Date().timeIntervalSince(at) > 60 {
+            failed[host] = nil
+            asked.remove(host)
+        }
         if !asked.contains(host) {
             asked.insert(host)
-            Task { await load(host) }
+            let quiet = self.quiet
+            Task { await load(host, quiet: quiet) }
         }
         return nil
     }
 
+    /// Forgets every icon, in memory and on disk: when Site icons is turned off, and when
+    /// everything is erased.
+    func clear() {
+        icons = [:]
+        asked = []
+        failed = [:]
+        if let dir = Self.folder { try? FileManager.default.removeItem(at: dir) }
+    }
+
     private static var folder: URL? {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        guard let dir = base?.appendingPathComponent("Favicons", isDirectory: true) else { return nil }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Favicons", isDirectory: true)
     }
 
     private static func file(_ host: String) -> URL? {
@@ -119,17 +161,29 @@ final class Favicons {
         return safe.isEmpty ? nil : folder?.appendingPathComponent(safe + ".png")
     }
 
-    private func load(_ host: String) async {
+    private func load(_ host: String, quiet: Bool) async {
         if let f = Self.file(host), let data = try? Data(contentsOf: f), let img = UIImage(data: data) {
             icons[host] = img
             return
         }
-        guard let url = URL(string: "https://icons.duckduckgo.com/ip3/\(host).ico") else { return }
+        // Incognito: what's already here and no more. Asked again once it's over.
+        guard !quiet else {
+            asked.remove(host)
+            return
+        }
+        guard enabled, let url = URL(string: "https://icons.duckduckgo.com/ip3/\(host).ico") else { return }
         guard let fetched = try? await URLSession.shared.data(from: url),
               (fetched.1 as? HTTPURLResponse)?.statusCode == 200,
-              let raw = UIImage(data: fetched.0), let icon = Self.prepare(raw) else { return }
+              let raw = UIImage(data: fetched.0), let icon = Self.prepare(raw) else {
+            failed[host] = Date()
+            return
+        }
+        // Turned off, or gone incognito, while it was on its way: shown from memory at most.
+        guard enabled else { return }
         icons[host] = icon
-        if let f = Self.file(host), let png = icon.pngData() { try? png.write(to: f, options: .atomic) }
+        guard !self.quiet, let f = Self.file(host), let png = icon.pngData() else { return }
+        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? png.write(to: f, options: .atomic)
     }
 
     /// Small and square, its corners softened, at the screen's scale.
@@ -447,13 +501,29 @@ enum InAppBrowser {
 }
 
 extension View {
-    /// Links tapped in here open in Safari inside Quire; anything that isn't a web page goes to
-    /// the system as before.
-    func opensLinksInApp() -> some View {
-        environment(\.openURL, OpenURLAction { url in
-            guard InAppBrowser.open(url) else { return .systemAction }
-            Haptics.tap()
-            return .handled
+    /// Links tapped in here open in Safari inside Quire. A link to write an email or call a number
+    /// goes to the system, which asks first. Anything else (another app's own kind of link, a
+    /// shortcut to run) is not followed: a reply is the model's words, or a web page's passed on,
+    /// and a tap on one shouldn't be able to set something off elsewhere on the phone.
+    func opensLinksInApp() -> some View { modifier(InAppLinks()) }
+}
+
+private struct InAppLinks: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.environment(\.openURL, OpenURLAction { url in
+            if InAppBrowser.open(url) {
+                Haptics.tap()
+                return .handled
+            }
+            switch url.scheme?.lowercased() {
+            case "mailto", "tel":
+                return .systemAction
+            default:
+                app.toasts.show("Quire only opens web links", symbol: "link")
+                return .discarded
+            }
         })
     }
 }

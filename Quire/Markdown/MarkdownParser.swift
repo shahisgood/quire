@@ -62,8 +62,13 @@ nonisolated enum MarkdownParser {
         let rest = t.dropFirst(hashes)
         guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
         var body = rest.trimmingCharacters(in: .whitespaces)
-        // Optional closing hashes: "## Title ##"
-        while body.hasSuffix("#") { body.removeLast() }
+        // Optional closing hashes, "## Title ##": only a run of them set off by a space (or the
+        // whole of an empty heading), so "Intro to C#" keeps its sharp.
+        let closing = body.reversed().prefix(while: { $0 == "#" }).count
+        if closing > 0 {
+            let before = body.dropLast(closing)
+            if before.isEmpty || before.last == " " || before.last == "\t" { body = String(before) }
+        }
         return (hashes, body.trimmingCharacters(in: .whitespaces))
     }
 
@@ -145,7 +150,15 @@ nonisolated enum MarkdownParser {
 
     // MARK: Block parser
 
-    static func parse(lines: ArraySlice<String>) -> [MDBlock] {
+    /// How far quotes and lists may nest before what's inside is set as plain text. Nothing real
+    /// goes this deep; a line of a thousand ">" would otherwise nest until the app ran out of stack.
+    private static let maxDepth = 24
+
+    static func parse(lines: ArraySlice<String>, depth: Int = 0) -> [MDBlock] {
+        guard depth <= maxDepth else {
+            let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? [] : [.paragraph(text)]
+        }
         var out: [MDBlock] = []
         var i = lines.startIndex
         let end = lines.endIndex
@@ -221,12 +234,12 @@ nonisolated enum MarkdownParser {
                     else { break }
                     i += 1
                 }
-                out.append(.quote(parse(lines: inner[...])))
+                out.append(.quote(parse(lines: inner[...], depth: depth + 1)))
                 continue
             }
 
             if let first = listMarker(line) {
-                let (block, next) = parseList(lines, from: i, first: first)
+                let (block, next) = parseList(lines, from: i, first: first, depth: depth)
                 out.append(block)
                 i = next
                 continue
@@ -285,7 +298,7 @@ nonisolated enum MarkdownParser {
         return out
     }
 
-    private static func parseList(_ lines: ArraySlice<String>, from start: Int, first: ItemMarker) -> (MDBlock, Int) {
+    private static func parseList(_ lines: ArraySlice<String>, from start: Int, first: ItemMarker, depth: Int) -> (MDBlock, Int) {
         var items: [MDListItem] = []
         var current: [String] = []
         var contentIndent = first.contentIndent
@@ -301,7 +314,7 @@ nonisolated enum MarkdownParser {
                 if h.hasPrefix("[ ] ") || h == "[ ]" { checked = false; text[0] = String(h.dropFirst(3)).trimmingCharacters(in: .whitespaces) }
                 else if h.lowercased().hasPrefix("[x] ") || h.lowercased() == "[x]" { checked = true; text[0] = String(h.dropFirst(3)).trimmingCharacters(in: .whitespaces) }
             }
-            items.append(MDListItem(checked: checked, blocks: parse(lines: text[...])))
+            items.append(MDListItem(checked: checked, blocks: parse(lines: text[...], depth: depth + 1)))
             current = []
         }
 

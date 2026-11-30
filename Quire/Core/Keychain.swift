@@ -43,7 +43,11 @@ struct PKCE {
 
     init() {
         var bytes = [UInt8](repeating: 0, count: 48)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        // Never a string of zeros: if the system's source fails, Swift's own (also secure) fills in.
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+            var generator = SystemRandomNumberGenerator()
+            bytes = (0..<48).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+        }
         verifier = PKCE.base64url(Data(bytes))
         challenge = PKCE.base64url(Data(SHA256.hash(data: Data(verifier.utf8))))
     }

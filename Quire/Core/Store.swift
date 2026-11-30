@@ -26,6 +26,12 @@ final class Store {
     private var pending: [URL: @Sendable () async -> Void] = [:]
     private var pendingOrder: [URL] = []
     private var debounce: Task<Void, Never>?
+    /// Told, in words for a person, when a file couldn't be read whole or couldn't be written.
+    /// Set by the app model once it can show a message.
+    var onProblem: ((String) -> Void)?
+    /// What went wrong reading files before anyone was listening (at launch).
+    private(set) var loadNotes: [String] = []
+    private var saidWriteFailed = false
 
     init() {
         let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
@@ -44,23 +50,60 @@ final class Store {
 
     // MARK: Reading
 
-    private func read<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
+    /// A file that's there but can't be made sense of is never simply taken for empty: the next
+    /// save would then write over it, and whatever could have been recovered would be gone. It's
+    /// copied aside first, as it was, and the trouble is said.
+    private func read<T: Decodable>(_ type: T.Type, at url: URL, what: String? = nil) -> T? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch {
             storeLog.error("Could not decode \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+            setAside(url)
+            if let what { note("\(what) couldn't be read. The file as it was has been kept.") }
             return nil
         }
     }
 
-    func loadSettings() -> AppSettings { read(AppSettings.self, at: url("settings.json")) ?? AppSettings() }
-    func loadChats() -> [Chat] { read([Chat].self, at: url("chats.json")) ?? [] }
-    func loadMessages(_ chatId: String) -> [Message] { read([Message].self, at: messagesURL(chatId)) ?? [] }
+    /// A list, of which one unreadable entry doesn't cost the rest: what can be read is kept, the
+    /// original is copied aside, and how many were left out is said.
+    private func readList<E: Decodable>(_ type: E.Type, at url: URL, what: String) -> [E] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        if let all = try? JSONDecoder().decode([E].self, from: data) { return all }
+        storeLog.error("Could not decode all of \(url.lastPathComponent, privacy: .public)")
+        setAside(url)
+        guard let some = try? JSONDecoder().decode([Lossy<E>].self, from: data) else {
+            note("\(what) couldn't be read. The file as it was has been kept.")
+            return []
+        }
+        let kept = some.compactMap(\.value)
+        note("Part of \(what.lowercased()) couldn't be read (\(some.count - kept.count) of \(some.count)). The file as it was has been kept.")
+        return kept
+    }
+
+    /// One entry of a list, or nothing where it can't be read.
+    nonisolated private struct Lossy<E: Decodable>: Decodable {
+        let value: E?
+        init(from decoder: Decoder) throws { value = try? E(from: decoder) }
+    }
+
+    /// A copy of a damaged file beside the original, under a name nothing else reads.
+    private func setAside(_ url: URL) {
+        let copy = url.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))")
+        try? FileManager.default.copyItem(at: url, to: copy)
+    }
+
+    private func note(_ text: String) {
+        if let onProblem { onProblem(text) } else { loadNotes.append(text) }
+    }
+
+    func loadSettings() -> AppSettings { read(AppSettings.self, at: url("settings.json"), what: "Your settings") ?? AppSettings() }
+    func loadChats() -> [Chat] { readList(Chat.self, at: url("chats.json"), what: "Your list of chats") }
+    func loadMessages(_ chatId: String) -> [Message] { readList(Message.self, at: messagesURL(chatId), what: "This chat's messages") }
     func loadCatalogue() -> Catalogue? { read(Catalogue.self, at: url("catalogue.json")) }
-    func loadCosts() -> [DayCost] { read([DayCost].self, at: url("costs.json")) ?? [] }
-    func loadPresets() -> [Preset] { read([Preset].self, at: url("presets.json")) ?? [] }
-    func loadMemory() -> [MemoryEntry] { read([MemoryEntry].self, at: url("memory.json")) ?? [] }
-    func loadFolders() -> [Folder] { read([Folder].self, at: url("folders.json")) ?? [] }
+    func loadCosts() -> [DayCost] { readList(DayCost.self, at: url("costs.json"), what: "Your spending record") }
+    func loadPresets() -> [Preset] { readList(Preset.self, at: url("presets.json"), what: "Your personas") }
+    func loadMemory() -> [MemoryEntry] { readList(MemoryEntry.self, at: url("memory.json"), what: "Your memory") }
+    func loadFolders() -> [Folder] { readList(Folder.self, at: url("folders.json"), what: "Your projects") }
 
     // MARK: Writing
 
@@ -98,7 +141,18 @@ final class Store {
 
     private func write<T: Encodable & Sendable>(_ value: T, to url: URL) {
         let writer = self.writer
-        schedule(url) { await writer.write(value, to: url) }
+        schedule(url) { [weak self] in
+            let saved = await writer.write(value, to: url)
+            if !saved { await self?.writeFailed() }
+        }
+    }
+
+    /// Said once a launch: a failed save is usually a full disk, and saying it for every file
+    /// would bury the message.
+    private func writeFailed() {
+        guard !saidWriteFailed else { return }
+        saidWriteFailed = true
+        onProblem?("Quire couldn't save to this iPhone's storage (is it full?). What you do until that's fixed may not be kept.")
     }
 
     func saveSettings(_ s: AppSettings) {
@@ -147,12 +201,18 @@ final class Store {
 }
 
 actor DiskWriter {
-    func write<T: Encodable & Sendable>(_ value: T, to url: URL) {
+    /// Whether the file was written.
+    @discardableResult
+    func write<T: Encodable & Sendable>(_ value: T, to url: URL) -> Bool {
         do {
             let data = try JSONEncoder().encode(value)
+            // The folder may have been removed since (everything erased while a save was waiting).
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
         } catch {
             storeLog.error("Write failed for \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 

@@ -8,33 +8,40 @@ Choices made in porting Quire from the PWA to native SwiftUI, one line of reason
 - **XcodeGen instead of a committed `.xcodeproj`.** The project is generated in CI from `project.yml`, so it can't drift or be hand-edited wrong.
 - **Built on GitHub Actions (`macos-26`), unsigned.** Signing happens at install time with Sideloadly, AltStore or SideStore and the user's own Apple ID, so no certificates or secrets live in the repo.
 - **Swift 5 language mode, main-actor-by-default, approachable concurrency.** The code was written where no Swift compiler could be installed, so Swift 5 mode keeps concurrency diagnostics as warnings for the first builds. Value types are marked `nonisolated` so their Codable/Hashable conformances can be used anywhere. **Flip `SWIFT_VERSION` to `6.0` once a build log is clean.**
-- **No third-party packages.** Markdown, highlighting, storage, charts and networking use Foundation, SwiftUI, UIKit, ImageIO, Network and Charts only.
+- **No third-party packages.** Everything is Apple's own frameworks: Foundation, SwiftUI, UIKit, ImageIO, Network, Charts, WebKit and PDFKit (PDF export), Photos (recent photos in the attach window), BackgroundTasks and UserNotifications (replies that finish while you're away), Security and CryptoKit (the Keychain and sign-in).
+- **Bundled fonts are byte-identical to their publishers' files.** Allo from `joshpuckett/allo`; Geist Sans and Mono from the `geist` npm package (1.9.2); Geist Serif and Pixel from `vercel/geist-font`. Checked by hash in 1.7.0.
 
 ## Data
 
 - **JSON files, not SwiftData.** The on-disk format is the PWA's backup format split into files (`chats.json`, `messages/<chatId>.json`, `presets.json`, `memory.json`, `folders.json`…), so import and export are a straight copy with no migration layer.
-- **Lenient decoding everywhere.** A missing or mistyped field falls back to a default instead of failing the file, because the other side of an import may be an older or newer build of either app.
+- **Lenient decoding everywhere.** A missing or mistyped field falls back to a default instead of failing the file, because the other side of an import may be an older or newer build of either app. A list with one unreadable entry keeps the rest. A file that can't be read at all is copied aside (`*.damaged-<time>`) before anything can be saved over it, and you're told.
 - **Writes are coalesced per file for 300 ms**, then encoded and written off the main thread in order. Dragging a slider or streaming a reply never rewrites a file dozens of times a second. Everything is flushed before export, search and backgrounding.
-- **Per-chat export carries only those chats** and the personas they use, never memory or settings. The PWA put everything into a single-chat export; sharing a chat shouldn't share what you've told the app about yourself. Full backups are unchanged.
+- **Per-chat export carries only those chats** and the personas they use, never memory or settings. That includes the copy of the exact request each reply keeps (which holds the system prompt and any memory sent with it): it is stripped from a per-chat export. The PWA put everything into a single-chat export; sharing a chat shouldn't share what you've told the app about yourself. Full backups are unchanged.
+- **Files made for sharing are thrown away.** Exports are written under one temporary folder, removed when the share sheet is done with them, and swept at the next launch.
 - **Import merge rules are the PWA's:** chats, messages, folders and personas by id; memory added only when the text is new; day costs only for days not already present. "Replace" asks you to type "replace".
+- **An imported file never changes where requests go or which key is used.** Merging leaves settings alone entirely. Replacing takes the file's settings except the API base URL, which is never read from a file, and the key, which is taken only when this iPhone has none. A backup file is data from outside; it must not be able to send your key to a server of its choosing.
 
 ## Security
 
-- **The API key lives in the Keychain** (`AfterFirstUnlockThisDeviceOnly`), never in the settings file. Backups include it only if you switch on "Include API key".
+- **The API key lives in the Keychain** (`AfterFirstUnlockThisDeviceOnly`), never in the settings file. Backups include it only if you switch on "Include API key". Requests use a network session that keeps no cache and no cookies on disk.
+- **Links in replies open only the web.** `http` and `https` open in Safari inside Quire; `mailto` and `tel` go to the system, which asks; any other kind of link is not followed, since a reply's text can come from a web page.
+- **Site icons are asked for by registered domain only** (`wikipedia.org`, never `en.wikipedia.org`), and not at all in an incognito chat.
 - **Sign in with OpenRouter uses the code-display PKCE flow**, where openrouter.ai shows a code to paste back. OpenRouter's docs don't mention custom URL schemes, so a `quire://` callback could fail in ways that are hard to diagnose.
 - **`HTTP-Referer`** is the Quire GitHub repository, so requests are attributed to Quire on the OpenRouter activity page.
 
 ## Streaming and lifecycle
 
-- **One stream engine per chat (`ChatSession`), kept alive while it streams.** You can go back to the list or open settings mid-reply. Idle sessions are dropped when another chat opens.
+- **One stream engine per chat (`ChatSession`), kept alive while it streams.** You can open the menu, another chat or settings mid-reply. Idle sessions are dropped when another chat opens.
 - **The live reply is published at most 20 times a second** and persisted every 1.5 s and at the end. Inline Markdown is cached per paragraph, so a long reply only re-parses the paragraph that's still growing.
-- **Backgrounding doesn't abort the stream immediately.** The PWA aborted because Safari suspends the page; a native app gets about 30 seconds of background time, and only if that runs out is the reply cancelled and kept as "interrupted".
+- **A reply carries on after you leave.** It asks iOS 26 for a continued-processing task as it starts, shown as a card you can stop it from; without one it still gets the half-minute iOS allows, and only if that runs out is the reply cancelled and kept as "interrupted".
+- **Costs are counted once, from what was billed.** A request that fails before anything comes back counts nothing. A continued reply adds to what the message already cost. OpenRouter's own figure replaces the estimate a few seconds later, even if you've moved to another chat. The small calls that name a chat and look for facts to remember are counted with the day, and are routed by the same provider rules as chats.
 - **Autoscroll follows new text only while you're near the bottom.** Scrolling up to read stops the follow; a glass "Latest" pill brings it back. Long chats show the last 40 messages with "Show earlier", the native equivalent of the PWA's windowing, which keeps scroll positions stable.
 
 ## Interface
 
 - **The reading object, made native.** Replies are typeset in New York (or SF, if you choose Sans) under a small-caps folio line with the model's name and a hairline rule; your messages are raised hairline cards. Large titles throughout use the serif. One periwinkle accent marks what's alive: the streaming cursor (the same mark as the app icon), the send button, current selections.
-- **Settings is a dashboard first.** Account status with remaining credit, today/7-day/30-day spending with a 14-day chart, then sections that each show their state in one line, so most questions are answered without opening anything.
+- **The chat is home; everything else is beside it.** A menu pulled in from the leading edge holds search, Projects, Images, recent chats and the way to all of them; Settings rises from it as a sheet. Settings is groups of plain rows, each showing how it stands; spending has a page of its own.
+- **Incognito leaves nothing that was said.** An incognito chat is never written to storage, never named, uses no memory, and is cleared when you leave it. What its replies cost is still added to the day's spending, as an amount only.
 - **Help is one tap away.** Every generation control has an (i) that reveals what it does, in the PWA's words.
 - **Destructive actions are tiered.** Archive is instant with Undo; deleting a chat or message asks once; erasing everything, replacing on import, and clearing memory ask you to type a word.
 - **Text size follows Dynamic Type**, and "Reply size" shifts replies relative to it rather than overriding it.
@@ -44,6 +51,8 @@ Choices made in porting Quire from the PWA to native SwiftUI, one line of reason
 
 ## Not verified
 
-- **Not compiled before the first CI run.** No Swift toolchain could be installed where this was written (the download hosts and container registries were unreachable). Every file passes a Swift grammar check, and the code was reviewed line by line for type and isolation errors, but expect a round or two of compiler errors on the first builds. The workflow prints just the `error:` lines to paste back.
-- **Not run against live OpenRouter or a real iPhone.** Request and response shapes are ported from the PWA, and the PWA's list of likely drift points (file attachment shape, `reasoning_details`, `usage.cost`, `/key` fields) applies unchanged.
+- **Never run by its author.** Quire is written where no Swift compiler or simulator is available. Every version is compiled on GitHub Actions and its build log read in full, but how it looks, feels and behaves on a phone has only ever been checked by the person using it. Each release note lists what to try.
+- **No tests.** There is no test target yet. `QUIRECODE.md` proposes one as the first step of the Code work.
+- **Going back from anywhere relies on UIKit's internals.** The swipe-from-anywhere back gesture reads how the navigation controller's own pop gesture is wired, which Apple can change in any release. Each step is checked, and if the wiring differs the system's own back swipe is used instead (`Swipes.swift`).
 - **Default model ids** (`deepseek/deepseek-v4-flash-0731`, `z-ai/glm-5.3-flash`) are the PWA's guesses, resolved against the live catalogue by name pattern exactly as in the PWA.
+- **Web search still uses OpenRouter's `web` plugin**, which OpenRouter now marks as deprecated in favour of its `openrouter:web_search` tool. It works today; moving over is noted in `QUIRECODE.md`.

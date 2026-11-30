@@ -545,8 +545,9 @@ enum NavigationTypography {
 
 // MARK: - Motion
 
-/// Motion tokens. Everything in the app animates with one of these, and every one of them collapses
-/// to a plain crossfade (or nothing) when Reduce Motion is on.
+/// Motion tokens. Everything in the app animates with one of these. They are plain animations:
+/// where a movement matters under Reduce Motion (things that slide, grow or spring), the view
+/// using one checks the setting itself and takes a short fade instead.
 enum Motion {
     static let press = Animation.snappy(duration: 0.16)
     static let quick = Animation.smooth(duration: 0.2)

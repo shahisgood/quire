@@ -61,6 +61,17 @@ enum ChatOps {
         }))
     }
 
+    /// The chats as a JSON file, for the share sheet; says so if the file can't be made.
+    static func export(_ app: AppModel, _ ids: Set<String>, sheets: ListSheets) {
+        Task {
+            do {
+                sheets.share = SharedFile(url: try await app.exportChats(ids))
+            } catch {
+                app.toasts.show("Couldn't make the file to share", symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
     static func togglePin(_ app: AppModel, _ chat: Chat) {
         withAnimation(Motion.standard) { app.patchChat(chat.id) { $0.pinned.toggle() } }
         Haptics.selection()
@@ -150,7 +161,7 @@ struct ChatListRow: View {
         Menu {
             Button { sheets.pdf = PDFRequest(chatId: chat.id) } label: { Label("PDF", systemImage: "doc.richtext") }
             Button {
-                if let url = try? app.exportChats([chat.id]) { sheets.share = SharedFile(url: url) }
+                ChatOps.export(app, [chat.id], sheets: sheets)
             } label: { Label("JSON backup", systemImage: "curlybraces") }
         } label: { Label("Export", systemImage: "square.and.arrow.up") }
         Button { ChatOps.archive(app, [chat.id], to: !chat.archived) } label: {

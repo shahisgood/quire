@@ -82,21 +82,38 @@ final class ChatSession {
         messages.values.filter { $0.parentId == parentId }.sorted { $0.createdAt < $1.createdAt }
     }
 
+    // Both walks remember where they've been: messages from an imported file could name each
+    // other as parents in a ring, and a walk round a ring never ends.
     private func deepest(from id: String) -> String {
         var cur = id
-        while let last = children(of: cur).last { cur = last.id }
+        var seen: Set<String> = [id]
+        while let last = children(of: cur).last, seen.insert(last.id).inserted { cur = last.id }
         return cur
     }
 
     private func computePath(to leaf: String?) -> [String] {
         var out: [String] = []
+        var seen: Set<String> = []
         var cur: Message? = nil
         if let leaf { cur = messages[leaf] }
-        while let m = cur {
+        while let m = cur, seen.insert(m.id).inserted {
             out.append(m.id)
             if let p = m.parentId { cur = messages[p] } else { cur = nil }
         }
         return out.reversed()
+    }
+
+    /// Brings a message onto the branch shown, if it's on another (a search hit in a version you
+    /// edited away, say). Says whether it's now there to scroll to.
+    @discardableResult
+    func reveal(_ messageId: String) -> Bool {
+        if path.contains(messageId) { return true }
+        guard messages[messageId] != nil, !generating else { return false }
+        let leaf = deepest(from: messageId)
+        path = computePath(to: leaf)
+        chat.activeLeafId = leaf
+        saveChat()
+        return path.contains(messageId)
     }
 
     func siblingInfo(_ id: String) -> (index: Int, count: Int) {
@@ -261,7 +278,7 @@ final class ChatSession {
 
     func setModel(_ id: String) {
         chat.modelId = id
-        app.touchRecent(id)
+        if !chat.isIncognito { app.touchRecent(id) }
         saveChat()
     }
 
@@ -372,7 +389,7 @@ final class ChatSession {
         ensurePersisted()
         saveChat()
         saveMessages()
-        app.touchRecent(chat.modelId)
+        if !chat.isIncognito { app.touchRecent(chat.modelId) }
         startGeneration(assistantId: asst.id, modelId: chat.modelId)
         // Name it now from the opening message, rather than after the whole reply has arrived.
         if opening && !trimmed.isEmpty {
@@ -391,7 +408,7 @@ final class ChatSession {
         chat.activeLeafId = asst.id
         if modelId != nil {
             chat.modelId = mid
-            app.touchRecent(mid)
+            if !chat.isIncognito { app.touchRecent(mid) }
         }
         saveChat()
         saveMessages()
@@ -425,6 +442,8 @@ final class ChatSession {
         m.reasoning = nil
         m.error = nil
         m.usage = nil
+        // The failed attempt's id too, or its figures would be fetched and set against this one.
+        m.generationId = nil
         m.status = .streaming
         messages[assistantId] = m
         path = computePath(to: assistantId)
@@ -456,7 +475,7 @@ final class ChatSession {
         var doomed: Set<String> = []
         var stack = [id]
         while let cur = stack.popLast() {
-            doomed.insert(cur)
+            guard doomed.insert(cur).inserted else { continue }
             stack += children(of: cur).map(\.id)
         }
         for d in doomed { messages[d] = nil }
@@ -621,8 +640,16 @@ final class ChatSession {
         let baseReason = continueMode ? (existing?.reasoning ?? "") : ""
         var content = base
         var reasoning = baseReason
-        var generationId = existing?.generationId
+        // This request's own id, whatever an earlier attempt or the first part of a continued
+        // reply was given: it's this one whose figures are looked up afterwards.
+        var generationId: String? = nil
         var usage: StreamUsage? = nil
+        // A continued reply is a second request, billed on top of the first. What the message
+        // already carries is added to, never set against.
+        let prior = continueMode ? existing?.usage : nil
+        // Erasing everything (or replacing it from a backup) while this is under way: its cost
+        // then belongs to nothing, and mustn't write the costs file back.
+        let epoch = app.dataEpoch
         var finish: String? = nil
         // Images the model draws go on the reply as attachments the moment they arrive.
         let baseImages = continueMode ? (existing?.attachments ?? []) : []
@@ -743,7 +770,13 @@ final class ChatSession {
                 let retriable = [429, 408, 502, 503, 504].contains(info.status) && content == base && attempt < 3
                 guard retriable else { finalError = info; break retryLoop }
                 attempt += 1
-                let wait = max((info.retryAfterMs ?? 0) / 1000, 1.5 * pow(2, Double(attempt - 1)))
+                // A fresh attempt: nothing of the failed one's (its id, any thinking it had begun).
+                generationId = nil
+                reasoning = baseReason
+                usage = nil
+                // As long as the server asks, within reason: a minute at most, so a wild header
+                // can't hold the chat "writing" for an hour.
+                let wait = min(60, max((info.retryAfterMs ?? 0) / 1000, 1.5 * pow(2, Double(attempt - 1))))
                 retryAt = nowMs() + wait * 1000
                 retryReason = info.message
                 do { try await Task.sleep(for: .seconds(wait)) } catch { aborted = true; break retryLoop }
@@ -761,11 +794,17 @@ final class ChatSession {
         let reasoningTokens: Int? = usage?.reasoningTokens ?? (newReasoning.isEmpty ? nil : Tokens.estimate(newReasoning))
         let promptTokens = usage?.promptTokens ?? promptEst
         let est = Double(promptTokens) * pPrompt + Double(completionTokens) * pComp + Double(reasoningTokens ?? 0) * pReason
-        let cost: Double
-        if let c = usage?.cost { cost = c + (usage?.webSearchCost ?? 0) } else { cost = est }
-        let finalUsage = Usage(promptTokens: promptTokens, completionTokens: completionTokens, reasoningTokens: reasoningTokens,
-                               costUsd: cost, authoritative: false, estimated: usage?.cost == nil, webSearchCostUsd: usage?.webSearchCost)
-        let prevCost = existing?.usage?.costUsd ?? 0
+        // A request that ended before anything at all came back (no figures, not even an id: a
+        // refusal, no credit, no connection) wasn't billed, so no estimate is counted for it.
+        let unbilled = (finalError != nil || aborted) && usage == nil && generationId == nil
+        // What OpenRouter charged, where it said; otherwise the estimate.
+        let cost: Double = unbilled ? 0 : (usage?.cost ?? est)
+        let priorReasoning = prior?.reasoningTokens
+        let finalUsage = Usage(promptTokens: (unbilled ? 0 : promptTokens) + (prior?.promptTokens ?? 0),
+                               completionTokens: completionTokens + (prior?.completionTokens ?? 0),
+                               reasoningTokens: (reasoningTokens == nil && priorReasoning == nil) ? nil : (reasoningTokens ?? 0) + (priorReasoning ?? 0),
+                               costUsd: cost + (prior?.costUsd ?? 0), authoritative: false, estimated: usage?.cost == nil,
+                               webSearchCostUsd: usage?.webSearchCost ?? prior?.webSearchCostUsd)
 
         let status: MessageStatus
         var err: MessageError? = nil
@@ -807,9 +846,12 @@ final class ChatSession {
         chat.tokenEstimate = contextTokens
         saveChat()
         saveMessages()
-        app.applyCostDelta(chatId: chat.id, delta: cost - prevCost, countMessage: true)
+        if app.dataEpoch == epoch {
+            app.applyCostDelta(chatId: chat.id, delta: cost, countMessage: !unbilled)
+            // Messages not yet in a backup. An incognito chat's never will be, and aren't counted.
+            if !chat.isIncognito { app.settings.messagesSinceExport = (app.settings.messagesSinceExport ?? 0) + 2 }
+        }
         if status == .complete && !deleted { app.replyFinished(chatId: chat.id, title: chat.title, preview: chat.lastPreview ?? "") }
-        app.settings.messagesSinceExport = (app.settings.messagesSinceExport ?? 0) + 2
 
         if status == .complete {
             Haptics.soft()
@@ -820,16 +862,23 @@ final class ChatSession {
             Haptics.warning()
         }
 
-        let webSearchCost = usage?.webSearchCost
+        let webSearchCost = usage?.webSearchCost ?? prior?.webSearchCostUsd
         if let gid = finalGenerationId, status != .error {
-            Task { [weak self] in
+            // Through the app, not this session: the figure takes a few seconds to come, and by
+            // then you may be in another chat and this session let go. It's applied all the same.
+            let chatId = chat.id
+            Task { [weak app] in
                 guard let g = await client.generationWithRetry(id: gid) else { return }
+                let p = g.nativeTokensPrompt > 0 ? g.nativeTokensPrompt : (g.tokensPrompt > 0 ? g.tokensPrompt : promptTokens)
+                let c = g.nativeTokensCompletion > 0 ? g.nativeTokensCompletion : (g.tokensCompletion > 0 ? g.tokensCompletion : completionTokens)
+                let r: Int? = g.nativeTokensReasoning > 0 ? g.nativeTokensReasoning : reasoningTokens
+                // This request's true figures, on top of the earlier part's when it was a continuation.
                 let authoritative = Usage(
-                    promptTokens: g.nativeTokensPrompt > 0 ? g.nativeTokensPrompt : (g.tokensPrompt > 0 ? g.tokensPrompt : promptTokens),
-                    completionTokens: g.nativeTokensCompletion > 0 ? g.nativeTokensCompletion : (g.tokensCompletion > 0 ? g.tokensCompletion : completionTokens),
-                    reasoningTokens: g.nativeTokensReasoning > 0 ? g.nativeTokensReasoning : reasoningTokens,
-                    costUsd: g.totalCost, authoritative: true, estimated: false, webSearchCostUsd: webSearchCost)
-                self?.applyAuthoritative(assistantId, authoritative)
+                    promptTokens: p + (prior?.promptTokens ?? 0),
+                    completionTokens: c + (prior?.completionTokens ?? 0),
+                    reasoningTokens: (r == nil && priorReasoning == nil) ? nil : (r ?? 0) + (priorReasoning ?? 0),
+                    costUsd: g.totalCost + (prior?.costUsd ?? 0), authoritative: true, estimated: false, webSearchCostUsd: webSearchCost)
+                app?.reconcile(chatId: chatId, messageId: assistantId, usage: authoritative, epoch: epoch)
             }
         }
         if status == .complete, let lastUser {
@@ -853,9 +902,12 @@ final class ChatSession {
         backgroundTask = .invalid
     }
 
+    /// A reply that couldn't even start. One that already has words (you asked to continue it
+    /// while offline, say) stays an interrupted reply, with Continue still on offer: marked as an
+    /// error, its only way on would be Retry, which starts it again from nothing.
     private func finishWithError(_ id: String, _ e: MessageError) {
         update(id) {
-            $0.status = .error
+            $0.status = $0.content.isEmpty ? .error : .interrupted
             $0.error = e
         }
         saveMessages()
@@ -868,7 +920,7 @@ final class ChatSession {
         messages[id] = m
     }
 
-    private func applyAuthoritative(_ id: String, _ usage: Usage) {
+    func applyAuthoritative(_ id: String, _ usage: Usage) {
         guard !deleted, let m = messages[id] else { return }
         let prev = m.usage?.costUsd ?? 0
         update(id) { $0.usage = usage }
@@ -953,10 +1005,16 @@ final class ChatSession {
                 // Room for whatever thinking the model insists on, before the title itself.
                 body["max_tokens"] = 1200
             }
+            // Routed as your chats are: the same providers refused, data collection denied if you
+            // deny it. The opening of a conversation is still the conversation.
+            if let routing = RequestBuilder.provider(app.settings.globalSettings.provider) { body["provider"] = routing }
             for attempt in 0..<2 {
                 guard !deleted else { return }
                 do {
+                    let epoch = app.dataEpoch
                     let r = try await app.client.complete(body: body)
+                    // Naming a chat costs a little; it's counted with the day, outside any chat.
+                    if app.dataEpoch == epoch { app.applyCostDelta(chatId: "", delta: r.usage?.cost ?? 0) }
                     guard let title = Self.cleanTitle(r.content) else { break }
                     // The chat may have been renamed (or deleted) while we waited.
                     guard !deleted, hasPlaceholderTitle else { return }

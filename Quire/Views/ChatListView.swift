@@ -136,7 +136,7 @@ struct ChatListView: View {
                 .disabled(selection.isEmpty)
                 Spacer()
                 Button {
-                    if let url = try? app.exportChats(selection) { sheets.share = SharedFile(url: url) }
+                    ChatOps.export(app, selection, sheets: sheets)
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
@@ -294,7 +294,7 @@ struct ChatListView: View {
     /// Sits at the optical centre of the space, and drifts in when the list empties.
     private var emptyState: some View {
         EmptyState(title: showArchived ? "Nothing archived" : "No chats yet",
-                   message: showArchived ? "Swipe a chat to archive it. It stays searchable." : "Everything you write stays on this iPhone until you export it.",
+                   message: showArchived ? "Swipe a chat to archive it. It stays searchable." : "Your chats are kept only on this iPhone, until you export them.",
                    showMark: false) {
             EmptyView()
         }

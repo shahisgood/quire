@@ -318,10 +318,8 @@ struct ImagesView: View {
 
     private func shareImage(_ item: DrawnImage) {
         guard let img = picture(item), let data = img.pngData() else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Quire image \(item.attachmentId.prefix(6)).png")
         do {
-            try data.write(to: url, options: .atomic)
-            share = SharedFile(url: url)
+            share = SharedFile(url: try Exports.write(data, named: "Quire image \(item.attachmentId.prefix(6)).png"))
         } catch {
             app.toasts.show("Couldn't share that image", symbol: "exclamationmark.triangle")
         }

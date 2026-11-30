@@ -18,6 +18,8 @@ struct PDFExportSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var options = PDFOptions()
     @State private var result: ChatPDF.Result? = nil
+    /// The options the pages on screen were set with, to go back to if new ones can't be set.
+    @State private var shownOptions: PDFOptions? = nil
     @State private var failure: String? = nil
     @State private var working = false
     @State private var hasReasoning = false
@@ -59,6 +61,8 @@ struct PDFExportSheet: View {
             }
         }
         .task(id: options) { await build() }
+        // The file was only ever for this sheet (and whoever it was shared with from here).
+        .onDisappear { if let result { Exports.remove(result.url) } }
     }
 
     /// While the first pages are being set.
@@ -143,14 +147,27 @@ struct PDFExportSheet: View {
         working = true
         defer { working = false }
         do {
-            let r = try await ChatPDF.make(session, app: app, options: options)
-            guard !Task.isCancelled else { return }
+            let made = options
+            let r = try await ChatPDF.make(session, app: app, options: made)
+            guard !Task.isCancelled else {
+                Exports.remove(r.url)
+                return
+            }
             failure = nil
+            // One file at a time: the pages it replaces are thrown away.
+            if let old = result, old.url != r.url { Exports.remove(old.url) }
             result = r
+            shownOptions = made
         } catch {
             guard !Task.isCancelled else { return }
-            if result == nil { failure = error.localizedDescription }
             Haptics.warning()
+            if result == nil {
+                failure = error.localizedDescription
+            } else if let shownOptions, shownOptions != options {
+                // The pages on screen are the old ones: put the options back to match them, and say so.
+                options = shownOptions
+                app.toasts.show("Couldn't set the pages that way", symbol: "exclamationmark.triangle")
+            }
         }
     }
 }

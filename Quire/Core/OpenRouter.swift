@@ -62,6 +62,8 @@ nonisolated enum ORParse {
             completionTokens: u["completion_tokens"]?.intValue ?? 0,
             reasoningTokens: u["completion_tokens_details"]?["reasoning_tokens"]?.intValue,
             cost: u["cost"]?.doubleValue,
+            // What the provider itself charged, when the request went out on a key of your own
+            // held with OpenRouter. Kept under its old name; it is not a web-search charge.
             webSearchCost: costDetails == nil ? nil : (costDetails?["upstream_inference_cost"]?.doubleValue ?? 0)
         )
     }
@@ -186,6 +188,10 @@ struct OpenRouterClient {
     var apiKey: String?
     var baseURL: String?
 
+    /// A session that keeps nothing on disk: no cache of responses (some of these requests carry
+    /// the key in a header, and a cache can store headers), no cookies.
+    private static let session = URLSession(configuration: .ephemeral)
+
     private var base: String {
         let b = (baseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if b.isEmpty { return Self.origin + "/api/v1" }
@@ -233,13 +239,13 @@ struct OpenRouterClient {
     // MARK: Endpoints
 
     func models() async throws -> [ORModel] {
-        let (data, resp) = try await URLSession.shared.data(for: request("/models", auth: false))
+        let (data, resp) = try await Self.session.data(for: request("/models", auth: false))
         try Self.check(resp, body: data)
         return (JSONValue.parse(data)?["data"]?.arrayValue ?? []).compactMap(ORParse.model)
     }
 
     func keyMeta() async throws -> KeyMeta {
-        let (data, resp) = try await URLSession.shared.data(for: request("/key"))
+        let (data, resp) = try await Self.session.data(for: request("/key"))
         try Self.check(resp, body: data)
         let d = JSONValue.parse(data)?["data"] ?? .object([:])
         let rl = d["rate_limit"]
@@ -256,7 +262,7 @@ struct OpenRouterClient {
 
     func generation(id: String) async throws -> GenerationStats {
         let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let (data, resp) = try await URLSession.shared.data(for: request("/generation?id=\(q)"))
+        let (data, resp) = try await Self.session.data(for: request("/generation?id=\(q)"))
         try Self.check(resp, body: data)
         let d = JSONValue.parse(data)?["data"] ?? .object([:])
         return GenerationStats(
@@ -292,7 +298,7 @@ struct OpenRouterClient {
         var b = body
         b["stream"] = true
         let req = try request("/chat/completions", method: "POST", body: JSONValue.object(b).data())
-        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        let (bytes, resp) = try await Self.session.bytes(for: req)
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes {
@@ -301,21 +307,31 @@ struct OpenRouterClient {
             }
             throw Self.makeError(http, body: data)
         }
+        // A stream ends properly with a reason for finishing and then "[DONE]". One that simply
+        // stops (the connection closed part-way) is reported as such, so the reply is kept as
+        // interrupted, with Continue on offer, and not passed off as complete.
+        var finished = false
         for try await line in bytes.lines {
             try Task.checkCancellation()
             guard let parsed = ORParse.line(line) else { continue }
             switch parsed {
             case .done: return
             case .chunk(let json):
-                if let ev = try ORParse.event(from: json) { onEvent(ev) }
+                if let ev = try ORParse.event(from: json) {
+                    if ev.finishReason != nil { finished = true }
+                    onEvent(ev)
+                }
             }
+        }
+        if !finished {
+            throw ORError(status: 0, code: "incomplete", message: "The connection closed before the reply was finished.")
         }
     }
 
     func complete(body: [String: JSONValue]) async throws -> CompletionResult {
         var b = body
         b["stream"] = false
-        let (data, resp) = try await URLSession.shared.data(for: request("/chat/completions", method: "POST", body: JSONValue.object(b).data()))
+        let (data, resp) = try await Self.session.data(for: request("/chat/completions", method: "POST", body: JSONValue.object(b).data()))
         try Self.check(resp, body: data)
         guard let j = JSONValue.parse(data) else { throw ORError(status: 0, code: "parse", message: "OpenRouter returned something that isn't JSON.") }
         if let e = j["error"], e.objectValue != nil { throw ORParse.errorObject(e, fallback: "Request failed") }
@@ -348,7 +364,7 @@ struct OpenRouterClient {
 
     func exchange(code: String, verifier: String) async throws -> String {
         let body: JSONValue = ["code": .string(code), "code_verifier": .string(verifier), "code_challenge_method": "S256"]
-        let (data, resp) = try await URLSession.shared.data(for: request("/auth/keys", method: "POST", auth: false, body: body.data()))
+        let (data, resp) = try await Self.session.data(for: request("/auth/keys", method: "POST", auth: false, body: body.data()))
         try Self.check(resp, body: data)
         guard let key = JSONValue.parse(data)?["key"]?.stringValue, !key.isEmpty else {
             throw ORError(status: 0, code: "no_key", message: "OpenRouter did not return a key.")

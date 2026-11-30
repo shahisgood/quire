@@ -42,12 +42,8 @@ enum ChatPDF {
         let (data, pages) = try await Typesetter().pdf(html: page, title: title,
                                                        paperColor: options.dark ? uiColor(p.base, dark: true) : .white,
                                                        ink2: uiColor(p.ink2, dark: options.dark))
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PDF", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("\(fileName(title)).pdf")
-        try data.write(to: url, options: .atomic)
+        // Among the exports, so it's thrown away with them once it's been shared or the sheet goes.
+        let url = try Exports.write(data, named: "\(fileName(title)).pdf")
         return Result(url: url, pages: pages, bytes: data.count)
     }
 

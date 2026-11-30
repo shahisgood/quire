@@ -13,6 +13,10 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+# The job reads the repository and uploads its own artifacts; it needs nothing else.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-26

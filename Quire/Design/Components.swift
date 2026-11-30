@@ -354,13 +354,47 @@ nonisolated struct SharedFile: Identifiable, Sendable {
     var id: String { url.path }
 }
 
-/// The system share sheet, for handing a file to Files, AirDrop, Mail and so on.
+/// The system share sheet, for handing a file to Files, AirDrop, Mail and so on. A file Quire
+/// made for the occasion (see `Exports`) is thrown away once it has been handed over, or when the
+/// sheet goes; only one copied to the clipboard is left, since pasting needs it still to be there
+/// (it goes the next time Quire opens).
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    /// Called when something was actually done with the items (saved, sent), not on a mere cancel.
+    var onShared: (() -> Void)? = nil
+
+    final class Coordinator {
+        var files: [URL] = []
+        var copied = false
+
+        func discard() {
+            guard !copied else { return }
+            for f in files { Exports.remove(f) }
+            files = []
+        }
     }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let coordinator = context.coordinator
+        coordinator.files = items.compactMap { $0 as? URL }
+        let onShared = self.onShared
+        vc.completionWithItemsHandler = { activity, completed, _, _ in
+            guard completed else { return }
+            if activity == .copyToPasteboard { coordinator.copied = true }
+            coordinator.discard()
+            onShared?()
+        }
+        return vc
+    }
+
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ vc: UIActivityViewController, coordinator: Coordinator) {
+        coordinator.discard()
+    }
 }
 
 /// Read-only text with real range selection (SwiftUI's text selection on iOS copies the whole string).

@@ -9,6 +9,9 @@ nonisolated enum Pricing {
 
     /// "$3", "$0.15", "free" — price per million tokens.
     static func perMillion(_ s: String?) -> String {
+        // A negative price is OpenRouter's way of saying it depends (a router that picks a model
+        // for you): not free.
+        if let s, let raw = Double(s), raw < 0 { return "varies" }
         let n = parse(s)
         if n == 0 { return "free" }
         let v = n * 1_000_000

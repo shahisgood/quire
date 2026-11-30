@@ -45,6 +45,7 @@ struct ChatView: View {
     @State private var deleting: Message? = nil
     @State private var viewingImage: Attachment? = nil
     @State private var share: SharedFile? = nil
+    @State private var shareText: SharedText? = nil
     @State private var exportingPDF = false
     /// A passage chosen to quote, handed to the message box once its sheet has gone.
     @State private var pendingQuote: String? = nil
@@ -118,17 +119,21 @@ struct ChatView: View {
             SelectTextSheet(text: m.content, onQuote: { pendingQuote = $0 })
         }
         .sheet(item: $share) { f in ShareSheet(items: [f.url]).presentationDetents([.medium, .large]) }
+        .sheet(item: $shareText) { t in ShareSheet(items: [t.text]).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $exportingPDF) { PDFExportSheet(chatId: session.chat.id) }
         .fullScreenCover(item: $viewingImage) { a in
             ImageGallery(images: galleryImages, startId: a.id)
         }
-        .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+        // The message is handed to the dialog's buttons, so closing the dialog (which clears
+        // `deleting`) can't leave Delete with nothing to delete.
+        .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { m in
             Button("Delete", role: .danger) {
-                if let m = deleting { withAnimation(Motion.standard) { session.delete(m.id) } }
+                withAnimation(Motion.standard) { session.delete(m.id) }
                 deleting = nil
             }
-        } message: {
-            Text("Later messages on this branch are deleted with it.")
+        } message: { _ in
+            Text("Everything after it goes too, in every version of the conversation from here (other replies you regenerated, edits). This can't be undone.")
         }
         .onAppear(perform: fixWindow)
         .onChange(of: session.path.first) { fixWindow() }
@@ -391,11 +396,20 @@ struct ChatView: View {
     }
 
     private func shareMarkdown() {
-        guard !session.path.isEmpty, let url = try? app.exportMarkdown(session) else {
+        guard !session.path.isEmpty else {
             app.toasts.show("Nothing to share yet")
             return
         }
-        share = SharedFile(url: url)
+        // An incognito chat is handed over as text, never as a file that would stay on the phone.
+        if session.chat.isIncognito {
+            shareText = SharedText(text: app.markdown(for: session))
+            return
+        }
+        do {
+            share = SharedFile(url: try app.exportMarkdown(session))
+        } catch {
+            app.toasts.show("Couldn't make the file to share", symbol: "exclamationmark.triangle")
+        }
     }
 
     private func showEarlier() {
@@ -420,6 +434,9 @@ struct ChatView: View {
     private func jumpToHighlight() {
         guard let h = session.highlightId else { return }
         session.highlightId = nil
+        // A match in a version of the conversation that isn't the one showing (you edited the
+        // message since, or took another reply): that version is brought up first.
+        session.reveal(h)
         guard let idx = session.path.firstIndex(of: h) else { return }
         if idx < windowStart { windowStartId = session.path[max(0, idx - 2)] }
         pinned = false
@@ -485,7 +502,7 @@ private struct EmptyChatView: View {
     var body: some View {
         if app.apiKey == nil {
             EmptyState(title: "Quire needs an OpenRouter key",
-                       message: "It's stored in this iPhone's Keychain and only ever sent to openrouter.ai.") {
+                       message: "It's stored in this iPhone's Keychain and sent only with your requests to OpenRouter.") {
                 Button { app.push(.section(.connection)) } label: { Label("Add key", systemImage: "key") }
                     .buttonStyle(.glassProminent)
             }
@@ -688,4 +705,10 @@ struct SelectTextSheet: View {
             dismiss()
         }
     }
+}
+
+/// Words to hand to the share sheet as they are, with no file made for them.
+private struct SharedText: Identifiable {
+    let id = UUID()
+    let text: String
 }

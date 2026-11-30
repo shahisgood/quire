@@ -50,8 +50,7 @@ struct SettingsView: View {
 
     private var backupDetail: String {
         guard let last = app.settings.lastExportAt, last > 0 else { return "Never" }
-        let ago = Fmt.relative(last)
-        return ago == "now" ? "Just now" : "\(ago) ago"
+        return HistoryRow.ago(last)
     }
 
     private func link(_ route: Route, _ title: String, _ symbol: String, _ value: String?) -> some View {
@@ -746,7 +745,11 @@ struct PromptsSettingsView: View {
                 Menu {
                     Button { importing = true } label: { Label("Import personas", systemImage: "square.and.arrow.down") }
                     Button {
-                        if let url = try? app.exportPresets() { share = SharedFile(url: url) }
+                        do {
+                            share = SharedFile(url: try app.exportPresets())
+                        } catch {
+                            app.toasts.show("Couldn't make the file to share", symbol: "exclamationmark.triangle")
+                        }
                     } label: { Label("Export personas", systemImage: "square.and.arrow.up") }
                     .disabled(app.presets.isEmpty)
                 } label: { Image(systemName: "ellipsis") }
@@ -1639,7 +1642,11 @@ private struct DataSettings: View {
                 Button {
                     Task {
                         await app.clearModelCache()
-                        app.toasts.show("Model list refreshed", symbol: "arrow.clockwise")
+                        if let problem = app.modelsError {
+                            app.toasts.show("Couldn't refresh the model list: \(problem)", symbol: "exclamationmark.triangle")
+                        } else {
+                            app.toasts.show("Model list refreshed", symbol: "arrow.clockwise")
+                        }
                     }
                 } label: {
                     ActionRow(title: "Refresh the model catalogue", detail: "Fetches OpenRouter's list afresh", symbol: "arrow.clockwise")
@@ -1652,7 +1659,10 @@ private struct DataSettings: View {
             }
         }
         .task { await measure() }
-        .sheet(item: $share) { f in ShareSheet(items: [f.url]).presentationDetents([.medium, .large]) }
+        // "Last exported" moves when the backup has gone somewhere, not when the sheet opens.
+        .sheet(item: $share) { f in
+            ShareSheet(items: [f.url], onShared: { app.noteBackedUp() }).presentationDetents([.medium, .large])
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
@@ -1675,11 +1685,11 @@ private struct DataSettings: View {
             }
             Button("Cancel", role: .cancel) { pendingImport = nil }
         } message: {
-            Text("Merging adds chats from the file and updates ones with the same id. Replacing deletes what's here first.")
+            Text("Merging adds the file's chats, personas, projects and memory to what's here, updating chats with the same id, and leaves your settings alone. Replacing deletes what's here first and takes the file's settings too. Neither changes your API key or where requests are sent.")
         }
         .sheet(isPresented: $confirmReplace, onDismiss: { if pendingImport != nil { pendingImport = nil } }) {
             TypedConfirmSheet(title: "Replace everything?",
-                              message: "Chats, memory and personas on this iPhone are deleted first, then the backup is restored.",
+                              message: "Chats, memory, personas and settings on this iPhone are deleted first, then the backup is restored. Your API key and API base URL stay as they are.",
                               word: "replace", actionLabel: "Replace") {
                 runImport(replace: true)
             }
@@ -1800,7 +1810,14 @@ private struct DataSettings: View {
             do {
                 let r = try await app.importBackup(data, replace: replace)
                 Haptics.success()
-                app.toasts.show("Imported \(r.chats) chats, \(r.messages) messages, \(r.memory) facts", symbol: "checkmark")
+                var said = "Imported \(r.chats) chats, \(r.messages) messages, \(r.memory) facts"
+                // What the file asked for and didn't get, so nothing is left a mystery.
+                if let host = r.skippedBaseURL.flatMap({ URL(string: $0)?.host() }) {
+                    said += ". Its API base URL (\(host)) was not applied"
+                } else if r.skippedKey {
+                    said += ". Your own API key was kept"
+                }
+                app.toasts.show(said, symbol: "checkmark")
                 await measure()
             } catch {
                 Haptics.warning()

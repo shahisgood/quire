@@ -42,6 +42,12 @@ struct ImportResult {
     var messages: Int
     var memory: Int
     var presets: Int
+    /// The file's settings were taken (only ever when replacing).
+    var tookSettings = false
+    /// The file named a server of its own to send requests to, which was not adopted.
+    var skippedBaseURL: String? = nil
+    /// The file carried an API key that was left aside because this iPhone already has one.
+    var skippedKey = false
 }
 
 nonisolated enum BackupError: LocalizedError {
@@ -56,10 +62,9 @@ nonisolated enum BackupError: LocalizedError {
 }
 
 extension AppModel {
+    /// A file for the share sheet, in the place exports are kept until they've been handed over.
     private func writeTemp(_ data: Data, name: String) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        try data.write(to: url, options: .atomic)
-        return url
+        try Exports.write(data, named: name)
     }
 
     static func slug(_ s: String) -> String {
@@ -88,20 +93,35 @@ extension AppModel {
         b.dayCosts = costs
         var s = settings
         s.apiKey = includeKey ? apiKey : nil
+        // Without the key, nothing about the key either (its name, what it has spent).
+        if !includeKey { s.keyMeta = nil }
         b.settings = s
-        let url = try writeTemp(try JSONEncoder().encode(b), name: "quire-backup-\(dayKey()).json")
+        return try writeTemp(try JSONEncoder().encode(b), name: "quire-backup-\(dayKey()).json")
+    }
+
+    /// A backup has actually been handed on (saved, sent, AirDropped), not merely made: now the
+    /// "last exported" time moves and the reminder starts over.
+    func noteBackedUp() {
         settings.lastExportAt = nowMs()
         settings.messagesSinceExport = 0
         settings.exportNudgeSnoozedUntil = nil
-        return url
     }
 
     /// Selected chats as a backup bundle. Unlike the PWA, this carries only those chats (and the
     /// personas they use): no memory, no settings, so sharing a chat never leaks anything else.
-    func exportChats(_ ids: Set<String>) throws -> URL {
+    /// That includes the record each reply keeps of the exact request behind it, which holds the
+    /// system prompt and whatever memory was sent along: it stays here, out of the file.
+    func exportChats(_ ids: Set<String>) async throws -> URL {
+        for s in sessions.values where ids.contains(s.chat.id) { s.flushDraft() }
+        await store.flush()
         var b = BackupBundle()
         b.chats = chats.filter { ids.contains($0.id) }
-        b.messages = b.chats.flatMap { allMessages($0.id) }
+        b.messages = b.chats.flatMap { allMessages($0.id) }.map { m in
+            var m = m
+            m.requestSnapshot = nil
+            m.settingsSnapshot = nil
+            return m
+        }
         let used = Set(b.chats.compactMap(\.systemPromptId))
         b.presets = presets.filter { used.contains($0.id) }
         let name = b.chats.count == 1 ? Self.slug(b.chats[0].title) : "quire-\(b.chats.count)-chats"
@@ -115,8 +135,11 @@ extension AppModel {
         }
         let b = try JSONDecoder().decode(BackupBundle.self, from: data)
 
-        for s in sessions.values { s.stop() }
+        // Stopped for good: a reply cut off here must not save itself over what's being imported.
+        for s in sessions.values { s.markDeleted() }
         sessions = [:]
+        if replace { dataEpoch += 1 }
+        memoryEpoch += 1
         path = []
         // The chat that was home may not survive the import; land on Chats, where what came in is.
         home = .chats
@@ -151,8 +174,8 @@ extension AppModel {
             for p in b.presets {
                 if let i = presets.firstIndex(where: { $0.id == p.id }) { presets[i] = p } else { presets.append(p) }
             }
-            let known = Set(memory.map { $0.text.lowercased() })
-            for var e in b.memory where !known.contains(e.text.lowercased()) {
+            var known = Set(memory.map { $0.text.lowercased() })
+            for var e in b.memory where known.insert(e.text.lowercased()).inserted {
                 e.id = newID()
                 memory.append(e)
                 addedMemory += 1
@@ -160,8 +183,10 @@ extension AppModel {
             for d in b.dayCosts where !costs.contains(where: { $0.day == d.day }) { costs.append(d) }
         }
 
-        let chatIds = Set(chats.map(\.id))
-        for (chatId, msgs) in byChat where chatIds.contains(chatId) { store.saveMessages(chatId, msgs) }
+        // Only the chats the file itself lists: messages in it that point at some other chat of
+        // yours (a damaged or doctored file) must not replace that chat's own.
+        let imported = Set(b.chats.map(\.id))
+        for (chatId, msgs) in byChat where imported.contains(chatId) { store.saveMessages(chatId, msgs) }
         chats.sort { $0.updatedAt > $1.updatedAt }
         presets.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         memory.sort { $0.updatedAt > $1.updatedAt }
@@ -171,17 +196,34 @@ extension AppModel {
         store.savePresets(presets)
         store.saveMemory(memory)
 
-        if var s = b.settings {
-            if let key = s.apiKey, !key.isEmpty { setAPIKey(key) }
+        var result = ImportResult(chats: b.chats.count, messages: b.messages.count, memory: addedMemory, presets: b.presets.count)
+        // Settings come across only when replacing. Merging a file in (an old backup of your own,
+        // a chat someone sent you) adds what it holds and leaves how this Quire is set up alone.
+        if replace, var s = b.settings {
+            // Never from a file: the server requests go to. Otherwise a file could send your key,
+            // and everything you write, somewhere of its choosing.
+            let theirs = (s.proxyBaseUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let ours = (settings.proxyBaseUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !theirs.isEmpty && theirs != ours { result.skippedBaseURL = theirs }
+            s.proxyBaseUrl = settings.proxyBaseUrl
+            // The file's key only where there's none: a file never swaps out the key in use.
+            if let key = s.apiKey, !key.isEmpty {
+                if apiKey == nil { setAPIKey(key) } else if key != apiKey { result.skippedKey = true }
+            }
             s.apiKey = nil
-            s.keyMeta = nil
+            s.keyMeta = settings.keyMeta
             // The web app couldn't use haptics on iOS, so its "off" says nothing about a preference here.
             s.ui.hapticsEnabled = settings.ui.hapticsEnabled
             s.lastChatId = settings.lastChatId
+            // This iPhone's own record of when it was last backed up.
+            s.lastExportAt = settings.lastExportAt
+            s.messagesSinceExport = settings.messagesSinceExport
+            s.exportNudgeSnoozedUntil = settings.exportNudgeSnoozedUntil
             settings = s
+            result.tookSettings = true
         }
         await store.flush()
-        return ImportResult(chats: b.chats.count, messages: b.messages.count, memory: addedMemory, presets: b.presets.count)
+        return result
     }
 
     // MARK: Personas file
@@ -230,15 +272,24 @@ extension AppModel {
         try writeTemp(Data(markdown(for: session).utf8), name: "\(Self.slug(session.chat.title)).md")
     }
 
+    /// Everything Quire keeps, gone: the store and the key, and also what sits outside the store
+    /// (files made for sharing, the site icons kept from cited pages, notifications already
+    /// delivered with a chat's name on them, the note of which chat you were last in).
     func wipeEverything() async {
         for s in sessions.values { s.markDeleted() }
         sessions = [:]
-        await store.wipe()
+        dataEpoch += 1
+        memoryEpoch += 1
         chats = []
         costs = []
         presets = []
         memory = []
         folders = []
+        await store.wipe()
+        Exports.sweep()
+        Favicons.shared.clear()
+        ReplyNotices.clearDelivered()
+        forgetLeaving()
         setAPIKey(nil)
         settings = AppSettings()
         path = []

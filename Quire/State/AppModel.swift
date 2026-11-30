@@ -63,18 +63,23 @@ final class AppModel {
 
     /// The menu: chats, projects and images, pulled in from the leading edge over the home screen.
     var menuOpen = false
-    /// Chats is searching or selecting, and a sideways pull there belongs to it, not the menu.
+    /// Chats is selecting, and a sideways pull there belongs to it, not the menu.
     var chatsBusy = false
     /// Chats should open with its search field ready (the menu's search button asked).
     var searchPending = false
 
-    /// Settings opens as its own layer that slides in from the leading edge (the gear sits top-left),
-    /// with its own stack for the sections inside it.
+    /// Settings rises as a sheet from the menu's gear, with its own stack for the pages inside it.
     var settingsOpen = false
     var settingsPath: [Route] = []
 
     /// Chats given their one catch-up try at a smart title this launch.
     @ObservationIgnored var titleRetried: Set<String> = []
+    /// Goes up when everything is erased or replaced from a backup. Work begun before then (a
+    /// reply's cost still to be counted, a title on its way) checks it and stands down, so
+    /// nothing from before writes itself back afterwards.
+    @ObservationIgnored var dataEpoch = 0
+    /// The same for memory alone, which can also be cleared on its own.
+    @ObservationIgnored var memoryEpoch = 0
     /// Changes each time the app comes back from the background, so new chats share a greeting
     /// until then (or until the hour turns) instead of getting a fresh one every time.
     @ObservationIgnored private(set) var greetingSeed = UUID().uuidString
@@ -94,6 +99,14 @@ final class AppModel {
         folders = store.loadFolders().sorted { $0.order < $1.order }
         if let c = store.loadCatalogue() { applyCatalogue(c.models, fetchedAt: c.fetchedAt) }
         Haptics.enabled = settings.ui.hapticsEnabled
+        // Storage trouble is said out loud, once each: a file that couldn't be read whole (the
+        // damaged original is kept beside it), or one that couldn't be written.
+        store.onProblem = { [weak self] text in
+            self?.toasts.show(text, symbol: "exclamationmark.triangle")
+        }
+        if !store.loadNotes.isEmpty { toasts.show(store.loadNotes.joined(separator: " "), symbol: "exclamationmark.triangle") }
+        // Files made for sharing last time and never handed over.
+        Exports.sweep()
     }
 
     func persistSettings() {
@@ -106,7 +119,10 @@ final class AppModel {
     func setAPIKey(_ key: String?) {
         let k = key?.trimmingCharacters(in: .whitespacesAndNewlines)
         apiKey = (k?.isEmpty ?? true) ? nil : k
-        Keychain.writeKey(apiKey)
+        // Said if the Keychain won't take it: the key would work until Quire next opened, then be gone.
+        if !Keychain.writeKey(apiKey), apiKey != nil {
+            toasts.show("The key couldn't be saved to the Keychain. It will work until Quire is closed.", symbol: "exclamationmark.triangle")
+        }
         settings.keyMeta = nil
     }
 
@@ -136,7 +152,9 @@ final class AppModel {
         case .chats: return "chats"
         case .projects: return "projects"
         case .images: return "images"
-        case .chat: return "new"
+        // With a page pushed over it (a project, a settings page), the home chat is still where
+        // you are; only one not yet begun, or incognito, comes back as a fresh page.
+        case .chat(let id): return chat(id) != nil ? "chat:\(id)" : "new"
         }
     }
 
@@ -289,7 +307,9 @@ final class AppModel {
 
     /// An incognito chat lasts only while it's in front: once you've left it, by any way at all (a
     /// new chat, another one, a place in the menu, back from a project), it's stopped and let go,
-    /// with nothing of it written anywhere. Called whenever what's in front changes.
+    /// with nothing that was said in it written anywhere. (What its replies cost is added to the
+    /// day's spending like any other: an amount, with nothing to say what it was for.) Called
+    /// whenever what's in front changes.
     func clearIncognito() {
         var kept = Set(path.compactMap { route -> String? in
             if case .chat(let id) = route { return id }
@@ -565,6 +585,7 @@ final class AppModel {
     }
 
     func clearMemory() {
+        memoryEpoch += 1
         memory = []
         store.saveMemory(memory)
     }
@@ -620,6 +641,24 @@ final class AppModel {
             costs.append(DayCost(day: day, costUsd: max(0, delta), messages: countMessage ? 1 : 0))
         }
         store.saveCosts(costs)
+    }
+
+    /// OpenRouter's own figures for a reply, which arrive a few seconds after it ends. Applied to
+    /// the chat's open session if there is one, and otherwise to the message where it's kept, so
+    /// the figure lands even when you've moved on to another chat by then.
+    func reconcile(chatId: String, messageId: String, usage: Usage, epoch: Int) {
+        guard dataEpoch == epoch else { return }
+        if let s = sessions[chatId] {
+            s.applyAuthoritative(messageId, usage)
+            return
+        }
+        guard chat(chatId) != nil else { return }
+        var messages = store.loadMessages(chatId)
+        guard let i = messages.firstIndex(where: { $0.id == messageId }) else { return }
+        let previous = messages[i].usage?.costUsd ?? 0
+        messages[i].usage = usage
+        store.saveMessages(chatId, messages)
+        applyCostDelta(chatId: chatId, delta: (usage.costUsd ?? 0) - previous)
     }
 
     // MARK: Backup reminder
@@ -695,9 +734,13 @@ final class AppModel {
     }
 
     /// If a default model's guessed id isn't in the catalogue, adopt the newest model whose name
-    /// matches the hint. Only touches settings the user hasn't changed from a default.
+    /// matches the hint. Only touches a setting still at a default: the current one, or (once
+    /// only, for settings that came from the web app) one of its older defaults. After that first
+    /// pass those older ids are a choice like any other, so picking one yourself sticks.
     private func reconcileDefaults() {
         guard !models.isEmpty else { return }
+        let migrating = settings.modelDefaultsSettled != true
+        defer { if migrating { settings.modelDefaultsSettled = true } }
         func resolve(_ h: ModelHint) -> String? {
             if modelsById[h.id] != nil { return h.id }
             return models
@@ -705,7 +748,7 @@ final class AppModel {
                     || $0.id.range(of: h.pattern, options: [.regularExpression, .caseInsensitive]) != nil }
                 .max(by: { $0.created < $1.created })?.id
         }
-        func isDefault(_ id: String, _ h: ModelHint) -> Bool { id == h.id || h.previous.contains(id) }
+        func isDefault(_ id: String, _ h: ModelHint) -> Bool { id == h.id || (migrating && h.previous.contains(id)) }
         if let chat = resolve(DefaultModels.chat), isDefault(settings.defaultModelId, DefaultModels.chat), settings.defaultModelId != chat {
             settings.defaultModelId = chat
         }
@@ -729,6 +772,12 @@ final class AppModel {
     /// Notes when you left and what you were on, for the next launch's half-minute rule. Also
     /// called as the app goes inactive, since closing it from the app switcher may never take it
     /// as far as the background.
+    /// Forgets which chat you were last in (when everything is erased).
+    func forgetLeaving() {
+        UserDefaults.standard.removeObject(forKey: Left.at)
+        UserDefaults.standard.removeObject(forKey: Left.chat)
+    }
+
     func noteLeaving() {
         let defaults = UserDefaults.standard
         defaults.set(Date().timeIntervalSince1970, forKey: Left.at)

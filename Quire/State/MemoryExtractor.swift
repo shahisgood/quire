@@ -18,7 +18,7 @@ final class MemoryExtractor {
         guard mem.enabled, mem.autoExtract, app.apiKey != nil else { return }
         var st = state[chatId] ?? ChatState()
         st.turns += 1
-        st.pending.append(MemoryLogic.Exchange(user: user.content, assistant: String(assistant.content.prefix(4000)), userId: user.id))
+        st.pending.append(MemoryLogic.Exchange(user: String(user.content.prefix(4000)), assistant: String(assistant.content.prefix(4000)), userId: user.id))
         let due = st.turns >= 3 || nowMs() - st.lastAt >= 30_000
         guard due else { state[chatId] = st; return }
         let batch = st.pending
@@ -44,8 +44,9 @@ final class MemoryExtractor {
         running = true
         defer { running = false }
 
-        let current = app.memory
-        let body: [String: JSONValue] = [
+        // A fact you've disabled is kept but sent nowhere: not into chats, and not here either.
+        let current = app.memory.filter { !$0.disabled }
+        var body: [String: JSONValue] = [
             "model": .string(app.settings.memory.extractionModelId),
             "messages": [
                 ["role": "system", "content": .string(MemoryLogic.extractionSystem)],
@@ -54,7 +55,15 @@ final class MemoryExtractor {
             "temperature": 0,
             "max_tokens": 600,
         ]
+        // Routed as your chats are (providers refused, data collection denied if you deny it).
+        if let routing = RequestBuilder.provider(app.settings.globalSettings.provider) { body["provider"] = routing }
+        // Memory cleared, or everything erased or replaced, while the call is out: what comes back
+        // belongs to a list that's gone, and is dropped.
+        let epoch = app.memoryEpoch
         guard let result = try? await app.client.complete(body: body) else { return }
+        guard app.memoryEpoch == epoch else { return }
+        // Looking for facts costs a little; it's counted with the day, outside any chat.
+        app.applyCostDelta(chatId: "", delta: result.usage?.cost ?? 0)
         let ops = MemoryLogic.parseOperations(result.content)
         guard ops.contains(where: { $0.op != "none" }) else { return }
         // Apply to the list as it is now, in case the user edited memory while the call was out.

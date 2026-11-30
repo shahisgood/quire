@@ -118,7 +118,7 @@ struct MessageInfoSheet: View {
                     LabeledContent("Prompt") { Text(u.promptTokens.formatted()).monospacedDigit() }
                     LabeledContent("Completion") { Text(u.completionTokens.formatted()).monospacedDigit() }
                     if let r = u.reasoningTokens, r > 0 { LabeledContent("Reasoning") { Text(r.formatted()).monospacedDigit() } }
-                    if let w = u.webSearchCostUsd, w > 0 { LabeledContent("Web search") { Text(Fmt.usd(w)).monospacedDigit() } }
+                    if let w = u.webSearchCostUsd, w > 0 { LabeledContent("Billed by the provider (your own key)") { Text(Fmt.usd(w)).monospacedDigit() } }
                     LabeledContent("Cost") { Text(Fmt.usd(u.costUsd, estimate: u.authoritative != true)).monospacedDigit() }
                 } header: {
                     SectionLabel(text: "Tokens and cost")

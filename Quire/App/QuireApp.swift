@@ -22,7 +22,11 @@ struct QuireApp: App {
                 .onChange(of: app.settings) { app.persistSettings() }
                 .onChange(of: app.settings.ui.titleFace, initial: true) { _, face in NavigationTypography.apply(face) }
                 .onChange(of: app.settings.ui.codeFace, initial: true) { _, face in ThemeStore.shared.useCode(face) }
-                .onChange(of: app.settings.ui.siteIcons, initial: true) { _, on in Favicons.shared.enabled = on }
+                .onChange(of: app.settings.ui.siteIcons, initial: true) { _, on in
+                    Favicons.shared.enabled = on
+                    // Off means none kept, as well as none asked for.
+                    if !on { Favicons.shared.clear() }
+                }
                 .onChange(of: app.settings.ui.colorTheme) { _, theme in ThemeStore.shared.use(theme) }
                 .onChange(of: phase) { _, newPhase in
                     // A toast's clock waits while you're away, so one with Undo is still there to
@@ -148,13 +152,11 @@ struct RootView: View {
         // An incognito chat leaves no trace once you've left it, whichever way you went.
         .onChange(of: app.home) { app.clearIncognito() }
         .onChange(of: app.path) { app.clearIncognito() }
-        // Nor in the app switcher: with one in front, Quire shows a plain page there instead.
-        .overlay {
-            if phase != .active && app.incognitoInFront {
-                IncognitoCover()
-                    .transition(.opacity)
-            }
-        }
+        // Nor at DuckDuckGo's icon service or in the icon cache: the sites it cites aren't looked up.
+        .onChange(of: app.incognitoInFront, initial: true) { _, incognito in Favicons.shared.quiet = incognito }
+        // (In the app switcher, a plain page stands in for it: see the toast window, which is above
+        // everything and so covers sheets too.) Back in front, the toast window is checked.
+        .onChange(of: phase) { _, now in if now == .active { ToastWindow.install(app: app) } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
             // About three quarters of the screen, as Claude's is, leaving a good strip of the
             // chat beside it to tap or swipe back on.
@@ -311,23 +313,6 @@ private struct SettingsSheet: View {
     }
 }
 
-/// What the app switcher shows of Quire while an incognito chat is in front: the page, the eye and
-/// a word, and nothing of the chat.
-private struct IncognitoCover: View {
-    var body: some View {
-        ZStack {
-            Color.qBase.ignoresSafeArea()
-            VStack(spacing: Space.m) {
-                Image(systemName: "eye.slash")
-                    .font(.system(size: 30, weight: .regular))
-                Text("Incognito")
-                    .font(.headline)
-            }
-            .foregroundStyle(Color.qInk2)
-        }
-        .accessibilityHidden(true)
-    }
-}
 
 /// Screens either stack can show. Memory leaves out its settings shortcut when Memory settings is
 /// already the screen underneath, so the gear never leads back to where you just came from.

@@ -239,7 +239,9 @@ struct ParamsEditor: View {
         let style = ReasoningStyle.detect(model)
         var modes: [(value: ReasoningSettings.Mode, label: String)] = []
         if style.canDisable { modes.append((.off, "Off")) }
-        modes += [(.effort, "Effort"), (.budget, "Budget")]
+        modes.append((.effort, "Effort"))
+        // A budget only for models that take one (some reason at set levels and nothing else).
+        if style.defaultBudget > 0 || reasoning.mode == .budget { modes.append((.budget, "Budget")) }
         return SettingsGroup(label: "Reasoning", detail: reasoningSummary(style), footer: Text(style.note)) {
             SettingRow("Thinking", detail: reasoningDetail(style),
                        help: "Let the model think before answering. Thinking tokens are billed as output.",

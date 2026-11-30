@@ -85,7 +85,9 @@ nonisolated struct Chat: Codable, Identifiable, Hashable, Sendable {
         systemPromptId = c.lenient(.systemPromptId, nil)
         systemPromptInline = c.lenient(.systemPromptInline, nil)
         memoryEnabled = c.lenient(.memoryEnabled, true)
-        tokenEstimate = c.lenient(.tokenEstimate, Int(c.lenient(.tokenEstimate, 0.0)))
+        // A whole number, or a fraction from another build; never a figure too large to hold,
+        // which would stop the app as the file is read.
+        tokenEstimate = c.lenient(.tokenEstimate, Int(max(0, min(1e12, c.lenient(.tokenEstimate, 0.0)))))
         totalCostUsd = c.lenient(.totalCostUsd, 0)
         activeLeafId = c.lenient(.activeLeafId, nil)
         draft = c.lenient(.draft, nil)
@@ -511,6 +513,9 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var exportNudgeSnoozedUntil: Double?
     /// iOS only: how new chats get their names (nil is Smart).
     var chatTitles: ChatTitleMode?
+    /// iOS only: the one-time move off the web app's old default models has been made, so those
+    /// ids are from then on a choice like any other and are left alone.
+    var modelDefaultsSettled: Bool?
 
     init() {
         defaultModelId = DefaultModels.chat.id
@@ -543,6 +548,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
         messagesSinceExport = c.lenient(.messagesSinceExport, 0)
         keyMeta = c.lenient(.keyMeta, nil)
         seenModelIds = c.lenient(.seenModelIds, [])
+        modelDefaultsSettled = c.lenient(.modelDefaultsSettled, nil)
         exportNudgeSnoozedUntil = c.lenient(.exportNudgeSnoozedUntil, nil)
         chatTitles = c.lenient(.chatTitles, nil)
     }

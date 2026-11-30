@@ -26,6 +26,14 @@ enum ReplyNotices {
         content.userInfo = ["chat": chatId]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "reply.\(chatId)", content: content, trigger: nil))
     }
+
+    /// Takes back every notice still in Notification Centre (each carries a chat's name and the
+    /// start of a reply): when everything is erased.
+    static func clearDelivered() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
+    }
 }
 
 /// Opens the chat a tapped notice is about, by way of the same queue the Home Screen's quick

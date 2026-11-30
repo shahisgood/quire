@@ -73,7 +73,7 @@ nonisolated enum ModelOrder: String, CaseIterable, Hashable, Sendable {
 
     var label: String {
         switch self {
-        case .catalogue: "Popular"
+        case .catalogue: "A to Z"
         case .newest: "Newest"
         case .cheapest: "Cheapest"
         case .context: "Longest"

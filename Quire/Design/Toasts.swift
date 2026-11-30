@@ -12,10 +12,13 @@ final class ToastWindow: UIWindow {
     /// The toast's frame in this window; empty while there's none.
     var hitFrame: CGRect = .zero
 
+    /// Puts the window up, once; and again if the scene it was on has gone (iOS can take a scene
+    /// away and bring another while Quire stays alive), so toasts never go on showing to nobody.
     static func install(app: AppModel) {
-        guard shared == nil,
-              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
-        else { return }
+        if let shared, shared.windowScene != nil { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        shared?.isHidden = true
         let window = ToastWindow(windowScene: scene)
         window.windowLevel = .normal + 1
         window.backgroundColor = .clear
@@ -32,16 +35,47 @@ final class ToastWindow: UIWindow {
     }
 }
 
-/// The window's content: the app's toasts, in the app's theme, mode and typeface.
+/// The window's content: the app's toasts, in the app's theme, mode and typeface. And, since this
+/// window is above everything Quire shows (sheets and the full-screen picture viewer included),
+/// the page that stands in for an incognito chat in the app switcher.
 private struct ToastHost: View {
     let window: ToastWindow
     @Environment(AppModel.self) private var app
+    /// Quire isn't the app in use right now (the switcher is up, or it's on its way out).
+    @State private var away = false
 
     var body: some View {
-        ToastOverlay(center: app.toasts) { window.hitFrame = $0 }
-            .environment(\.displayFace, app.settings.ui.titleFace)
-            .tint(Color.qTint)
-            .preferredColorScheme(app.settings.ui.theme.colorScheme)
+        ZStack {
+            if away && app.incognitoInFront {
+                IncognitoCover()
+                    .transition(.opacity)
+            }
+            ToastOverlay(center: app.toasts) { window.hitFrame = $0 }
+        }
+        .environment(\.displayFace, app.settings.ui.titleFace)
+        .tint(Color.qTint)
+        .preferredColorScheme(app.settings.ui.theme.colorScheme)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in away = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in away = false }
+    }
+}
+
+/// What the app switcher shows of Quire while an incognito chat is in front: the page, the eye and
+/// a word, and nothing of the chat.
+private struct IncognitoCover: View {
+    var body: some View {
+        ZStack {
+            Color.qBase.ignoresSafeArea()
+            VStack(spacing: Space.m) {
+                Image(systemName: "eye.slash")
+                    .font(.system(size: 30, weight: .regular))
+                Text("Incognito")
+                    .font(.headline)
+            }
+            .foregroundStyle(Color.qInk2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

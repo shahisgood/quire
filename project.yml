@@ -45,6 +45,8 @@ targets:
         UIFileSharingEnabled: false
         NSCameraUsageDescription: Take a photo to attach to a message.
         NSPhotoLibraryUsageDescription: Show your latest photos in the attach window, so one is a tap from a message.
+        # "Save Image" in the share sheet, for a picture a model drew.
+        NSPhotoLibraryAddUsageDescription: Save a picture from a chat to your photo library when you choose Save Image.
         # A reply being written carries on after you leave Quire (BackgroundReplies.swift).
         BGTaskSchedulerPermittedIdentifiers:
           - $(PRODUCT_BUNDLE_IDENTIFIER).reply.*

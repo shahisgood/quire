@@ -108,14 +108,7 @@ nonisolated enum RequestBuilder {
             body["stop"] = .array(stop.prefix(4).map { .string($0) })
         }
         if let r = reasoningPayload(s.reasoning, model: model) { body["reasoning"] = r }
-        if let p = s.provider {
-            var o: [String: JSONValue] = ["allow_fallbacks": .bool(p.allowFallbacks), "require_parameters": .bool(p.requireParameters)]
-            if let sort = p.sort, !sort.isEmpty { o["sort"] = .string(sort) }
-            if let order = p.order, !order.isEmpty { o["order"] = .array(order.map { .string($0) }) }
-            if let ignore = p.ignore, !ignore.isEmpty { o["ignore"] = .array(ignore.map { .string($0) }) }
-            if p.denyDataCollection { o["data_collection"] = "deny" }
-            body["provider"] = .object(o)
-        }
+        if let p = provider(s.provider) { body["provider"] = p }
         if let w = s.webSearch, w.enabled {
             body["plugins"] = [["id": "web", "max_results": .int(min(10, max(1, w.maxResults)))]]
         }
@@ -128,6 +121,19 @@ nonisolated enum RequestBuilder {
             body["modalities"] = .array([.string("image"), .string("text")])
         }
         return body
+    }
+
+    /// The routing preferences as OpenRouter takes them. Shared by every request Quire makes (a
+    /// reply, and also the small calls that name a chat or look for facts to remember), so "deny
+    /// data collection" and "ignore these providers" hold for all of them, not replies alone.
+    static func provider(_ p: ProviderSettings?) -> JSONValue? {
+        guard let p else { return nil }
+        var o: [String: JSONValue] = ["allow_fallbacks": .bool(p.allowFallbacks), "require_parameters": .bool(p.requireParameters)]
+        if let sort = p.sort, !sort.isEmpty { o["sort"] = .string(sort) }
+        if let order = p.order, !order.isEmpty { o["order"] = .array(order.map { .string($0) }) }
+        if let ignore = p.ignore, !ignore.isEmpty { o["ignore"] = .array(ignore.map { .string($0) }) }
+        if p.denyDataCollection { o["data_collection"] = "deny" }
+        return .object(o)
     }
 }
 

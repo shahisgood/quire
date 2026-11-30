@@ -103,7 +103,9 @@ nonisolated enum MemoryLogic {
         return "Current memory list:\n\(list)\n\nRecent exchange:\n\(exchange)"
     }
 
-    /// Apply operations to the list. Never adds an exact duplicate, never deletes a pinned entry.
+    /// Apply operations to the list. Never adds an exact duplicate, and never deletes or rewrites
+    /// a pinned entry or one that's disabled: those are yours, and a model reading a chat (which
+    /// may hold a pasted document) doesn't get to change them.
     static func apply(_ ops: [Operation], to list: [MemoryEntry], chatId: String, messageId: String?) -> [MemoryEntry] {
         var out = list
         let now = nowMs()
@@ -117,13 +119,13 @@ nonisolated enum MemoryLogic {
                 out.append(MemoryEntry(text: text, category: cat, sourceChatId: chatId, sourceMessageId: messageId))
             case "update":
                 guard let id = op.id, let raw = op.text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-                      let i = out.firstIndex(where: { $0.id == id }) else { continue }
+                      let i = out.firstIndex(where: { $0.id == id }), !out[i].pinned, !out[i].disabled else { continue }
                 out[i].text = String(raw.prefix(200))
                 out[i].updatedAt = now
                 out[i].sourceChatId = chatId
                 out[i].sourceMessageId = messageId
             case "delete":
-                guard let id = op.id, let i = out.firstIndex(where: { $0.id == id }), !out[i].pinned else { continue }
+                guard let id = op.id, let i = out.firstIndex(where: { $0.id == id }), !out[i].pinned, !out[i].disabled else { continue }
                 out.remove(at: i)
             default:
                 continue
