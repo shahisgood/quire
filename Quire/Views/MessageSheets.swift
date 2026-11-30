@@ -94,6 +94,7 @@ struct MessageInfoSheet: View {
                         UIPasteboard.general.string = tab == .request ? (message.requestSnapshot ?? "") : message.content
                         Haptics.tap()
                     } label: { Label("Copy", systemImage: "square.on.square") }
+                    .barGlyph()
                 }
             }
         }

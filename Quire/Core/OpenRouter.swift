@@ -323,6 +323,8 @@ struct OpenRouterClient {
                 }
             }
         }
+        // Stopped by you, not by the line going down: said as that.
+        try Task.checkCancellation()
         if !finished {
             throw ORError(status: 0, code: "incomplete", message: "The connection closed before the reply was finished.")
         }

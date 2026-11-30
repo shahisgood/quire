@@ -1686,11 +1686,11 @@ private struct DataSettings: View {
             }
             Button("Cancel", role: .cancel) { pendingImport = nil }
         } message: {
-            Text("Merging adds the file's chats, personas, projects and memory to what's here, updating chats with the same id, and leaves your settings alone. Replacing deletes what's here first and takes the file's settings too. Neither changes your API key or where requests are sent.")
+            Text("Merging adds the file's chats, personas, projects and memory to what's here, updating chats with the same id, and leaves your settings alone. Replacing deletes what's here first and takes the file's settings too, and its API key only if this iPhone has none. A file never changes where requests are sent.")
         }
         .sheet(isPresented: $confirmReplace, onDismiss: { if pendingImport != nil { pendingImport = nil } }) {
             TypedConfirmSheet(title: "Replace everything?",
-                              message: "Chats, memory, personas and settings on this iPhone are deleted first, then the backup is restored. Your API key and API base URL stay as they are.",
+                              message: "Chats, memory, personas and settings on this iPhone are deleted first, then the backup is restored. Your API key (if you have one here) and API base URL stay as they are.",
                               word: "replace", actionLabel: "Replace") {
                 runImport(replace: true)
             }
@@ -1816,7 +1816,7 @@ private struct DataSettings: View {
                 if let host = r.skippedBaseURL.flatMap({ URL(string: $0)?.host() }) {
                     said += ". Its API base URL (\(host)) was not applied"
                 } else if r.skippedKey {
-                    said += ". Your own API key was kept"
+                    said += app.apiKey == nil ? ". The API key in the file was not imported; add yours in Connection" : ". Your own API key was kept"
                 }
                 app.toasts.show(said, symbol: "checkmark")
                 await measure()

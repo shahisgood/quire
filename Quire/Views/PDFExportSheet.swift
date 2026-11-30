@@ -85,6 +85,7 @@ struct PDFExportSheet: View {
             Image(systemName: options.dark ? "moon.fill" : "sun.max")
                 .contentTransition(.symbolEffect(.replace))
         }
+        .barGlyph()
         .accessibilityLabel("Dark pages")
         .accessibilityValue(options.dark ? "On" : "Off")
         .disabled(result == nil && failure == nil)
@@ -99,6 +100,7 @@ struct PDFExportSheet: View {
         } label: {
             Image(systemName: "slider.horizontal.3")
         }
+        .barGlyph()
         .accessibilityLabel("What to include")
         .disabled(result == nil && failure == nil)
     }

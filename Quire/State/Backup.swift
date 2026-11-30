@@ -221,6 +221,10 @@ extension AppModel {
             s.exportNudgeSnoozedUntil = settings.exportNudgeSnoozedUntil
             settings = s
             result.tookSettings = true
+        } else if let key = b.settings?.apiKey, !key.isEmpty, key != apiKey {
+            // Merging never takes a key from a file (a merge is also how a file from someone
+            // else comes in). Said, so a key you meant to bring across isn't quietly missing.
+            result.skippedKey = true
         }
         await store.flush()
         return result
