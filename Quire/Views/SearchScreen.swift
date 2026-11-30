@@ -46,6 +46,12 @@ struct SearchScreen: View {
             app.searchSeed = ""
             withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Motion.arrival) { shown = true }
             focused = true
+            // And once more when the screen has settled in: a field asked to take the keyboard in
+            // the very moment it appears doesn't always get it.
+            Task {
+                try? await Task.sleep(for: .milliseconds(180))
+                if app.searchOpen && !focused { focused = true }
+            }
         }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
