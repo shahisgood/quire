@@ -143,7 +143,7 @@ final class Store {
         let writer = self.writer
         schedule(url) { [weak self] in
             let saved = await writer.write(value, to: url)
-            if !saved { await self?.writeFailed() }
+            if !saved { self?.writeFailed() }
         }
     }
 

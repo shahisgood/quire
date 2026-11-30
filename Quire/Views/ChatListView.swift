@@ -1,16 +1,16 @@
 import SwiftUI
 
 /// Every chat, as Claude lists its own: a plain column of titles, each with what kind of chat it
-/// is and how long ago it was touched, pinned ones first. Search sits in glass at the foot of the
-/// screen, within the thumb's reach, with New chat above it; typing turns the list into what
-/// matches, titles first and then words inside messages. A chat's row swipes left for archive, pin
-/// and delete, and holds for everything else; ··· selects several, or shows the archive.
+/// is and how long ago it was touched, pinned ones first. A field in glass at the foot of the
+/// screen, within the thumb's reach, narrows the list to titles that match as you type, with New
+/// chat above it. It is a filter for this list and no more: searching inside messages, across
+/// projects and the archive, is the menu's Search, a tap away from here when nothing matches. A
+/// chat's row swipes left for archive, pin and delete, and holds for everything else; ··· selects
+/// several, or shows the archive.
 struct ChatListView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
-    @State private var hits: [SearchHit] = []
-    @State private var searching = false
     @FocusState private var searchFocused: Bool
     @State private var emptyShown = false
     @State private var showArchived = false
@@ -19,14 +19,16 @@ struct ChatListView: View {
     @State private var sheets = ListSheets()
     @State private var confirmBulkDelete = false
 
-    private var isSearching: Bool { query.trimmingCharacters(in: .whitespaces).count > 0 }
-    /// The field has the keyboard or holds something: the list is about search now.
+    private var filter: String { query.trimmingCharacters(in: .whitespaces) }
+    private var isSearching: Bool { !filter.isEmpty }
+    /// The field has the keyboard or holds something: the list is being narrowed now.
     private var searchActive: Bool { searchFocused || isSearching }
     private var isEditing: Bool { editMode.isEditing }
     /// Every chat, in or out of a project; the archive instead when that's shown. Pinned first,
-    /// then the most recently touched.
+    /// then the most recently touched. With something in the field, only titles that hold it.
     private var listed: [Chat] {
-        let visible = app.chats.filter { $0.archived == showArchived }
+        var visible = app.chats.filter { $0.archived == showArchived }
+        if isSearching { visible = visible.filter { $0.title.localizedCaseInsensitiveContains(filter) } }
         return visible.filter(\.pinned) + visible.filter { !$0.pinned }
     }
 
@@ -41,12 +43,8 @@ struct ChatListView: View {
 
     var body: some View {
         List(selection: $selection) {
-            if isSearching {
-                searchSections
-            } else {
-                ForEach(listed) { chat in
-                    ChatListRow(chat: chat, sheets: sheets, history: true)
-                }
+            ForEach(listed) { chat in
+                ChatListRow(chat: chat, sheets: sheets, history: true)
             }
         }
         .listStyle(.plain)
@@ -56,26 +54,20 @@ struct ChatListView: View {
         .environment(\.editMode, $editMode)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: query) { await runSearch() }
         .toolbar { toolbarContent }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !isEditing { foot }
         }
         .overlay {
-            if listed.isEmpty && !isSearching { emptyState }
+            if listed.isEmpty {
+                if isSearching { noMatch } else { emptyState }
+            }
         }
         // Selecting, a sideways pull is the list's own, not the menu's.
         .onChange(of: isEditing, initial: true) { _, busy in app.chatsBusy = busy }
+        // Left for a page pushed over it and come back to, still selecting: still the list's.
+        .onAppear { app.chatsBusy = isEditing }
         .onDisappear { app.chatsBusy = false }
-        // The menu's search button lands here with the field ready.
-        .onChange(of: app.searchPending, initial: true) { _, pending in
-            guard pending else { return }
-            app.searchPending = false
-            Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                searchFocused = true
-            }
-        }
         .animation(Motion.standard, value: showArchived)
         .animation(Motion.standard, value: isEditing)
         .animation(reduceMotion ? nil : Motion.quick, value: searchActive)
@@ -118,6 +110,7 @@ struct ChatListView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                 }
+                .barGlyph()
                 .accessibilityLabel("More")
             }
         }
@@ -157,8 +150,8 @@ struct ChatListView: View {
 
     // MARK: Foot
 
-    /// New chat, then the search field, in glass at the foot, over a fade so the list goes under
-    /// them. While you search, New chat steps aside and Cancel comes in.
+    /// New chat, then the filter field, in glass at the foot, over a fade so the list goes under
+    /// them. While you type, New chat steps aside and Cancel comes in.
     private var foot: some View {
         VStack(alignment: .trailing, spacing: Space.m) {
             if !searchActive && !showArchived {
@@ -167,12 +160,12 @@ struct ChatListView: View {
             }
             HStack(spacing: Space.m) {
                 HStack(spacing: Space.s) {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: "line.3.horizontal.decrease")
                         .foregroundStyle(Color.qInk2)
                         .accessibilityHidden(true)
-                    TextField(showArchived ? "Search the archive" : "Search", text: $query)
+                    TextField(showArchived ? "Filter the archive by title" : "Filter by title", text: $query)
                         .focused($searchFocused)
-                        .submitLabel(.search)
+                        .submitLabel(.done)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .foregroundStyle(Color.qInk)
@@ -184,7 +177,7 @@ struct ChatListView: View {
                         }
                         .buttonStyle(.plain)
                         .transition(.pop)
-                        .accessibilityLabel("Clear search")
+                        .accessibilityLabel("Clear filter")
                     }
                 }
                 .padding(.horizontal, Space.l)
@@ -217,84 +210,41 @@ struct ChatListView: View {
         .animation(reduceMotion ? nil : Motion.quick, value: query.isEmpty)
     }
 
-    // MARK: Search
+    // MARK: Nothing matches
 
-    @ViewBuilder
-    private var searchSections: some View {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        let projectMatches = app.projects.filter { $0.name.localizedCaseInsensitiveContains(q) }
-        if !projectMatches.isEmpty && !showArchived {
-            Section {
-                ProjectStrip(projects: projectMatches, sheets: sheets, showsNew: false)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.qBase)
-                    .listRowSeparator(.hidden)
-                    .selectionDisabled()
-            } header: {
-                ListLabel(text: "Projects", count: projectMatches.count)
+    /// No title holds what was typed. The words may well be inside a chat, which is the menu's
+    /// Search to find: one tap hands them over.
+    private var noMatch: some View {
+        VStack(spacing: Space.l) {
+            Text("No title has “\(filter)”")
+                .font(.subheadline)
+                .foregroundStyle(Color.qInk2)
+                .multilineTextAlignment(.center)
+            Button {
+                Haptics.selection()
+                let words = filter
+                searchFocused = false
+                query = ""
+                app.openSearch(words)
+            } label: {
+                Label("Search inside every chat", systemImage: "magnifyingglass")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.qInk)
+                    .padding(.horizontal, Space.l)
+                    .frame(minHeight: 40)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .contentShape(.capsule)
             }
-            .listSectionSeparator(.hidden)
+            .buttonStyle(.plain)
         }
-        let titleMatches = app.chats.filter { $0.archived == showArchived && $0.title.localizedCaseInsensitiveContains(q) }
-        if !titleMatches.isEmpty {
-            Section {
-                ForEach(titleMatches) { c in
-                    ChatListRow(chat: c, sheets: sheets, history: true)
-                }
-            } header: {
-                ListLabel(text: "Chats", count: titleMatches.count)
-            }
-            .listSectionSeparator(.hidden)
-        }
-        Section {
-            if hits.isEmpty {
-                HStack(spacing: Space.s) {
-                    if searching { ProgressView().controlSize(.small) }
-                    Text(searching ? "Searching…" : (q.count < 2 ? "Type at least two characters" : "Nothing in any message matches “\(q)”"))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.qInk2)
-                }
-                .padding(.horizontal, Space.xs)
-                .plainListRow(vertical: 8)
-                .selectionDisabled()
-            }
-            ForEach(hits) { hit in
-                Button { app.openChat(hit.chatId, highlight: hit.messageId) } label: {
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                            Text(app.chat(hit.chatId)?.title ?? "Chat")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(Color.qInk)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                            Text(Fmt.stamp(hit.createdAt))
-                                .font(.footnote.monospacedDigit())
-                                .foregroundStyle(Color.qInk2)
-                        }
-                        Text(highlighted(hit.snippet, q))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.qInk2)
-                            .lineLimit(3)
-                    }
-                    .padding(.horizontal, Space.xs)
-                    .padding(.vertical, Space.m)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(HistoryPressStyle())
-                .plainListRow(vertical: 0)
-                .selectionDisabled()
-            }
-        } header: {
-            ListLabel(text: "In messages", count: hits.isEmpty ? nil : hits.count)
-        }
-        .listSectionSeparator(.hidden)
+        .padding(.horizontal, Space.xxl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: .center, vertical: .opticalCenter))
     }
 
     /// Sits at the optical centre of the space, and drifts in when the list empties.
     private var emptyState: some View {
         EmptyState(title: showArchived ? "Nothing archived" : "No chats yet",
-                   message: showArchived ? "Swipe a chat to archive it. It stays searchable." : "Your chats are kept only on this iPhone, until you export them.",
+                   message: showArchived ? "Swipe a chat to archive it. Search still finds it." : "Your chats are kept only on this iPhone, until you export them.",
                    showMark: false) {
             EmptyView()
         }
@@ -311,98 +261,6 @@ struct ChatListView: View {
         guard isEditing else { return }
         selection = []
         withAnimation { editMode = .inactive }
-    }
-
-    private func runSearch() async {
-        let q = query
-        guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
-            hits = []
-            searching = false
-            return
-        }
-        searching = true
-        try? await Task.sleep(for: .milliseconds(150))   // debounce; cancelled when the query changes
-        guard !Task.isCancelled else { return }
-        await app.store.flush()
-        let found = await Search.run(q, in: app.store.messagesDir)
-        guard !Task.isCancelled else { return }
-        withAnimation(Motion.quick) { hits = found }
-        searching = false
-    }
-
-    private func highlighted(_ snippet: String, _ q: String) -> AttributedString {
-        var a = AttributedString(snippet)
-        if let r = a.range(of: q, options: .caseInsensitive) {
-            a[r][AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] = Color.qInk
-            a[r][AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = Color.qAccentSoft
-        }
-        return a
-    }
-}
-
-// MARK: - Projects
-
-/// Projects in a strip that runs sideways under the masthead: each a card with its tile, its name,
-/// and how many chats it holds, ending in a small card that makes a new one. Each card opens its
-/// project; holding one offers a new chat in it, editing, instructions and deleting.
-private struct ProjectStrip: View {
-    let projects: [Project]
-    let sheets: ListSheets
-    var showsNew = true
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Space.s) {
-                ForEach(projects) { p in
-                    Button {
-                        app.path.append(.project(p.id))
-                    } label: {
-                        ProjectCard(project: p)
-                            .contentShape(.rect(cornerRadius: Radius.l, style: .continuous))
-                    }
-                    .buttonStyle(PressableStyle(scale: 0.97))
-                    .contentShape(.contextMenuPreview, .rect(cornerRadius: Radius.l, style: .continuous))
-                    .contextMenu {
-                        Button { app.startNewChat(projectId: p.id) } label: { Label("New chat", systemImage: "square.and.pencil") }
-                        Button { sheets.editor = ProjectEditorRequest(project: p) } label: { Label("Edit project", systemImage: "pencil") }
-                        Button { sheets.instructionsFor = p } label: {
-                            Label(p.hasInstructions ? "Edit instructions" : "Add instructions", systemImage: "text.quote")
-                        }
-                        Divider()
-                        Button(role: .danger) { sheets.deletingProject = p } label: {
-                            Label("Delete project…", systemImage: "trash")
-                        }
-                    }
-                    .accessibilityHint("Hold for new chat, edit and delete")
-                }
-                if showsNew {
-                    Button {
-                        Haptics.tap()
-                        sheets.editor = ProjectEditorRequest(openAfterCreate: true)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Color.qInk2)
-                            .frame(width: 56)
-                            .frame(maxHeight: .infinity)
-                            .background(Color.qInk.opacity(0.05), in: .rect(cornerRadius: Radius.l, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: Radius.l, style: .continuous)
-                                    .strokeBorder(Color.qInk2.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                            }
-                            .contentShape(.rect(cornerRadius: Radius.l, style: .continuous))
-                    }
-                    .buttonStyle(PressableStyle(scale: 0.95))
-                    .accessibilityLabel("New project")
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, Space.l)
-            .padding(.vertical, Space.xs)
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned)
     }
 }
 
@@ -615,6 +473,8 @@ struct NewChatButton: View {
             app.startNewChat(projectId: project?.id)
         }
         .menuIndicator(.hidden)
+        // In a bar it's a glyph like the others, in the ink; the capsule keeps its own colours.
+        .tint(capsule ? nil : Color.qInk)
         .accessibilityLabel(project.map { "New chat in \($0.name)" } ?? "New chat")
         .accessibilityHint("Hold for incognito, a persona or a project")
     }

@@ -92,6 +92,7 @@ struct MemoryView: View {
             if showsSettingsLink {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: Route.section(.memory)) { Image(systemName: "gearshape") }
+                        .barGlyph()
                         .accessibilityLabel("Memory settings")
                 }
             }
@@ -100,6 +101,7 @@ struct MemoryView: View {
             if !app.memory.isEmpty && !adding {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: startAdding) { Image(systemName: "plus") }
+                        .barGlyph()
                         .accessibilityLabel("Add a fact")
                 }
             }

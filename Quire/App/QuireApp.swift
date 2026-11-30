@@ -138,6 +138,15 @@ struct RootView: View {
         }
         .environment(menu)
         .animation(menuAnimation, value: app.menuOpen)
+        // Search, from the menu: a screen of its own over the menu and the page beside it. Outside
+        // everything that slides, with a plain fade, so nothing of it is left behind as it goes.
+        .overlay {
+            if app.searchOpen {
+                SearchScreen()
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: app.searchOpen)
         // Settings rises from the foot of the menu, where its gear is, as a sheet: swipe it down,
         // or tap its ✕, and it goes back down onto the menu it came from.
         .sheet(isPresented: $app.settingsOpen) {
@@ -279,10 +288,10 @@ struct HomeView: View {
         .environment(\.atHome, true)
         .background {
             StackSwipes(pull: .init(direction: 1,
-                                    allowed: { [app] in app.path.isEmpty && !app.menuOpen && !app.settingsOpen && !app.chatsBusy },
+                                    allowed: { [app] in app.path.isEmpty && !app.menuOpen && !app.settingsOpen && !app.searchOpen && !app.chatsBusy },
                                     changed: { [menu, app] in menu.pullChanged($0, app: app) },
                                     ended: { [menu, app] in menu.pullEnded($0, velocity: $1, app: app) }),
-                        backAllowed: { [app] in !app.settingsOpen && !app.menuOpen && app.path.last?.swipesBackAnywhere == true })
+                        backAllowed: { [app] in !app.settingsOpen && !app.menuOpen && !app.searchOpen && app.path.last?.swipesBackAnywhere == true })
         }
     }
 }
@@ -303,6 +312,7 @@ private struct SettingsSheet: View {
                             Haptics.selection()
                             app.closeSettings()
                         } label: { Image(systemName: "xmark") }
+                            .barGlyph()
                             .accessibilityLabel("Close settings")
                     }
                 }

@@ -759,6 +759,7 @@ struct ProjectView: View {
             } label: {
                 Image(systemName: "ellipsis")
             }
+            .barGlyph()
             .accessibilityLabel("Project options")
         }
         ToolbarItem(placement: .topBarTrailing) {

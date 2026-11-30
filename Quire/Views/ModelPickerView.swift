@@ -193,6 +193,7 @@ struct ModelPickerView: View {
                     Button { Task { await app.refreshModels(force: true) } } label: {
                         if app.loadingModels { ProgressView() } else { Image(systemName: "arrow.clockwise") }
                     }
+                    .barGlyph()
                     .accessibilityLabel("Refresh models")
                 }
                 // Search lives at the bottom, within thumb's reach.

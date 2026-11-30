@@ -172,15 +172,6 @@ struct ChatListRow: View {
     }
 }
 
-extension View {
-    /// A row with no card of its own, straight on the page.
-    func plainListRow(vertical: CGFloat) -> some View {
-        listRowInsets(EdgeInsets(top: vertical, leading: 16, bottom: vertical, trailing: 16))
-            .listRowBackground(Color.qBase)
-            .listRowSeparator(.hidden)
-    }
-}
-
 // MARK: - Chats
 
 /// One chat in Chats, as Claude lists its own: a mark for what kind it is (a chat, a project's in
@@ -200,11 +191,11 @@ struct HistoryRow: View {
                     Image(systemName: project.symbolName)
                         .foregroundStyle(project.tintColor)
                 } else {
-                    Image(systemName: "bubble.left")
+                    GlyphView(.chat, size: 21, line: 1.4)
                         .foregroundStyle(Color.qInk2)
                 }
             }
-            .font(.system(size: 18, weight: .regular))
+            .font(.system(size: 17, weight: .regular))
             .frame(width: 28)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -262,36 +253,6 @@ struct HistoryPressStyle: ButtonStyle {
             .background(Color.qInk.opacity(configuration.isPressed ? 0.06 : 0),
                         in: .rect(cornerRadius: Radius.m, style: .continuous))
             .animation(configuration.isPressed ? nil : .easeOut(duration: 0.25), value: configuration.isPressed)
-    }
-}
-
-/// A label over a group of search results in Chats: what they are, quietly, as every group's label
-/// is set, and how many there are, with an optional action at its end. Stays pinned while its group scrolls under it.
-struct ListLabel: View {
-    let text: String
-    var count: Int? = nil
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(Color.qInk2)
-            if let count {
-                Text(count.formatted())
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(Color.qInk2.opacity(0.65))
-            }
-            Spacer(minLength: 0)
-        }
-        .textCase(nil)
-        .padding(.horizontal, Space.xl)
-        .padding(.top, Space.l)
-        .padding(.bottom, Space.s)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.qBase)
-        .listRowInsets(EdgeInsets())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 

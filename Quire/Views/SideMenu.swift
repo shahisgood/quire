@@ -36,7 +36,9 @@ struct SideMenu: View {
                 recentList
                     .padding(.top, Space.xxl)
             }
-            .padding(.horizontal, Space.m)
+            // Rows stand in a little from the menu's edge, so their marks fall just inside the
+            // line of the name above them, and their wash (the row you're on) has a margin.
+            .padding(.horizontal, Space.s)
             .padding(.top, Space.xs)
             .padding(.bottom, Space.xl)
         }
@@ -124,9 +126,9 @@ struct SideMenu: View {
         }
     }
 
+    /// Search has a screen of its own, over the menu, and comes back to it.
     private func openSearch() {
-        app.searchPending = true
-        app.openHome(.chats)
+        app.openSearch()
     }
 
     /// Let go with the ring closed: felt, then searching.
@@ -139,11 +141,11 @@ struct SideMenu: View {
 
     private var places: some View {
         VStack(spacing: Space.xxs) {
-            MenuRow(title: "Projects", symbol: "folder", selected: atHome(.projects),
+            MenuRow(title: "Projects", glyph: .project, selected: atHome(.projects),
                     trailing: app.projects.isEmpty ? nil : app.projects.count.formatted()) {
                 app.openHome(.projects)
             }
-            MenuRow(title: "Images", symbol: "photo.on.rectangle.angled", selected: atHome(.images)) {
+            MenuRow(title: "Images", glyph: .images, selected: atHome(.images)) {
                 app.openHome(.images)
             }
         }
@@ -203,7 +205,7 @@ struct SideMenu: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.qInk2)
                 .padding(.horizontal, Space.m)
-                .padding(.bottom, Space.xs)
+                .padding(.bottom, Space.s)
                 .accessibilityAddTraits(.isHeader)
             if recents.isEmpty {
                 Text("Your chats will gather here.")
@@ -366,29 +368,29 @@ private extension ScrollPhase {
 
 // MARK: - Rows
 
-/// A place in the menu: its symbol, its name, an optional figure at the end, and a soft wash
-/// behind the one you're on.
+/// A place in the menu: its mark (one of Quire's own line glyphs, so the places read as a set),
+/// its name, an optional figure at the end, and a soft wash behind the one you're on.
 private struct MenuRow: View {
     let title: String
-    let symbol: String
+    let glyph: Glyph
     var selected = false
     var trailing: String? = nil
     let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var mark: CGFloat = 22
 
     var body: some View {
         Button {
             Haptics.selection()
             action()
         } label: {
-            HStack(spacing: Space.l) {
-                Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .regular))
+            HStack(spacing: MenuMetrics.gap) {
+                GlyphView(glyph, size: mark)
                     .foregroundStyle(Color.qInk)
-                    .frame(width: 26)
-                    .accessibilityHidden(true)
+                    .frame(width: MenuMetrics.markColumn)
                 Text(title)
                     .font(.body)
                     .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 if let trailing {
                     Text(trailing)
@@ -397,13 +399,20 @@ private struct MenuRow: View {
                 }
             }
             .padding(.horizontal, Space.m)
-            .frame(minHeight: 50)
+            .frame(minHeight: 46)
             .background(Color.qInk.opacity(selected ? 0.07 : 0), in: .rect(cornerRadius: Radius.m, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(PanelRowStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
+
+/// The menu's rows share one column for their marks and one gap to their words, so places and
+/// recent chats line up down the page.
+private enum MenuMetrics {
+    static let markColumn: CGFloat = 24
+    static let gap: CGFloat = 14
 }
 
 /// A recent chat: a mark for what kind it is (a chat, a project's, an incognito one), its title,
@@ -422,18 +431,19 @@ private struct RecentRow: View {
             Haptics.selection()
             app.openChat(chat.id)
         } label: {
-            HStack(spacing: Space.l) {
+            HStack(spacing: MenuMetrics.gap) {
                 Group {
                     if let project {
+                        // A project's chat wears the project's own symbol, in its colour.
                         Image(systemName: project.symbolName)
+                            .font(.system(size: 16, weight: .regular))
                             .foregroundStyle(project.tintColor)
                     } else {
-                        Image(systemName: "bubble.left")
+                        GlyphView(.chat, size: 20, line: 1.4)
+                            .foregroundStyle(Color.qInk2)
                     }
                 }
-                .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(Color.qInk2)
-                .frame(width: 26)
+                .frame(width: MenuMetrics.markColumn)
                 .accessibilityHidden(true)
                 Text(chat.title)
                     .font(.body.weight(current ? .semibold : .regular))
@@ -455,7 +465,7 @@ private struct RecentRow: View {
                 }
             }
             .padding(.horizontal, Space.m)
-            .frame(minHeight: 46)
+            .frame(minHeight: 44)
             .background(Color.qInk.opacity(current ? 0.07 : 0), in: .rect(cornerRadius: Radius.m, style: .continuous))
             .contentShape(.rect)
         }
@@ -486,9 +496,16 @@ struct MenuButton: View {
         } label: {
             Image(systemName: "line.3.horizontal")
         }
+        .barGlyph()
         .accessibilityLabel("Menu")
         .accessibilityHint("Chats, projects and images. Or swipe right anywhere")
     }
+}
+
+extension View {
+    /// A glyph button in a bar, in the ink: the bar's buttons are part of the page's furniture and
+    /// take its neutral colour, as Claude's do, leaving the accent for what's alive or chosen.
+    func barGlyph() -> some View { tint(Color.qInk) }
 }
 
 extension EnvironmentValues {

@@ -28,6 +28,7 @@ struct ParamsEditor: View {
             if Self.repetition.contains(where: { supports($0.api) }) { repetitionGroup }
             outputGroup
             if model?.supportsReasoning == true { reasoningGroup }
+            webGroup
             routingGroup
             infoGroup
         }
@@ -133,6 +134,8 @@ struct ParamsEditor: View {
                     Text(p.name)
                         .font(.subheadline.weight(on ? .semibold : .medium))
                         .foregroundStyle(on ? Color.qOnAccent : Color.qInk2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                         .frame(height: 34)
                         .background {
@@ -263,17 +266,17 @@ struct ParamsEditor: View {
                             .transition(.opacity.combined(with: .offset(y: -6)))
                     }
                     if reasoning.mode == .budget {
-                        HStack {
-                            Text("Thinking budget")
+                        HStack(spacing: Space.m) {
+                            Text("Thinking budget, in tokens")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.qInk2)
-                            Spacer()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .layoutPriority(1)
+                            Spacer(minLength: Space.s)
                             OptionalIntField(placeholder: "\(style.defaultBudget)", value: Binding(
                                 get: { reasoning.maxTokens },
                                 set: { v in setReasoning { $0.maxTokens = v } }), range: 1...200_000)
-                            Text("tokens")
-                                .font(.footnote)
-                                .foregroundStyle(Color.qInk2)
+                                .fixedSize()
                         }
                         .transition(.opacity.combined(with: .offset(y: -6)))
                     }
@@ -331,7 +334,7 @@ struct ParamsEditor: View {
             } label: {
                 HStack(spacing: Space.m) {
                     VStack(alignment: .leading, spacing: Space.xxs) {
-                        Text("Providers, web search & fallbacks")
+                        Text("Providers & fallbacks")
                             .foregroundStyle(Color.qInk)
                         Text(routingSummary)
                             .font(.footnote)
@@ -381,7 +384,9 @@ struct ParamsEditor: View {
                                 Text(app.modelName(id))
                                     .font(.subheadline)
                                     .foregroundStyle(Color.qInk)
-                                Spacer()
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: Space.s)
                                 Button {
                                     withAnimation(Motion.quick) {
                                         target.fallbackModels = (display.fallbackModels ?? []).filter { $0 != id }
@@ -397,24 +402,6 @@ struct ParamsEditor: View {
                         smallButton("Add model", symbol: "plus") { pickFallback = true }
                     }
                 }
-                SettingRow("Web search", detail: display.webSearch?.enabled == true ? "\(display.webSearch?.maxResults ?? 5) results per request" : nil,
-                           help: webHelp, overridden: isSet(\.webSearch), onInherit: overrideMode ? { target.webSearch = nil } : nil) {
-                    HStack(spacing: Space.m) {
-                        if display.webSearch?.enabled == true {
-                            Stepper("Results per request", value: Binding(get: { display.webSearch?.maxResults ?? 5 }, set: { v in
-                                target.webSearch = WebSearchSettings(enabled: true, maxResults: v)
-                            }), in: 1...10)
-                            .labelsHidden()
-                            .transition(.opacity)
-                        }
-                        Toggle("Web search", isOn: Binding(get: { display.webSearch?.enabled ?? false }, set: { v in
-                            withAnimation(Motion.quick) {
-                                target.webSearch = WebSearchSettings(enabled: v, maxResults: display.webSearch?.maxResults ?? 5)
-                            }
-                        }))
-                        .labelsHidden()
-                    }
-                }
                 SettingRow("Trim long chats to fit", help: "When the conversation exceeds the model's context, OpenRouter silently removes content from the middle. Turn on only if you'd rather lose context than get an error.",
                            overridden: isSet(\.transforms), onInherit: overrideMode ? { target.transforms = nil } : nil) {
                     Toggle("Trim long chats to fit", isOn: Binding(get: { display.transforms?.contains("middle-out") ?? false }, set: { v in
@@ -422,6 +409,35 @@ struct ParamsEditor: View {
                     }))
                     .labelsHidden()
                 }
+            }
+        }
+    }
+
+    // MARK: Web search
+
+    /// Web search has a card of its own: a switch, and once it's on, how many results each
+    /// request may bring back, on its own line with its own figure. (It used to share one line
+    /// with a stepper and the switch, which left no room for its name.)
+    private var webGroup: some View {
+        let on = display.webSearch?.enabled == true
+        let results = display.webSearch?.maxResults ?? 5
+        return SettingsGroup(label: "Web search", detail: on ? "On" : "Off") {
+            SettingRow("Search the web", detail: on ? "Replies can cite what they find" : nil,
+                       help: webHelp, overridden: isSet(\.webSearch), onInherit: overrideMode ? { target.webSearch = nil } : nil) {
+                Toggle("Search the web", isOn: Binding(get: { on }, set: { v in
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.reveal) {
+                        target.webSearch = WebSearchSettings(enabled: v, maxResults: results)
+                    }
+                }))
+                .labelsHidden()
+            }
+            if on {
+                SettingRow("Results per request") {
+                    StepPill(value: Binding(get: { results }, set: { v in
+                        target.webSearch = WebSearchSettings(enabled: true, maxResults: v)
+                    }), range: 1...10, label: "Results per request")
+                }
+                .transition(.opacity)
             }
         }
     }
@@ -440,7 +456,6 @@ struct ParamsEditor: View {
         case "latency": parts.append("Quickest to start")
         default: parts.append("Default routing")
         }
-        if display.webSearch?.enabled == true { parts.append("web search") }
         let fallbacks = display.fallbackModels?.count ?? 0
         if fallbacks > 0 { parts.append("\(fallbacks) fallback\(fallbacks == 1 ? "" : "s")") }
         return parts.joined(separator: " · ")
@@ -449,7 +464,7 @@ struct ParamsEditor: View {
     private var webHelp: String {
         var s = "Let the model search the web through OpenRouter's plugin. Billed separately"
         if let m = model, Pricing.parse(m.pricing.webSearch) > 0 {
-            s += String(format: " (about $%.2f per thousand results on this model)", Pricing.parse(m.pricing.webSearch) * 1000)
+            s += String(format: " (about $%.2f per thousand searches on this model)", Pricing.parse(m.pricing.webSearch) * 1000)
         }
         return s + "."
     }
@@ -468,13 +483,21 @@ struct ParamsEditor: View {
     private var infoGroup: some View {
         if let model {
             SettingsGroup(label: model.shortName) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Per million tokens")
-                        .foregroundStyle(Color.qInk)
-                    Spacer()
-                    Text("\(Pricing.perMillion(model.pricing.prompt)) in · \(Pricing.perMillion(model.pricing.completion)) out")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Color.qInk2)
+                // Side by side where there's room; the prices under the words where there isn't.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                        Text("Per million tokens")
+                            .foregroundStyle(Color.qInk)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        priceLine(model)
+                    }
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text("Per million tokens")
+                            .foregroundStyle(Color.qInk)
+                        priceLine(model)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, Space.m)
                 if !unsupported.isEmpty {
@@ -491,6 +514,13 @@ struct ParamsEditor: View {
                 }
             }
         }
+    }
+
+    private func priceLine(_ model: ORModel) -> some View {
+        Text("\(Pricing.perMillion(model.pricing.prompt)) in · \(Pricing.perMillion(model.pricing.completion)) out")
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(Color.qInk2)
+            .lineLimit(1)
     }
 
     // MARK: Helpers

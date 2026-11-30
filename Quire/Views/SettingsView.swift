@@ -753,6 +753,7 @@ struct PromptsSettingsView: View {
                     } label: { Label("Export personas", systemImage: "square.and.arrow.up") }
                     .disabled(app.presets.isEmpty)
                 } label: { Image(systemName: "ellipsis") }
+                .barGlyph()
                 .accessibilityLabel("Import or export")
             }
         }

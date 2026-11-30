@@ -45,6 +45,7 @@ struct ProjectsHomeView: View {
                 Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true) } label: {
                     Image(systemName: "plus")
                 }
+                .barGlyph()
                 .accessibilityLabel("New project")
             }
         }

@@ -104,7 +104,12 @@ extension View {
 /// One setting: its name, an optional line under it, and its control at the trailing edge. An (i)
 /// opens the explanation underneath, full width, and closes it again. In an editor that overrides
 /// another level (a chat over a persona over the defaults), a dot marks a value set here, with
-/// Inherit beside it to go back. `below` holds anything wider than the row (a slider, a picker).
+/// Inherit on a line of its own under the name to go back.
+///
+/// The top line holds the name and one small control (a switch, a number) and nothing else, and
+/// the name is given the room first: it wraps where it must, and is never squeezed into a narrow
+/// column by what sits beside it. Anything wider (a slider, a row of choices, a stepper with its
+/// label, Inherit) goes underneath, in `below`, at full width.
 struct SettingRow<Control: View, Below: View>: View {
     let title: String
     var detail: String? = nil
@@ -141,22 +146,25 @@ struct SettingRow<Control: View, Below: View>: View {
                         }
                         Text(title)
                             .foregroundStyle(Color.qInk)
+                            .fixedSize(horizontal: false, vertical: true)
                         if help != nil { infoButton }
                     }
                     if let detail {
                         Text(detail)
                             .font(.footnote)
                             .foregroundStyle(Color.qInk2)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .contentTransition(.opacity)
                     }
                 }
-                Spacer(minLength: 8)
-                if overridden, let onInherit {
-                    InheritButton(action: onInherit)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
-                }
+                .layoutPriority(1)
+                Spacer(minLength: Space.s)
                 control
+                    .fixedSize()
+            }
+            if overridden, let onInherit {
+                InheritButton(action: onInherit)
+                    .transition(.opacity.combined(with: .offset(y: -4)))
             }
             below
             if open, let help {
@@ -194,6 +202,8 @@ struct SettingRow<Control: View, Below: View>: View {
         }
         .buttonStyle(.plain)
         .padding(.vertical, -6)
+        // Kept whole beside a name that wraps.
+        .fixedSize()
         .accessibilityLabel("About \(title)")
         .accessibilityHint(open ? "Hides the explanation" : "Explains this setting")
     }
@@ -240,6 +250,7 @@ struct LinkRow: View {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(title)
                     .foregroundStyle(Color.qInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(detail)
                         .font(.footnote)
@@ -247,12 +258,16 @@ struct LinkRow: View {
                         .lineLimit(2)
                 }
             }
+            .layoutPriority(1)
             Spacer(minLength: 8)
             if let value {
+                // The value gives way before the name does: a long model name is cut in its
+                // middle, where the least is lost.
                 Text(value)
                     .font(.subheadline)
                     .foregroundStyle(Color.qInk2)
                     .lineLimit(1)
+                    .truncationMode(.middle)
             }
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
@@ -274,6 +289,59 @@ struct RowPressStyle: ButtonStyle {
 
 extension ButtonStyle where Self == RowPressStyle {
     static var row: RowPressStyle { RowPressStyle() }
+}
+
+// MARK: - Stepper
+
+/// A small whole number with less and more either side of it, in the sunken pill the typed
+/// numbers use: it shows its own figure, so nothing else on the row has to say it.
+struct StepPill: View {
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 0) {
+            step("minus", by: -1)
+            Text(value.formatted())
+                .font(.subheadline.weight(.medium).monospacedDigit())
+                .foregroundStyle(Color.qInk)
+                .frame(minWidth: 26)
+                .contentTransition(.numericText(value: Double(value)))
+            step("plus", by: 1)
+        }
+        .background(Color.qSunken, in: .capsule)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value.formatted())
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: move(1)
+            case .decrement: move(-1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func step(_ symbol: String, by amount: Int) -> some View {
+        let next = value + amount
+        return Button { move(amount) } label: {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(range.contains(next) ? Color.qInk : Color.qInk2.opacity(0.4))
+                .frame(width: 38, height: 34)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!range.contains(next))
+    }
+
+    private func move(_ amount: Int) {
+        let next = value + amount
+        guard range.contains(next) else { return }
+        Haptics.selection()
+        withAnimation(Motion.quick) { value = next }
+    }
 }
 
 // MARK: - Slider

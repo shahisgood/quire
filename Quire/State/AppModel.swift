@@ -65,8 +65,10 @@ final class AppModel {
     var menuOpen = false
     /// Chats is selecting, and a sideways pull there belongs to it, not the menu.
     var chatsBusy = false
-    /// Chats should open with its search field ready (the menu's search button asked).
-    var searchPending = false
+    /// Search, from the menu: a screen of its own over everything, closing back onto the menu.
+    var searchOpen = false
+    /// Words for search to open with (Chats hands over what was in its filter).
+    @ObservationIgnored var searchSeed = ""
 
     /// Settings rises as a sheet from the menu's gear, with its own stack for the pages inside it.
     var settingsOpen = false
@@ -204,7 +206,7 @@ final class AppModel {
 
     /// The saved chat on screen, if a chat is what's on screen.
     private var chatOnScreen: String? {
-        guard !settingsOpen, !menuOpen, let id = chatInFront, chat(id) != nil else { return nil }
+        guard !settingsOpen, !menuOpen, !searchOpen, let id = chatInFront, chat(id) != nil else { return nil }
         return id
     }
 
@@ -216,6 +218,7 @@ final class AppModel {
         home = .chat(id)
         path = []
         menuOpen = false
+        searchOpen = false
         closeSettings()
     }
 
@@ -236,14 +239,30 @@ final class AppModel {
             path = []
         }
         menuOpen = false
+        searchOpen = false
         closeSettings()
     }
+
+    /// A fresh chat with words already in its message box, for you to send or change (search's
+    /// "Ask about this in a new chat").
+    func startNewChat(asking text: String) {
+        startNewChat()
+        if let id = chatInFront { sessions[id]?.saveDraft(text) }
+    }
+
+    func openSearch(_ seed: String = "") {
+        searchSeed = seed
+        searchOpen = true
+    }
+
+    func closeSearch() { if searchOpen { searchOpen = false } }
 
     /// One of the menu's places, as the home screen.
     func openHome(_ place: Home) {
         home = place
         path = []
         menuOpen = false
+        searchOpen = false
     }
 
     func openMenu() {
@@ -291,7 +310,7 @@ final class AppModel {
             return
         }
         // Looking right at it, no toast; with the menu or settings over it, one says it's ready.
-        if inFront && !menuOpen && !settingsOpen { return }
+        if inFront && !menuOpen && !settingsOpen && !searchOpen { return }
         let name = title.count > 32 ? String(title.prefix(31)) + "…" : title
         Haptics.success()
         // An incognito chat has no name to give, and shouldn't be given one here.
