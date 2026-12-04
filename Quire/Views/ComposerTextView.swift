@@ -7,6 +7,10 @@ import UIKit
 ///
 /// It also sends on a hardware keyboard's Return (when that's on in settings; Shift-Return still
 /// starts a new line), and takes a pasted image as an attachment instead of refusing it.
+///
+/// Once it scrolls, the caret is kept in view at once, never by a glide: a glide for each new line
+/// is fine one line at a time, but Return pressed in quick succession queues them up, and the text
+/// crawls down after the caret. Here it keeps pace, as a native text field does.
 struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
@@ -20,6 +24,11 @@ struct ComposerTextView: UIViewRepresentable {
     var theme: AppTheme = .quire
     var onSend: () -> Void = {}
     var onPasteImage: (UIImage) -> Void = { _ in }
+    /// How many lines the text runs to, told as it changes (the expand button comes in past a few).
+    var onLines: (CGFloat) -> Void = { _ in }
+    /// Another editor has the text for now (the writing space): this one leaves it alone, neither
+    /// taking the keyboard nor re-setting itself on every keystroke made over there.
+    var paused = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -46,6 +55,7 @@ struct ComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ tv: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
+        guard !paused else { return }
         tv.sendOnReturn = sendOnHardwareReturn
         tv.onReturn = onSend
         tv.onPasteImage = onPasteImage
@@ -64,7 +74,8 @@ struct ComposerTextView: UIViewRepresentable {
         // composing (Japanese, Chinese, …), which would throw that composition away.
         if tv.text != text, tv.markedTextRange == nil {
             tv.text = text
-            if tv.isScrollEnabled { tv.scrollRangeToVisible(tv.selectedRange) }
+            tv.followCaret = true
+            tv.setNeedsLayout()
         }
         // Focus changes go through the run loop: taking or giving up the keyboard calls back into
         // the binding, which mustn't happen in the middle of a view update.
@@ -82,7 +93,21 @@ struct ComposerTextView: UIViewRepresentable {
         let fitted = ceil(tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         let limit = ceil(line * CGFloat(maxLines))
         let scrolls = fitted > limit + 0.5
-        if tv.isScrollEnabled != scrolls { tv.isScrollEnabled = scrolls }
+        if tv.isScrollEnabled != scrolls {
+            tv.isScrollEnabled = scrolls
+            // Starting to scroll: straight to the caret, which is at the end of what's typed.
+            if scrolls {
+                tv.followCaret = true
+                tv.setNeedsLayout()
+            }
+        }
+        // Told after this pass, never during it: a view's state mustn't change mid-layout.
+        let lines = (fitted / line).rounded()
+        if lines != context.coordinator.lines {
+            context.coordinator.lines = lines
+            let report = onLines
+            DispatchQueue.main.async { report(lines) }
+        }
         return CGSize(width: width, height: min(max(fitted, ceil(line)), limit))
     }
 
@@ -98,12 +123,18 @@ struct ComposerTextView: UIViewRepresentable {
         var parent: ComposerTextView
         var face: Face = .sfPro
         var theme: AppTheme = .quire
+        var lines: CGFloat = 1
 
         init(_ parent: ComposerTextView) { self.parent = parent }
 
         func textViewDidChange(_ tv: UITextView) {
             parent.text = tv.text
-            if tv.isScrollEnabled { tv.scrollRangeToVisible(tv.selectedRange) }
+            // The caret is brought into view after the new line has been laid out (and after the
+            // box has grown, or started to scroll), not before, when where it will be isn't known.
+            if let tv = tv as? ComposerUITextView {
+                tv.followCaret = true
+                tv.setNeedsLayout()
+            }
         }
 
         func textViewDidBeginEditing(_ tv: UITextView) {
@@ -120,6 +151,42 @@ final class ComposerUITextView: UITextView {
     var sendOnReturn = false
     var onReturn: (() -> Void)?
     var onPasteImage: ((UIImage) -> Void)?
+    /// The text has just changed: the next layout brings the caret into view.
+    var followCaret = false
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard followCaret else { return }
+        followCaret = false
+        revealCaret()
+    }
+
+    /// Scrolls just far enough that the caret's line shows, with a little room, and at once.
+    func revealCaret() {
+        guard isScrollEnabled, let range = selectedTextRange else { return }
+        let caret = caretRect(for: range.end)
+        guard !caret.isNull, !caret.isInfinite, caret.height > 0 else { return }
+        let inset = adjustedContentInset
+        let room: CGFloat = 4
+        var y = contentOffset.y
+        if caret.maxY + room > y + bounds.height - inset.bottom { y = caret.maxY + room - bounds.height + inset.bottom }
+        if caret.minY - room < y + inset.top { y = caret.minY - room - inset.top }
+        let top = -inset.top
+        let bottom = max(top, contentSize.height + inset.bottom - bounds.height)
+        y = min(max(y, top), bottom)
+        if abs(y - contentOffset.y) > 0.5 { super.setContentOffset(CGPoint(x: contentOffset.x, y: y), animated: false) }
+    }
+
+    // While you type, any scroll the text view makes for itself (keeping the caret in view) is
+    // made at once rather than glided, for the reason above. A finger's own scrolling and its
+    // momentum don't come through here and are left as they are.
+    override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+        super.setContentOffset(contentOffset, animated: animated && !isFirstResponder)
+    }
+
+    override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        super.scrollRectToVisible(rect, animated: animated && !isFirstResponder)
+    }
 
     /// Return on a hardware keyboard sends. Key commands only come from hardware keyboards, so the
     /// on-screen Return still makes a new line; and while an input method is composing, Return is

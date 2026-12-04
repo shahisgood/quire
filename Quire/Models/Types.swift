@@ -131,11 +131,15 @@ nonisolated struct Usage: Codable, Hashable, Sendable {
     var authoritative: Bool?
     var estimated: Bool?
     var webSearchCostUsd: Double?
+    /// Of the prompt, how many tokens the provider read from its cache (billed at a fraction of
+    /// the usual price), where it said.
+    var cachedTokens: Int?
 
     init(promptTokens: Int, completionTokens: Int, reasoningTokens: Int? = nil, costUsd: Double? = nil,
-         authoritative: Bool? = nil, estimated: Bool? = nil, webSearchCostUsd: Double? = nil) {
+         authoritative: Bool? = nil, estimated: Bool? = nil, webSearchCostUsd: Double? = nil, cachedTokens: Int? = nil) {
         self.promptTokens = promptTokens; self.completionTokens = completionTokens; self.reasoningTokens = reasoningTokens
         self.costUsd = costUsd; self.authoritative = authoritative; self.estimated = estimated; self.webSearchCostUsd = webSearchCostUsd
+        self.cachedTokens = cachedTokens
     }
 
     init(from decoder: Decoder) throws {
@@ -147,6 +151,7 @@ nonisolated struct Usage: Codable, Hashable, Sendable {
         authoritative = c.lenient(.authoritative, nil)
         estimated = c.lenient(.estimated, nil)
         webSearchCostUsd = c.lenient(.webSearchCostUsd, nil)
+        cachedTokens = c.lenient(.cachedTokens, nil)
     }
 }
 
@@ -320,6 +325,8 @@ nonisolated struct GenerationSettings: Codable, Hashable, Sendable {
     var webSearch: WebSearchSettings?
     var transforms: [String]?
     var fallbackModels: [String]?
+    /// iOS only: ask Claude models to cache the conversation between replies (see `RequestBuilder`).
+    var promptCache: Bool?
 
     init() {}
 
@@ -353,6 +360,7 @@ nonisolated struct GenerationSettings: Codable, Hashable, Sendable {
         webSearch = c.lenient(.webSearch, nil)
         transforms = c.lenient(.transforms, nil)
         fallbackModels = c.lenient(.fallbackModels, nil)
+        promptCache = c.lenient(.promptCache, nil)
     }
 
     /// Overlay: fields set in `override` win; everything else comes from `self`.
@@ -376,6 +384,7 @@ nonisolated struct GenerationSettings: Codable, Hashable, Sendable {
         if let v = o.webSearch { out.webSearch = v }
         if let v = o.transforms { out.transforms = v }
         if let v = o.fallbackModels { out.fallbackModels = v }
+        if let v = o.promptCache { out.promptCache = v }
         return out
     }
 }
@@ -822,6 +831,7 @@ extension GenerationSettings {
         if webSearch != nil { n += 1 }
         if transforms != nil { n += 1 }
         if fallbackModels != nil { n += 1 }
+        if promptCache != nil { n += 1 }
         return n
     }
 }

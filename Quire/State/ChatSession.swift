@@ -549,7 +549,10 @@ final class ChatSession {
         if chat.memoryEnabled && app.settings.memory.enabled {
             let lastUser = history.last(where: { $0.role == .user })?.content ?? ""
             let plan = MemoryLogic.plan(app.memory, userText: lastUser, budget: app.settings.memory.maxInjectedChars)
-            let block = MemoryLogic.block(plan.entries)
+            // In the order they were first noted, not by how well each matches this message: the
+            // block then reads the same from one reply to the next while the same facts are in it,
+            // so the start of the conversation stays the same and can be read from a cache.
+            let block = MemoryLogic.block(plan.entries.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) })
             if !block.isEmpty { system.append(block) }
         }
         var out: [JSONValue] = []
@@ -592,6 +595,11 @@ final class ChatSession {
         return ["role": .string(m.role.rawValue), "content": .array(parts)]
     }
 
+    /// Two counts that may each be missing: their sum where either is known.
+    private static func sum(_ a: Int?, _ b: Int?) -> Int? {
+        (a == nil && b == nil) ? nil : (a ?? 0) + (b ?? 0)
+    }
+
     private static func estimatePrompt(_ msgs: [JSONValue]) -> Int {
         var n = 0
         for m in msgs {
@@ -626,7 +634,10 @@ final class ChatSession {
         let model = app.model(modelId)
         let settings = effectiveSettings
         let msgs = requestMessages(upTo: assistantId, continueMode: continueMode)
-        let body = RequestBuilder.body(modelId: modelId, model: model, settings: settings, messages: msgs)
+        // The chat's id keeps its turns on one provider, so what it has cached is used. Not for an
+        // incognito chat, whose turns are better left unlinked.
+        let body = RequestBuilder.body(modelId: modelId, model: model, settings: settings, messages: msgs,
+                                       session: chat.isIncognito ? nil : chat.id)
         let lastUser = thread.last(where: { $0.role == .user && $0.id != assistantId })
 
         let promptEst = Self.estimatePrompt(msgs)
@@ -804,7 +815,8 @@ final class ChatSession {
                                completionTokens: completionTokens + (prior?.completionTokens ?? 0),
                                reasoningTokens: (reasoningTokens == nil && priorReasoning == nil) ? nil : (reasoningTokens ?? 0) + (priorReasoning ?? 0),
                                costUsd: cost + (prior?.costUsd ?? 0), authoritative: false, estimated: usage?.cost == nil,
-                               webSearchCostUsd: usage?.webSearchCost ?? prior?.webSearchCostUsd)
+                               webSearchCostUsd: usage?.webSearchCost ?? prior?.webSearchCostUsd,
+                               cachedTokens: Self.sum(usage?.cachedTokens, prior?.cachedTokens))
 
         let status: MessageStatus
         var err: MessageError? = nil
@@ -863,6 +875,7 @@ final class ChatSession {
         }
 
         let webSearchCost = usage?.webSearchCost ?? prior?.webSearchCostUsd
+        let cachedTokens = Self.sum(usage?.cachedTokens, prior?.cachedTokens)
         if let gid = finalGenerationId, status != .error {
             // Through the app, not this session: the figure takes a few seconds to come, and by
             // then you may be in another chat and this session let go. It's applied all the same.
@@ -877,7 +890,8 @@ final class ChatSession {
                     promptTokens: p + (prior?.promptTokens ?? 0),
                     completionTokens: c + (prior?.completionTokens ?? 0),
                     reasoningTokens: (r == nil && priorReasoning == nil) ? nil : (r ?? 0) + (priorReasoning ?? 0),
-                    costUsd: g.totalCost + (prior?.costUsd ?? 0), authoritative: true, estimated: false, webSearchCostUsd: webSearchCost)
+                    costUsd: g.totalCost + (prior?.costUsd ?? 0), authoritative: true, estimated: false, webSearchCostUsd: webSearchCost,
+                    cachedTokens: cachedTokens)
                 app?.reconcile(chatId: chatId, messageId: assistantId, usage: authoritative, epoch: epoch)
             }
         }

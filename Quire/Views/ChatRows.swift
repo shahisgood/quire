@@ -185,6 +185,7 @@ struct HistoryRow: View {
         let project = app.project(of: chat)
         let writing = app.sessions[chat.id]?.generating == true
         let unread = chat.unread == true
+        let draft = Self.draft(of: chat)
         HStack(alignment: .center, spacing: Space.l) {
             Group {
                 if let project {
@@ -211,6 +212,12 @@ struct HistoryRow: View {
                     }
                     .font(.subheadline)
                     .foregroundStyle(Color.qAccent)
+                } else if let draft {
+                    // Something half-written and not sent, as Mail marks a draft: where you were.
+                    Text("Draft: \(draft)")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.qAccent)
+                        .lineLimit(1)
                 } else {
                     Text(Self.ago(chat.updatedAt))
                         .font(.subheadline)
@@ -232,8 +239,14 @@ struct HistoryRow: View {
         .animation(Motion.quick, value: writing)
         .animation(Motion.bouncy, value: unread)
         .accessibilityElement(children: .combine)
-        .accessibilityValue([unread ? "New reply" : nil, chat.pinned ? "Pinned" : nil, project.map { "In \($0.name)" }]
+        .accessibilityValue([unread ? "New reply" : nil, draft != nil ? "Draft" : nil, chat.pinned ? "Pinned" : nil, project.map { "In \($0.name)" }]
             .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// The start of an unsent message left in a chat, on one line; nil when there's none.
+    static func draft(of chat: Chat) -> String? {
+        guard let d = chat.draft?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty else { return nil }
+        return String(d.split(whereSeparator: \.isNewline).first ?? "").trimmingCharacters(in: .whitespaces)
     }
 
     /// "3 hours ago", "Yesterday", "Last month".

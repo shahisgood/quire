@@ -17,6 +17,8 @@ nonisolated struct StreamUsage: Sendable {
     var reasoningTokens: Int?
     var cost: Double?
     var webSearchCost: Double?
+    /// Prompt tokens read from the provider's cache.
+    var cachedTokens: Int? = nil
 }
 
 nonisolated struct StreamEvent: Sendable {
@@ -64,7 +66,8 @@ nonisolated enum ORParse {
             cost: u["cost"]?.doubleValue,
             // What the provider itself charged, when the request went out on a key of your own
             // held with OpenRouter. Kept under its old name; it is not a web-search charge.
-            webSearchCost: costDetails == nil ? nil : (costDetails?["upstream_inference_cost"]?.doubleValue ?? 0)
+            webSearchCost: costDetails == nil ? nil : (costDetails?["upstream_inference_cost"]?.doubleValue ?? 0),
+            cachedTokens: u["prompt_tokens_details"]?["cached_tokens"]?.intValue
         )
     }
 

@@ -117,6 +117,11 @@ struct MessageInfoSheet: View {
             if let u = message.usage {
                 Section {
                     LabeledContent("Prompt") { Text(u.promptTokens.formatted()).monospacedDigit() }
+                    // Most of a long chat's prompt is the chat itself, sent again with every
+                    // message; this is how much of it the provider had kept and billed at less.
+                    if let cached = u.cachedTokens, cached > 0 {
+                        LabeledContent("Of which from cache") { Text(cached.formatted()).monospacedDigit() }
+                    }
                     LabeledContent("Completion") { Text(u.completionTokens.formatted()).monospacedDigit() }
                     if let r = u.reasoningTokens, r > 0 { LabeledContent("Reasoning") { Text(r.formatted()).monospacedDigit() } }
                     if let w = u.webSearchCostUsd, w > 0 { LabeledContent("Billed by the provider (your own key)") { Text(Fmt.usd(w)).monospacedDigit() } }
@@ -124,7 +129,8 @@ struct MessageInfoSheet: View {
                 } header: {
                     SectionLabel(text: "Tokens and cost")
                 } footer: {
-                    Text(u.authoritative == true ? "From OpenRouter's generation record." : u.estimated == true ? "Estimated from token counts and the model's prices; OpenRouter's figure replaces it shortly after the reply." : "From the stream's usage report.")
+                    Text((u.authoritative == true ? "From OpenRouter's generation record." : u.estimated == true ? "Estimated from token counts and the model's prices; OpenRouter's figure replaces it shortly after the reply." : "From the stream's usage report.")
+                         + " The prompt is the whole conversation up to here, sent again with each message (models keep nothing between replies), with its pictures and files.")
                 }
             }
             if let g = message.generationId {

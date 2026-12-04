@@ -30,6 +30,11 @@ struct ComposerView: View {
     @State private var attachNote: String? = nil
     @State private var loadingAttachments = 0
     @State private var focused = false
+    /// The writing space is open: the box's own text field stands aside meanwhile.
+    @State private var writing = false
+    /// How many lines the text runs to, for the expand button.
+    @State private var lines: CGFloat = 1
+    @Namespace private var writingSpace
     /// The model, arriving a beat after the box starts to open (see `body`).
     @State private var controlsShown = false
     /// The home indicator's inset, which the box sits down into while the keyboard is away.
@@ -184,6 +189,23 @@ struct ComposerView: View {
             case .failure(let e): attachNote = e.localizedDescription
             }
         }
+        // Room to write at length, grown from the expand button.
+        .fullScreenCover(isPresented: $writing, onDismiss: {
+            // Back in the box, with the keyboard, at the end of what was written.
+            focused = true
+        }) {
+            WritingSpace(text: $text, placeholder: placeholder, face: typedFace, theme: app.settings.ui.colorTheme,
+                         attachments: attachments.count, canSend: canSend,
+                         onSend: {
+                             send()
+                             if trimmedEmpty && attachments.isEmpty { writing = false }
+                         },
+                         onPasteImage: { img in
+                             Task { await add { try await AttachmentMaker.image(img, name: "pasted.jpg") } }
+                         },
+                         onClose: { writing = false })
+                .navigationTransition(.zoom(sourceID: "write", in: writingSpace))
+        }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { img in
                 Task { await add { try await AttachmentMaker.image(img, name: "photo.jpg") } }
@@ -213,13 +235,53 @@ struct ComposerView: View {
                              onSend: send,
                              onPasteImage: { img in
                                  Task { await add { try await AttachmentMaker.image(img, name: "pasted.jpg") } }
-                             })
+                             },
+                             onLines: { lines = $0 },
+                             paused: writing)
+                // Open, a gutter is kept for the expand button whether it shows or not, so the
+                // text never re-wraps the moment it arrives.
+                .padding(.trailing, collapsed ? 0 : Self.expandGutter)
+        }
+        .overlay(alignment: .topTrailing) {
+            // Always here, and faded rather than added, so it's there to grow the space out of.
+            expandButton
+                .opacity(expandable ? 1 : 0)
+                .allowsHitTesting(expandable)
+                .animation(reduceMotion ? nil : Motion.quick, value: expandable)
         }
         // Open, the text starts a standard space in from the box's edge.
         .padding(.horizontal, collapsed ? Space.xxs : Space.l - Self.inset)
         .padding(.bottom, collapsed ? 0 : Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: text) { _, new in session.saveDraft(new) }
+    }
+
+    /// The room kept beside the text for the expand button.
+    private static let expandGutter: CGFloat = 30
+
+    /// A message long enough to want more room: past a couple of lines, with the box open.
+    private var expandable: Bool { !collapsed && lines > 2.5 }
+
+    /// Opens the writing space, after ChatGPT's: the same words, the whole screen.
+    private var expandButton: some View {
+        Button {
+            Haptics.selection()
+            panels.close()
+            focused = false
+            writing = true
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.qInk2)
+                .frame(width: 30, height: 30)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .matchedTransitionSource(id: "write", in: writingSpace)
+        .padding(.top, -6)
+        .padding(.trailing, -6)
+        .accessibilityLabel("Write at length")
+        .accessibilityHint("Opens the message on the whole screen")
     }
 
     /// What you type is set in Allo when that's the typeface; otherwise in SF Pro.

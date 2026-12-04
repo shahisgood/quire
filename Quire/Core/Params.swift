@@ -85,8 +85,21 @@ nonisolated enum RequestBuilder {
     }
 
     /// The OpenRouter request body. Only parameters the model reports as supported are sent.
-    static func body(modelId: String, model: ORModel?, settings s: GenerationSettings, messages: [JSONValue]) -> [String: JSONValue] {
+    /// `session` names the conversation (a chat's id) so OpenRouter keeps sending its turns to the
+    /// same provider, where the start of it is likely still in that provider's cache: OpenAI,
+    /// DeepSeek, Gemini and others cache on their own, and read cached tokens back at a fraction
+    /// of the price. It changes nothing else about the request.
+    static func body(modelId: String, model: ORModel?, settings s: GenerationSettings, messages: [JSONValue],
+                     session: String? = nil) -> [String: JSONValue] {
         var body: [String: JSONValue] = ["model": .string(modelId), "messages": .array(messages), "usage": ["include": true]]
+        if let session, !session.isEmpty { body["session_id"] = .string(String(session.prefix(256))) }
+        // Claude models cache only when asked. Asked, each reply writes the conversation so far to
+        // the cache (25% over the usual input price) and the next reply within five minutes reads
+        // it back for a tenth. Worth it in a back-and-forth; not in a chat answered once an hour,
+        // so it's a choice (Routing → Cache the conversation), off unless turned on.
+        if s.promptCache == true, modelId.hasPrefix("anthropic/") {
+            body["cache_control"] = ["type": "ephemeral"]
+        }
 
         func put(_ api: String, _ v: Double?) {
             if let v, v.isFinite, supports(model, api) { body[api] = .double(v) }

@@ -402,6 +402,12 @@ struct ParamsEditor: View {
                         smallButton("Add model", symbol: "plus") { pickFallback = true }
                     }
                 }
+                SettingRow("Cache the conversation", detail: "Claude models",
+                           help: "Claude models only keep a conversation in their cache when asked. Turned on, each reply writes the chat so far to the cache, which costs 25% more than sending it plainly, and a reply within five minutes reads it back for a tenth of the price. A big saving in a back-and-forth; a small loss in a chat you answer now and then. Other models cache on their own.",
+                           overridden: isSet(\.promptCache), onInherit: overrideMode ? { target.promptCache = nil } : nil) {
+                    Toggle("Cache the conversation", isOn: Binding(get: { display.promptCache ?? false }, set: { target.promptCache = $0 }))
+                        .labelsHidden()
+                }
                 SettingRow("Trim long chats to fit", help: "When the conversation exceeds the model's context, OpenRouter silently removes content from the middle. Turn on only if you'd rather lose context than get an error.",
                            overridden: isSet(\.transforms), onInherit: overrideMode ? { target.transforms = nil } : nil) {
                     Toggle("Trim long chats to fit", isOn: Binding(get: { display.transforms?.contains("middle-out") ?? false }, set: { v in

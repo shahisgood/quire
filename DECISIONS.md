@@ -34,6 +34,7 @@ Choices made in porting Quire from the PWA to native SwiftUI, one line of reason
 - **One stream engine per chat (`ChatSession`), kept alive while it streams.** You can open the menu, another chat or settings mid-reply. Idle sessions are dropped when another chat opens.
 - **The live reply is published at most 20 times a second** and persisted every 1.5 s and at the end. Inline Markdown is cached per paragraph, so a long reply only re-parses the paragraph that's still growing.
 - **A reply carries on after you leave.** It asks iOS 26 for a continued-processing task as it starts, shown as a card you can stop it from; without one it still gets the half-minute iOS allows, and only if that runs out is the reply cancelled and kept as "interrupted".
+- **A chat's turns stay with one provider.** Each request carries the chat's id as OpenRouter's `session_id`, so its turns go to the same provider and the conversation's start can be read from that provider's cache (OpenAI, DeepSeek, Gemini and others cache by themselves). Not for incognito chats, whose turns are left unlinked. Memory facts are set out in a fixed order so the system message doesn't change from turn to turn. Claude's explicit cache is a setting, off by default, because each write costs 25% more and only a reply within five minutes reads it back.
 - **Costs are counted once, from what was billed.** A request that fails before anything comes back counts nothing. A continued reply adds to what the message already cost. OpenRouter's own figure replaces the estimate a few seconds later, even if you've moved to another chat. The small calls that name a chat and look for facts to remember are counted with the day, and are routed by the same provider rules as chats.
 - **Autoscroll follows new text only while you're near the bottom.** Scrolling up to read stops the follow; a glass "Latest" pill brings it back. Long chats show the last 40 messages with "Show earlier", the native equivalent of the PWA's windowing, which keeps scroll positions stable.
 
@@ -52,7 +53,7 @@ Choices made in porting Quire from the PWA to native SwiftUI, one line of reason
 ## Not verified
 
 - **Never run by its author.** Quire is written where no Swift compiler or simulator is available. Every version is compiled on GitHub Actions and its build log read in full, but how it looks, feels and behaves on a phone has only ever been checked by the person using it. Each release note lists what to try.
-- **No tests.** There is no test target yet. `QUIRECODE.md` proposes one as the first step of the Code work.
+- **No tests.** There is no test target yet.
 - **Going back from anywhere relies on UIKit's internals.** The swipe-from-anywhere back gesture reads how the navigation controller's own pop gesture is wired, which Apple can change in any release. Each step is checked, and if the wiring differs the system's own back swipe is used instead (`Swipes.swift`).
 - **Default model ids** (`deepseek/deepseek-v4-flash-0731`, `z-ai/glm-5.3-flash`) are the PWA's guesses, resolved against the live catalogue by name pattern exactly as in the PWA.
-- **Web search still uses OpenRouter's `web` plugin**, which OpenRouter now marks as deprecated in favour of its `openrouter:web_search` tool. It works today; moving over is noted in `QUIRECODE.md`.
+- **Web search still uses OpenRouter's `web` plugin**, which OpenRouter now marks as deprecated in favour of its `openrouter:web_search` tool. It works today; moving over is the next step for search.

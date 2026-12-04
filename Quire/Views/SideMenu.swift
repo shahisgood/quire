@@ -452,6 +452,12 @@ private struct RecentRow: View {
                 Spacer(minLength: 0)
                 if writing {
                     LiveDot(size: 6)
+                } else if !current, HistoryRow.draft(of: chat) != nil {
+                    // A message started here and not sent.
+                    Image(systemName: "pencil.line")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.qAccent)
+                        .accessibilityLabel("Draft")
                 } else if chat.unread == true {
                     Circle()
                         .fill(Color.qAccent)
