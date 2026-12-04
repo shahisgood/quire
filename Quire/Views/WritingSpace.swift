@@ -162,8 +162,11 @@ struct WritingTextView: UIViewRepresentable {
         tv.accessibilityLabel = "Message"
         tv.accessibilityHint = hint
         tv.onPasteImage = onPasteImage
-        style(tv)
+        // The words first, then their look: setting the text afterwards would keep the face but
+        // lose the room between lines.
         tv.text = text
+        style(tv)
+        tv.selectedRange = NSRange(location: (text as NSString).length, length: 0)
         context.coordinator.face = face
         context.coordinator.theme = theme
         return tv
@@ -178,6 +181,7 @@ struct WritingTextView: UIViewRepresentable {
         }
         if tv.text != text, tv.markedTextRange == nil {
             tv.text = text
+            style(tv)
         }
         if focused, !tv.isFirstResponder {
             DispatchQueue.main.async { if tv.window != nil { tv.becomeFirstResponder() } }
@@ -186,8 +190,8 @@ struct WritingTextView: UIViewRepresentable {
         }
     }
 
-    /// The face, its size and the room between lines, set as the attributes new text takes on.
-    private func style(_ tv: UITextView) {
+    /// The face, its size, its colour and the room between lines.
+    fileprivate func attributes() -> [NSAttributedString.Key: Any] {
         let base: UIFont = {
             if let name = face.postScript, let f = UIFont(name: name, size: Self.size) { return f }
             return .systemFont(ofSize: Self.size)
@@ -195,17 +199,19 @@ struct WritingTextView: UIViewRepresentable {
         let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
         let para = NSMutableParagraphStyle()
         para.lineSpacing = font.lineHeight * 0.22
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: UIColor(Color.qInk), .paragraphStyle: para,
-        ]
-        tv.typingAttributes = attributes
-        tv.font = font
-        tv.textColor = UIColor(Color.qInk)
+        return [.font: font, .foregroundColor: UIColor(Color.qInk), .paragraphStyle: para]
+    }
+
+    /// That look, on what's there and on what's typed next.
+    private func style(_ tv: UITextView) {
+        let attributes = attributes()
         tv.tintColor = UIColor(Color.qAccent)
-        // What's already there takes the same look.
-        let selected = tv.selectedRange
-        tv.attributedText = NSAttributedString(string: tv.text ?? "", attributes: attributes)
-        tv.selectedRange = selected
+        if let text = tv.text, !text.isEmpty {
+            let selected = tv.selectedRange
+            tv.attributedText = NSAttributedString(string: text, attributes: attributes)
+            tv.selectedRange = selected
+        }
+        tv.typingAttributes = attributes
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -221,6 +227,12 @@ struct WritingTextView: UIViewRepresentable {
                 tv.followCaret = true
                 tv.setNeedsLayout()
             }
+        }
+
+        // Emptied (everything deleted), a text view forgets how its text should look; the next
+        // letters typed are given it back.
+        func textViewDidChangeSelection(_ tv: UITextView) {
+            if tv.text.isEmpty { tv.typingAttributes = parent.attributes() }
         }
 
         func textViewDidBeginEditing(_ tv: UITextView) {
