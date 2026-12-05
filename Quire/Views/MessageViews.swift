@@ -471,9 +471,11 @@ private struct AssistantMessageView: View {
         .background(Color.qBase)
     }
 
-    /// The button itself confirms (a checkmark for a moment) rather than a toast over the chat.
+    /// The reply as the model wrote it, Markdown and all: headings, lists, tables, emphasis, links
+    /// and code fences come across whole. The button itself confirms (a checkmark for a moment)
+    /// rather than a toast over the chat.
     private func copyPlain() {
-        UIPasteboard.general.string = PlainText.from(markdown: message.content)
+        UIPasteboard.general.string = message.content
         Haptics.tap()
         withAnimation(Motion.quick) { justCopied = true }
         Task {
@@ -560,13 +562,13 @@ private struct ReplyMenuItems: View {
     var body: some View {
         Section {
             Button {
-                UIPasteboard.general.string = PlainText.from(markdown: message.content)
-                Haptics.tap()
-            } label: { Label("Copy text", systemImage: "square.on.square") }
-            Button {
                 UIPasteboard.general.string = message.content
                 Haptics.tap()
-            } label: { Label("Copy as Markdown", systemImage: "number") }
+            } label: { Label("Copy", systemImage: "square.on.square") }
+            Button {
+                UIPasteboard.general.string = PlainText.from(markdown: message.content)
+                Haptics.tap()
+            } label: { Label("Copy as plain text", systemImage: "textformat") }
             Button { actions.selectText(message) } label: { Label("Select text", systemImage: "selection.pin.in.out") }
         }
         Section {

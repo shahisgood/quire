@@ -241,11 +241,6 @@ struct ComposerView: View {
                              onPasteImage: { img in
                                  Task { await add { try await AttachmentMaker.image(img, name: "pasted.jpg") } }
                              },
-                             // A page or more pasted in rides along as a file, as Claude does,
-                             // rather than filling the box.
-                             onPasteLongText: { pasted in
-                                 Task { await add { try AttachmentMaker.text(pasted, name: "Pasted text.txt") } }
-                             },
                              onLines: { lines = $0 },
                              paused: writing,
                              // Open, a gutter is kept for the expand button whether it shows or

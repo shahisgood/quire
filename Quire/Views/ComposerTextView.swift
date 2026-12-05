@@ -24,8 +24,6 @@ struct ComposerTextView: UIViewRepresentable {
     var theme: AppTheme = .quire
     var onSend: () -> Void = {}
     var onPasteImage: (UIImage) -> Void = { _ in }
-    /// A long passage pasted in, which becomes an attachment instead (nil: it's pasted as text).
-    var onPasteLongText: ((String) -> Void)? = nil
     /// How many lines the text runs to, told as it changes (the expand button comes in past a few).
     var onLines: (CGFloat) -> Void = { _ in }
     /// Another editor has the text for now (the writing space): this one leaves it alone, neither
@@ -68,7 +66,6 @@ struct ComposerTextView: UIViewRepresentable {
         tv.sendOnReturn = sendOnHardwareReturn
         tv.onReturn = onSend
         tv.onPasteImage = onPasteImage
-        tv.onPasteLongText = onPasteLongText
         tv.accessibilityHint = hint
         if tv.textContainerInset.right != trailingRoom {
             tv.textContainerInset.right = trailingRoom
@@ -168,9 +165,6 @@ final class ComposerUITextView: UITextView {
     var sendOnReturn = false
     var onReturn: (() -> Void)?
     var onPasteImage: ((UIImage) -> Void)?
-    var onPasteLongText: ((String) -> Void)?
-    /// From how many characters a paste is kept as an attachment: about a long page.
-    static let longPaste = 2_500
     /// The text has just changed: the next layout brings the caret into view.
     var followCaret = false
 
@@ -229,10 +223,6 @@ final class ComposerUITextView: UITextView {
         let pb = UIPasteboard.general
         if pb.hasImages, !pb.hasStrings, let image = pb.image {
             onPasteImage?(image)
-            return
-        }
-        if let long = onPasteLongText, let s = pb.string, s.count >= Self.longPaste {
-            long(s)
             return
         }
         super.paste(sender)

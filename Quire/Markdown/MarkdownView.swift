@@ -660,7 +660,8 @@ nonisolated enum StreamSplit {
     }
 }
 
-/// Markdown to plain text for "Copy text": code fences keep their code, headings and emphasis lose their marks.
+/// Markdown to plain text for "Copy as plain text": code fences keep their code, headings and
+/// emphasis lose their marks.
 enum PlainText {
     static func from(markdown s: String) -> String {
         var t = s
