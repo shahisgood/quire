@@ -536,7 +536,9 @@ struct ChunkedText: View {
     var markdown = false
 
     var body: some View {
-        let pieces = TextChunks.split(text)
+        // Your own messages split less often: a split inside a run of emphasis would leave its
+        // asterisks on either side of the cut.
+        let pieces = TextChunks.split(text, maxChars: markdown ? 6000 : 2000)
         if pieces.count == 1 {
             piece(text)
         } else {

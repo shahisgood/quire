@@ -345,7 +345,7 @@ struct ComposerView: View {
                 .frame(width: Size.control, height: Size.control)
                 .background(Color.qInk.opacity(open ? 0.14 : 0.08), in: .circle)
                 .contentShape(.circle)
-                .animation(reduceMotion ? nil : (open ? .spring(duration: 0.38, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
+                .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
         }
         .buttonStyle(PressableStyle(scale: 0.92))
         // Where the attach window grows out of.
@@ -444,7 +444,7 @@ struct ComposerView: View {
         .background(Color.qInk.opacity(open ? 0.13 : 0.07), in: .capsule)
         .overlay { Capsule().strokeBorder(Color.qInk.opacity(open ? 0.1 : 0.05), lineWidth: 1) }
         .contentShape(.capsule)
-        .animation(reduceMotion ? nil : (open ? .spring(duration: 0.38, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
+        .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
         .animation(Motion.quick, value: session.chat.modelId)
         .animation(Motion.quick, value: thinking)
     }

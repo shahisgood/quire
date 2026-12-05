@@ -175,8 +175,13 @@ extension Attachment {
     nonisolated var isTextual: Bool {
         guard kind == .file else { return false }
         if mime.hasPrefix("text/") { return true }
-        return ["application/json", "application/xml", "application/x-yaml", "application/yaml",
-                "application/javascript", "application/x-sh", "application/toml"].contains(mime)
+        if ["application/json", "application/xml", "application/x-yaml", "application/yaml",
+            "application/javascript", "application/x-sh", "application/toml"].contains(mime) { return true }
+        // Source files whose type has no MIME of its own (and so went as octet-stream) are still
+        // text if their extension says so.
+        let ext = (name as NSString).pathExtension
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
+        return type.conforms(to: .text) && !type.conforms(to: .rtf) && !type.conforms(to: .html)
     }
 
     /// Its words, for a textual file that reads as UTF-8.

@@ -49,7 +49,7 @@ final class ChatPanels {
     /// rises with the keyboard, nor as the whole chat slides aside for the menu.
     var composer: CGRect = .zero
     /// The chat screen's coordinate space, which the box and the windows both measure in.
-    static let space = "chat.panels"
+    nonisolated static let space = "chat.panels"
     /// Set by the attach window; the message box takes it and clears it.
     var request: AttachRequest? = nil
 
@@ -104,7 +104,7 @@ struct PanelLayer<Content: View>: View {
     /// Counts openings and closings, so a close that finishes late can't remove a newer window.
     @State private var turn = 0
 
-    private var opening: Animation { reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.38, bounce: 0.12) }
+    private var opening: Animation { reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.34, bounce: 0.12) }
     private var closing: Animation { reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.24, bounce: 0) }
 
     var body: some View {
@@ -357,6 +357,10 @@ struct PanelTile: View {
             .foregroundStyle(dimmed ? Color.qInk2 : Color.qInk)
             .frame(maxWidth: .infinity, minHeight: 78)
             .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: Radius.panelInner, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.panelInner, style: .continuous)
+                    .strokeBorder(Color.qInk.opacity(0.05), lineWidth: 1)
+            }
             .contentShape(.rect(cornerRadius: Radius.panelInner, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.96))

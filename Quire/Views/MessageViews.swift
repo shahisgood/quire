@@ -210,7 +210,8 @@ struct TextAttachmentSheet: View {
         let text = attachment.inlineText ?? ""
         NavigationStack {
             ScrollView {
-                Text(text)
+                // In pieces, as a long message is: one Text of a long paste would be slow to lay out.
+                ChunkedText(text: text)
                     .font(.system(.footnote, design: .monospaced))
                     .foregroundStyle(Color.qInk)
                     .textSelection(.enabled)
