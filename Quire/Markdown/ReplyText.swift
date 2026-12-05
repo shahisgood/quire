@@ -12,8 +12,9 @@ extension EnvironmentValues {
     /// The ink of a finished reply's running text, which also says it's selectable in place.
     /// Nil everywhere else, where text is drawn by SwiftUI as before.
     @Entry var replyInk: Color? = nil
-    /// Hands a passage selected in a reply to the message box, quoted.
-    @Entry var quoteInReply: ((String) -> Void)? = nil
+    /// The chat whose message box a passage selected in a reply is quoted into. The session
+    /// itself rather than a closure, so it reads as unchanged from one redraw to the next.
+    @Entry var quoteInReply: ChatSession? = nil
 }
 
 /// Inline Markdown as selectable text, sitting on its first baseline like the SwiftUI text it
@@ -29,8 +30,8 @@ struct SelectableInline: View {
 
     var body: some View {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let font = ReplyFonts.font(face, style: style, weight: weight, traits: traits)
-        ReplyTextView(source: source, font: font, traits: traits, ink: ink, lineSpacing: lineSpacing)
+        let font = ReplyFonts.font(face, style: style, traits: traits)
+        ReplyTextView(source: source, font: font, weight: weight, traits: traits, ink: ink, lineSpacing: lineSpacing)
             .alignmentGuide(.firstTextBaseline) { _ in font.ascender }
     }
 }
@@ -38,6 +39,7 @@ struct SelectableInline: View {
 private struct ReplyTextView: UIViewRepresentable {
     let source: String
     let font: UIFont
+    let weight: UIFont.Weight
     let traits: UITraitCollection
     let ink: Color
     let lineSpacing: CGFloat
@@ -48,7 +50,10 @@ private struct ReplyTextView: UIViewRepresentable {
     /// it clears whatever is selected (and another reply streaming redraws this one often).
     fileprivate struct Key: Equatable {
         var source: String
-        var font: UIFont
+        // The font by name and size: a font rebuilt on each pass needn't compare equal to the last.
+        var fontName: String
+        var size: CGFloat
+        var weight: CGFloat
         var ink: Color.Resolved
         var accent: Color.Resolved
         var strong: Color.Resolved
@@ -82,7 +87,7 @@ private struct ReplyTextView: UIViewRepresentable {
         c.openURL = openURL
         c.quoteInReply = quoteInReply
         let env = context.environment
-        let key = Key(source: source, font: font, ink: ink.resolve(in: env), accent: Color.qAccent.resolve(in: env),
+        let key = Key(source: source, fontName: font.fontName, size: font.pointSize, weight: weight.rawValue, ink: ink.resolve(in: env), accent: Color.qAccent.resolve(in: env),
                       strong: Color.qInkStrong.resolve(in: env), theme: ThemeStore.shared.theme,
                       code: ThemeStore.shared.code, lineSpacing: lineSpacing)
         guard key != c.key else { return }
@@ -94,7 +99,7 @@ private struct ReplyTextView: UIViewRepresentable {
             .underlineColor: accent.withAlphaComponent(0.4),
         ]
         tv.tintColor = accent
-        tv.attributedText = ReplyFonts.attributed(Inline.attributed(source), font: font, traits: traits,
+        tv.attributedText = ReplyFonts.attributed(Inline.attributed(source), font: font, weight: weight, traits: traits,
                                                   ink: UIColor(Color(key.ink)), strong: UIColor(Color(key.strong)),
                                                   codeBackground: UIColor(Color(Color.qAccentSoft.resolve(in: env))),
                                                   lineSpacing: lineSpacing)
@@ -115,7 +120,7 @@ private struct ReplyTextView: UIViewRepresentable {
         /// Heights already measured at a width, so scrolling past doesn't lay the text out again.
         var measured: [CGFloat: CGFloat] = [:]
         var openURL: OpenURLAction? = nil
-        var quoteInReply: ((String) -> Void)? = nil
+        weak var quoteInReply: ChatSession? = nil
 
         /// Links open the way every other link in Quire does (in Safari inside the app).
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -127,15 +132,16 @@ private struct ReplyTextView: UIViewRepresentable {
 
         /// The selection's menu leads with Quote in Reply.
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            guard let quoteInReply, range.length > 0 else { return nil }
+            guard let session = quoteInReply, range.length > 0 else { return nil }
             let text = textView.attributedText.string as NSString
             guard NSMaxRange(range) <= text.length else { return nil }
             let passage = text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !passage.isEmpty else { return nil }
-            let quote = UIAction(title: "Quote in Reply", image: UIImage(systemName: "text.quote")) { [weak textView] _ in
+            let quote = UIAction(title: "Quote in Reply", image: UIImage(systemName: "text.quote")) { [weak textView, weak session] _ in
                 textView?.selectedRange = NSRange(location: 0, length: 0)
                 textView?.resignFirstResponder()
-                quoteInReply(passage)
+                Haptics.tap()
+                session?.quote = passage
             }
             return UIMenu(children: [quote] + suggestedActions)
         }
@@ -145,16 +151,13 @@ private struct ReplyTextView: UIViewRepresentable {
 /// The reply's faces in UIKit, matched to what SwiftUI draws: the reading face at a text style,
 /// following the reply size, with bold, italic and code within it.
 enum ReplyFonts {
-    static func font(_ face: Face, style: UIFont.TextStyle, weight: UIFont.Weight, traits: UITraitCollection) -> UIFont {
+    /// The face, upright and regular, at a text style's size for the reply size.
+    static func font(_ face: Face, style: UIFont.TextStyle, traits: UITraitCollection) -> UIFont {
         let metrics = UIFontMetrics(forTextStyle: style)
         if let name = face.postScript {
             let size = UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
             if let custom = UIFont(name: name, size: size) {
-                var d = custom.fontDescriptor
-                if face.hasWeights, weight != .regular {
-                    d = d.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
-                }
-                return metrics.scaledFont(for: UIFont(descriptor: d, size: size), compatibleWith: traits)
+                return metrics.scaledFont(for: custom, compatibleWith: traits)
             }
         }
         let base = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
@@ -164,27 +167,28 @@ enum ReplyFonts {
         case .monospaced: design = .monospaced
         default: design = .default
         }
-        var d = base.fontDescriptor.withDesign(design) ?? base.fontDescriptor
-        if weight != .regular { d = d.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]]) }
+        let d = base.fontDescriptor.withDesign(design) ?? base.fontDescriptor
         return UIFont(descriptor: d, size: base.pointSize)
     }
 
-    /// The face's own italic or bold where it has one; otherwise a slant, or a heavier weight.
-    private static func styled(_ font: UIFont, bold: Bool, italic: Bool) -> (font: UIFont, slant: CGFloat) {
-        guard bold || italic else { return (font, 0) }
-        var d = font.fontDescriptor
-        if bold {
-            let heavier = d.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.bold]])
-            d = heavier.withSymbolicTraits(heavier.symbolicTraits.union(.traitBold)) ?? heavier
+    /// The face at a weight, upright or italic: the family's own cut where it has one (Geist and
+    /// Allo come in several), otherwise drawn heavier or slanted, as SwiftUI would show it.
+    private static func styled(_ font: UIFont, weight: UIFont.Weight, italic: Bool) -> (font: UIFont, fakeBold: Bool, slant: CGFloat) {
+        guard weight != .regular || italic else { return (font, false, 0) }
+        let system = font.familyName.hasPrefix(".")
+        var d: UIFontDescriptor = system
+            ? font.fontDescriptor
+            : UIFontDescriptor(fontAttributes: [.family: font.familyName])
+        if weight != .regular {
+            d = d.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
         }
-        var slant: CGFloat = 0
-        if italic {
-            if let i = d.withSymbolicTraits(d.symbolicTraits.union(.traitItalic)) { d = i } else { slant = 0.18 }
-        }
+        if italic, let i = d.withSymbolicTraits(d.symbolicTraits.union(.traitItalic)) { d = i }
         let made = UIFont(descriptor: d, size: font.pointSize)
-        // A face with no italic cut gives back an upright font: slant it instead.
-        if italic, slant == 0, !made.fontDescriptor.symbolicTraits.contains(.traitItalic) { slant = 0.18 }
-        return (made, slant)
+        let gotItalic = made.fontDescriptor.symbolicTraits.contains(.traitItalic)
+        let traitsDict = made.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+        let gotWeight = (traitsDict?[.weight] as? CGFloat) ?? (made.fontDescriptor.symbolicTraits.contains(.traitBold) ? UIFont.Weight.bold.rawValue : 0)
+        let fakeBold = weight.rawValue >= UIFont.Weight.semibold.rawValue && gotWeight < weight.rawValue - 0.15
+        return (made, fakeBold, italic && !gotItalic ? 0.18 : 0)
     }
 
     private static func codeFont(_ font: UIFont, traits: UITraitCollection) -> UIFont {
@@ -197,8 +201,8 @@ enum ReplyFonts {
     }
 
     /// Inline Markdown, as read for SwiftUI, set in UIKit's terms.
-    static func attributed(_ a: AttributedString, font: UIFont, traits: UITraitCollection, ink: UIColor, strong: UIColor,
-                           codeBackground: UIColor, lineSpacing: CGFloat) -> NSAttributedString {
+    static func attributed(_ a: AttributedString, font: UIFont, weight: UIFont.Weight, traits: UITraitCollection, ink: UIColor,
+                           strong: UIColor, codeBackground: UIColor, lineSpacing: CGFloat) -> NSAttributedString {
         let para = NSMutableParagraphStyle()
         para.lineSpacing = lineSpacing
         let out = NSMutableAttributedString()
@@ -211,11 +215,15 @@ enum ReplyFonts {
                 attrs[.backgroundColor] = codeBackground
             } else {
                 let bold = intent.contains(.stronglyEmphasized)
-                let s = styled(font, bold: bold, italic: intent.contains(.emphasized))
+                let s = styled(font, weight: bold ? .bold : weight, italic: intent.contains(.emphasized))
                 attrs[.font] = s.font
                 if s.slant != 0 { attrs[.obliqueness] = s.slant }
                 // Bold reads by colour as well as weight, as in the SwiftUI text.
                 if bold { attrs[.foregroundColor] = strong }
+                if s.fakeBold {
+                    attrs[.strokeWidth] = -2.5
+                    attrs[.strokeColor] = bold ? strong : ink
+                }
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let link = run.link { attrs[.link] = link }

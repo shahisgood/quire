@@ -334,10 +334,7 @@ private struct AssistantMessageView: View {
         // No menu on a long press: that starts selecting the words instead, as in Claude. What a
         // menu held (copy, regenerate, branch, details…) is under ··· at the reply's foot. A
         // passage selected can be quoted straight into the message box.
-        .environment(\.quoteInReply, { passage in
-            Haptics.tap()
-            session.quote = passage
-        })
+        .environment(\.quoteInReply, session)
         .accessibilityElement(children: .contain)
         .accessibilityActions {
             Button("Copy") { copyPlain() }
@@ -440,17 +437,28 @@ private struct AssistantMessageView: View {
                     session.regenerate(message.id)
                 }
                     .disabled(session.generating)
-                Menu { ReplyMenuItems(session: session, message: message, actions: actions) } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.footnote.weight(.semibold))
-                        .frame(width: 36, height: 32)
-                        .contentShape(.rect)
-                }
-                .foregroundStyle(Color.qInk2)
-                .accessibilityLabel("More actions")
+                moreMenu
             }
             .animation(Motion.quick, value: message.usage)
+        } else {
+            // A reply that failed before any words came still has its details and Delete.
+            HStack {
+                Spacer(minLength: 0)
+                moreMenu
+            }
         }
+    }
+
+    /// Everything a reply offers, at its foot.
+    private var moreMenu: some View {
+        Menu { ReplyMenuItems(session: session, message: message, actions: actions) } label: {
+            Image(systemName: "ellipsis")
+                .font(.footnote.weight(.semibold))
+                .frame(width: 36, height: 32)
+                .contentShape(.rect)
+        }
+        .foregroundStyle(Color.qInk2)
+        .accessibilityLabel("More actions")
     }
 
     private func usageText(_ u: Usage) -> String {
