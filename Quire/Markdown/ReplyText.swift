@@ -391,20 +391,43 @@ enum ReplyDocument {
 
     // MARK: Runs
 
+    /// How much text one run holds before the next block starts another. One text view taller
+    /// than the largest layer the GPU will draw can come out blank, so a very long reply is set as
+    /// a few runs, each ending at a block's end.
+    private static let runLimit = 12_000
+
     static func runs(_ blocks: [MDBlock]) -> [ReplyRun] {
         var out: [ReplyRun] = []
         var text: [MDBlock] = []
+        var size = 0
         for b in blocks {
             if flows(b) {
+                let n = length(b)
+                if !text.isEmpty, size + n > runLimit {
+                    out.append(.text(text))
+                    text = []
+                    size = 0
+                }
                 text.append(b)
+                size += n
             } else {
                 if !text.isEmpty { out.append(.text(text)) }
                 text = []
+                size = 0
                 out.append(.block(b))
             }
         }
         if !text.isEmpty { out.append(.text(text)) }
         return out
+    }
+
+    nonisolated private static func length(_ b: MDBlock) -> Int {
+        switch b {
+        case .heading(_, let t), .paragraph(let t): return t.utf8.count
+        case .quote(let inner): return inner.reduce(0) { $0 + length($1) }
+        case .list(_, _, let items): return items.reduce(0) { sum, item in item.blocks.reduce(sum) { $0 + length($1) } }
+        default: return 1
+        }
     }
 
     /// Whether a block reads as running text, all the way down.
@@ -476,6 +499,7 @@ enum ReplyDocument {
             .replacingOccurrences(of: "\u{202F}", with: "")
             .replacingOccurrences(of: "\u{00A0}", with: " ")
             .replacingOccurrences(of: "\t", with: " ")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
         let lines = cleaned.components(separatedBy: "\n").map { line -> String in
             var l = Substring(line)
             while l.first == " " { l = l.dropFirst() }
@@ -721,6 +745,9 @@ private struct ReplyBuilder {
     private func styledRun(_ text: String, intent: InlinePresentationIntent, link: URL?, font: UIFont,
                            weight: UIFont.Weight, ink: UIColor) -> NSAttributedString {
         var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: ink]
+        // A line break inside a paragraph stays a line break, not a new paragraph (which would
+        // take a paragraph's gap, and in a list item start again at the marker).
+        let text = text.contains("\n") ? text.replacingOccurrences(of: "\n", with: "\u{2028}") : text
         if intent.contains(.code) {
             attrs[.font] = ReplyFonts.codeFont(traits: traits)
             attrs[.backgroundColor] = codeBackground

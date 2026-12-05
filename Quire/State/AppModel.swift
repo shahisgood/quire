@@ -367,7 +367,10 @@ final class AppModel {
     // MARK: Sessions
 
     func session(for id: String) -> ChatSession? {
-        if let s = sessions[id] { return s }
+        if let s = sessions[id] {
+            noteOpened(id)
+            return s
+        }
         guard let chat = chats.first(where: { $0.id == id }) else { return nil }
         evictIdleSessions(keeping: id)
         let s = ChatSession(app: self, chat: chat, persisted: true)

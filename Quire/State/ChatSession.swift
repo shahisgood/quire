@@ -118,7 +118,11 @@ final class ChatSession {
 
     func siblingInfo(_ id: String) -> (index: Int, count: Int) {
         guard let m = messages[id] else { return (0, 1) }
-        let sibs = siblingIndex()[m.parentId ?? ""] ?? [id]
+        var sibs = siblingIndex()[m.parentId ?? ""] ?? []
+        if !sibs.contains(id) {
+            siblings = nil
+            sibs = siblingIndex()[m.parentId ?? ""] ?? [id]
+        }
         return (sibs.firstIndex(of: id) ?? 0, sibs.count)
     }
 
@@ -494,6 +498,7 @@ final class ChatSession {
             stack += children(of: cur).map(\.id)
         }
         for d in doomed { messages[d] = nil }
+        siblings = nil
         var leaf = chat.activeLeafId
         if let l = leaf, doomed.contains(l) { leaf = nil }
         if leaf == nil {
