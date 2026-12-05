@@ -31,8 +31,9 @@ struct ChatView: View {
     @State private var tailVisible = true
     @State private var userScrolling = false
     @State private var tracker = ScrollTracker()
-    /// The first message shown. Fixed once the chat opens, so the window never slides under you as
-    /// messages arrive; "Show earlier" moves it back.
+    /// The first message of the thread's tail, laid out in full. Fixed once the chat opens, so the
+    /// tail never slides under you as messages arrive; everything before it is built as you
+    /// scroll up to it.
     @State private var windowStartId: String? = nil
     @State private var flashId: String? = nil
 
@@ -52,18 +53,19 @@ struct ChatView: View {
     /// Quire's own windows over the chat: attach, the model, the context.
     @State private var panels = ChatPanels()
 
-    /// Roughly how much text the thread lays out at once. Everything in the window is laid out in
-    /// full (not lazily), so heights are exact: the scroll bar never jumps, a long chat opens at its
-    /// real bottom, and nothing moves while you read. Older messages wait behind "Show earlier".
-    private static let pageChars = 60_000
+    /// Roughly how much text the thread's tail holds. The tail is laid out in full (not lazily), so
+    /// a long chat opens at its real bottom and a reply streaming into it never moves what you're
+    /// reading. Everything older is there too, all of it, but built only as you scroll up to it, so
+    /// opening a long chat costs what opening a short one does.
+    private static let tailChars = 20_000
 
     private var windowStart: Int {
         if let id = windowStartId, let i = session.path.firstIndex(of: id) { return i }
         return budgetStart(before: session.path.count)
     }
 
-    private var visiblePath: ArraySlice<String> { session.path[windowStart...] }
-    private var hiddenCount: Int { windowStart }
+    private var tail: ArraySlice<String> { session.path[windowStart...] }
+    private var history: ArraySlice<String> { session.path[..<windowStart] }
     private var density: CGFloat { app.settings.ui.density == "compact" ? Space.xl : Space.xxxl }
 
     var body: some View {
@@ -146,25 +148,13 @@ struct ChatView: View {
     private var thread: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: density) {
-                if hiddenCount > 0 {
-                    Button(action: showEarlier) {
-                        Label("Show earlier messages (\(hiddenCount))", systemImage: "arrow.up")
-                            .font(.footnote.weight(.medium))
-                            .padding(.horizontal, Space.l)
-                            .padding(.vertical, Space.s)
-                    }
-                    .buttonStyle(.glass)
-                    .frame(maxWidth: .infinity)
-                }
-                ForEach(Array(visiblePath), id: \.self) { id in
-                    if let m = session.messages[id] {
-                        MessageView(session: session, message: m, highlighted: flashId == id, actions: actions)
-                            .id(id)
-                            .transition(reduceMotion ? AnyTransition.opacity
-                                        : m.role == .user ? AnyTransition.sent
-                                        : AnyTransition.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
+                if !history.isEmpty {
+                    // The older part of a long chat, each message built as it scrolls near.
+                    LazyVStack(alignment: .leading, spacing: density) {
+                        ForEach(Array(history), id: \.self) { id in row(id) }
                     }
                 }
+                ForEach(Array(tail), id: \.self) { id in row(id) }
             }
             .padding(.horizontal, Space.xl)
             .padding(.top, Space.l)
@@ -205,8 +195,8 @@ struct ChatView: View {
                 pinned = true
             }
         }
-        .onChange(of: session.streamContent) { followIfPinned() }
-        .onChange(of: session.streamReasoning) { followIfPinned() }
+        // Watched by a view of its own, so the thread itself isn't redrawn for every word.
+        .background { StreamFollower(session: session, follow: followIfPinned) }
         .onChange(of: session.path.count) { old, new in
             if new > old {
                 pinned = true
@@ -217,6 +207,20 @@ struct ChatView: View {
         .overlay(alignment: .bottom) {
             ZStack { jumpPill }
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: showsJumpPill)
+        }
+    }
+
+    /// One message. Skipped on a redraw of the thread unless it changed itself (see
+    /// `MessageView`'s equality), so scrolling and streaming don't redraw every message.
+    @ViewBuilder
+    private func row(_ id: String) -> some View {
+        if let m = session.messages[id] {
+            MessageView(session: session, message: m, highlighted: flashId == id, actions: actions)
+                .equatable()
+                .id(id)
+                .transition(reduceMotion ? AnyTransition.opacity
+                            : m.role == .user ? AnyTransition.sent
+                            : AnyTransition.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
         }
     }
 
@@ -368,8 +372,8 @@ struct ChatView: View {
 
     // MARK: Behaviour
 
-    /// Where a window of about `pageChars` of text ending at `end` begins: at least six messages,
-    /// at most sixty.
+    /// Where a tail of about `tailChars` of text ending at `end` begins: at least four messages,
+    /// at most thirty.
     private func budgetStart(before end: Int) -> Int {
         let path = session.path
         var i = min(end, path.count)
@@ -379,7 +383,7 @@ struct ChatView: View {
             chars += session.messages[path[i - 1]]?.content.utf8.count ?? 0
             n += 1
             i -= 1
-            if (n >= 6 && chars > Self.pageChars) || n >= 60 { break }
+            if (n >= 4 && chars > Self.tailChars) || n >= 30 { break }
         }
         return i
     }
@@ -414,25 +418,6 @@ struct ChatView: View {
         }
     }
 
-    private func showEarlier() {
-        let anchor = visiblePath.first
-        let start = budgetStart(before: windowStart)
-        Haptics.tap()
-        // Older messages go in above while the one at the top stays where it is on screen.
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) {
-            pinned = false
-            windowStartId = session.path[start]
-        }
-        if let anchor {
-            Task {
-                try? await Task.sleep(for: .milliseconds(30))
-                position.scrollTo(id: anchor, anchor: .top)
-            }
-        }
-    }
-
     private func jumpToHighlight() {
         guard let h = session.highlightId else { return }
         session.highlightId = nil
@@ -440,6 +425,7 @@ struct ChatView: View {
         // message since, or took another reply): that version is brought up first.
         session.reveal(h)
         guard let idx = session.path.firstIndex(of: h) else { return }
+        // Into the tail, which is laid out in full, so the scroll lands exactly on it.
         if idx < windowStart { windowStartId = session.path[max(0, idx - 2)] }
         pinned = false
         Task {
@@ -449,6 +435,20 @@ struct ChatView: View {
             try? await Task.sleep(for: .seconds(1.8))
             withAnimation(Motion.standard) { flashId = nil }
         }
+    }
+}
+
+/// Follows a reply as it's written. Its own view, so only it (not the thread) reads the words as
+/// they come.
+private struct StreamFollower: View {
+    let session: ChatSession
+    let follow: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: session.streamContent) { follow() }
+            .onChange(of: session.streamReasoning) { follow() }
+            .accessibilityHidden(true)
     }
 }
 

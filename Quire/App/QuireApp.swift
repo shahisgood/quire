@@ -278,11 +278,13 @@ struct HomeView: View {
             switch app.home {
             case .chat(let id):
                 // Its own identity per chat, so opening another one reads it as new: marked read,
-                // and its title caught up if it missed one.
+                // and its title caught up if it missed one. Opened from a list, it rises into place
+                // as the list fades (see `AppModel.show(chat:)`).
                 ChatScreen(chatId: id).id(id)
-            case .chats: ChatListView()
-            case .projects: ProjectsHomeView()
-            case .images: ImagesView()
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
+            case .chats: ChatListView().transition(.opacity)
+            case .projects: ProjectsHomeView().transition(.opacity)
+            case .images: ImagesView().transition(.opacity)
             }
         }
         .environment(\.atHome, true)
@@ -343,7 +345,7 @@ struct RouteDestination: View {
 }
 
 /// Resolves a chat id to its live session once the screen appears (not during a view update,
-/// since creating a session mutates app state).
+/// since creating a session mutates app state), or at once if it's already open.
 struct ChatScreen: View {
     let chatId: String
     @Environment(AppModel.self) private var app
@@ -351,8 +353,11 @@ struct ChatScreen: View {
     @State private var resolved = false
 
     var body: some View {
+        // A chat already open (opening it from a list loads it first) shows from the first frame,
+        // so it arrives drawn rather than blank and then filled in.
+        let shown = session ?? app.sessions[chatId]
         Group {
-            if let session {
+            if let session = shown {
                 ChatView(session: session)
                     .id(session.chat.id)
             } else if resolved {

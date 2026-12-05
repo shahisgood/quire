@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 nonisolated enum SettingsSection: String, Hashable, Sendable, CaseIterable {
@@ -225,7 +226,18 @@ final class AppModel {
     /// Opens a chat from a list: in place of the home screen when the list is one (Chats), or on
     /// top when it's a pushed page (a project's), so going back returns there.
     func show(chat id: String) {
-        if path.isEmpty { openChat(id) } else { path.append(.chat(id)) }
+        guard path.isEmpty else {
+            path.append(.chat(id))
+            return
+        }
+        // Loaded before it's shown, so it can rise into place already drawn rather than land blank
+        // and fill in; the list fades as it comes.
+        _ = session(for: id)
+        if UIAccessibility.isReduceMotionEnabled {
+            withAnimation(.easeOut(duration: 0.15)) { openChat(id) }
+        } else {
+            withAnimation(Motion.arrival) { openChat(id) }
+        }
     }
 
     /// Opens a fresh chat: on top of its project's page when that's where it was started, otherwise
@@ -360,6 +372,7 @@ final class AppModel {
         evictIdleSessions(keeping: id)
         let s = ChatSession(app: self, chat: chat, persisted: true)
         sessions[id] = s
+        noteOpened(id)
         settings.lastChatId = id
         return s
     }
@@ -377,13 +390,28 @@ final class AppModel {
         chat.folderId = project?.id
         let s = ChatSession(app: self, chat: chat, persisted: false)
         sessions[chat.id] = s
+        noteOpened(chat.id)
         return s
     }
 
-    /// Lets go of chats not being looked at. Not an incognito one: it lives only in its session, so
-    /// it goes when it's cleared (see `clearIncognito`), stopped and with a word, never quietly.
+    /// The chats opened most recently, newest last.
+    @ObservationIgnored private var opened: [String] = []
+    /// How many chats stay loaded besides the one in front, so going back and forth between a few
+    /// doesn't read each from disk again.
+    private static let keptSessions = 3
+
+    private func noteOpened(_ id: String) {
+        opened.removeAll { $0 == id }
+        opened.append(id)
+        if opened.count > 32 { opened.removeFirst(opened.count - 32) }
+    }
+
+    /// Lets go of chats not being looked at, but for the last few. Not an incognito one: it lives
+    /// only in its session, so it goes when it's cleared (see `clearIncognito`), stopped and with a
+    /// word, never quietly.
     private func evictIdleSessions(keeping id: String?) {
-        for (k, s) in sessions where k != id && !s.generating && !s.chat.isIncognito {
+        let recent = Set(opened.suffix(Self.keptSessions))
+        for (k, s) in sessions where k != id && !recent.contains(k) && !s.generating && !s.chat.isIncognito {
             s.flushDraft()
             sessions[k] = nil
         }

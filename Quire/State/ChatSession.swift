@@ -118,8 +118,23 @@ final class ChatSession {
 
     func siblingInfo(_ id: String) -> (index: Int, count: Int) {
         guard let m = messages[id] else { return (0, 1) }
-        let sibs = children(of: m.parentId)
-        return (sibs.firstIndex(where: { $0.id == id }) ?? 0, sibs.count)
+        let sibs = siblingIndex()[m.parentId ?? ""] ?? [id]
+        return (sibs.firstIndex(of: id) ?? 0, sibs.count)
+    }
+
+    /// Every message's siblings in order, by parent, worked out once for as long as no message
+    /// comes or goes (each reply's foot asks, and asking each time meant sorting the whole chat
+    /// once per reply). Messages only ever change their words in place, never their parent or
+    /// when they were made, so the number of them is enough to tell when it's out of date.
+    @ObservationIgnored private var siblings: (count: Int, byParent: [String: [String]])? = nil
+
+    private func siblingIndex() -> [String: [String]] {
+        if let s = siblings, s.count == messages.count { return s.byParent }
+        var byParent: [String: [Message]] = [:]
+        for m in messages.values { byParent[m.parentId ?? "", default: []].append(m) }
+        let ids = byParent.mapValues { $0.sorted { $0.createdAt < $1.createdAt }.map(\.id) }
+        siblings = (messages.count, ids)
+        return ids
     }
 
     // MARK: Settings resolution (global → persona → chat)
