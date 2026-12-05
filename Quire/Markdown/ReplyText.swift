@@ -408,7 +408,7 @@ enum ReplyDocument {
     }
 
     /// Whether a block reads as running text, all the way down.
-    static func flows(_ b: MDBlock) -> Bool {
+    nonisolated static func flows(_ b: MDBlock) -> Bool {
         switch b {
         case .heading, .paragraph, .rule: return true
         case .quote(let inner): return inner.allSatisfy(flows)
