@@ -4,12 +4,17 @@ import UIKit
 // MARK: - A message in the thread
 
 /// One message, whole: what you sent, or a reply with its reasoning, text, notices and actions.
-/// Long-press anywhere on it for its menu.
-struct MessageView: View {
+/// Equal while it shows the same message the same way (its actions, closures, aside), so the
+/// thread can skip it when something else changes.
+nonisolated struct MessageView: View, Equatable {
     let session: ChatSession
     let message: Message
     var highlighted = false
     let actions: MessageActions
+
+    static func == (a: MessageView, b: MessageView) -> Bool {
+        a.session === b.session && a.highlighted == b.highlighted && a.message == b.message
+    }
 
     var body: some View {
         Group {
@@ -315,7 +320,8 @@ private struct AssistantMessageView: View {
 
             if !content.isEmpty {
                 ReplyBody(blocks: MarkdownCache.blocks(content, live: isStreaming, key: message.id),
-                          design: design, streaming: isStreaming, ink: app.settings.ui.textStrength)
+                          design: design, streaming: isStreaming, ink: app.settings.ui.textStrength,
+                          key: "\(message.id)#\(content.utf8.count)")
             }
 
             if !isStreaming { statusBlock }
@@ -516,21 +522,27 @@ private struct ReplyBody: View {
     let design: Face
     let streaming: Bool
     let ink: Double
+    /// The message and its length, which name its text in the caches.
+    let key: String
 
     var body: some View {
-        let pieces = Self.pieces(blocks)
-        VStack(alignment: .leading, spacing: Space.l) {
-            ForEach(Array(pieces.enumerated()), id: \.offset) { i, block in
-                MarkdownBlockView(block: block, design: design,
-                                  caret: streaming && i == pieces.count - 1 && block.takesCaret, ink: ink,
-                                  selectable: !streaming)
-                    .equatable()
+        if streaming {
+            let pieces = Self.pieces(blocks)
+            VStack(alignment: .leading, spacing: Space.l) {
+                ForEach(Array(pieces.enumerated()), id: \.offset) { i, block in
+                    MarkdownBlockView(block: block, design: design,
+                                      caret: i == pieces.count - 1 && block.takesCaret, ink: ink)
+                        .equatable()
+                }
+                if !(pieces.last?.takesCaret ?? false) {
+                    StreamCaret()
+                }
             }
-            if streaming && !(pieces.last?.takesCaret ?? false) {
-                StreamCaret()
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            // Finished: its running text is selectable in place, across paragraphs.
+            ReplyFlow(blocks: blocks, key: key, design: design, ink: ink)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private static func pieces(_ blocks: [MDBlock]) -> [MDBlock] {

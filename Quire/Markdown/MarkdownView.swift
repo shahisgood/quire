@@ -56,13 +56,10 @@ nonisolated struct MarkdownBlockView: View, Equatable {
     let design: Face
     let caret: Bool
     var ink: Double = UISettings.defaultTextStrength
-    /// A finished reply: its text can be selected in place (see `SelectableInline`).
-    var selectable = false
 
     var body: some View {
         BlockView(block: block, design: design, caret: caret)
             .foregroundStyle(Color.qInkStrong.opacity(ink))
-            .environment(\.replyInk, selectable ? Color.qInkStrong.opacity(ink) : nil)
     }
 }
 
@@ -85,35 +82,22 @@ private struct BlockView: View {
     let block: MDBlock
     let design: Face
     var caret = false
-    @Environment(\.replyInk) private var replyInk
 
     var body: some View {
         switch block {
         case .heading(let level, let text):
-            Group {
-                if replyInk != nil && !caret {
-                    SelectableInline(source: text, style: uiHeadingStyle(level), weight: level <= 2 ? .bold : .semibold,
-                                     face: design, ink: Color.qInkStrong, lineSpacing: 0)
-                } else {
-                    Text(Inline.attributed(text, caret: caret))
-                        .font(.system(headingStyle(level), design: design).weight(level <= 2 ? .bold : .semibold))
-                        .foregroundStyle(Color.qInkStrong)
-                }
-            }
-            .padding(.top, level <= 2 ? 10 : 4)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
+            Text(Inline.attributed(text, caret: caret))
+                .font(.system(headingStyle(level), design: design).weight(level <= 2 ? .bold : .semibold))
+                .foregroundStyle(Color.qInkStrong)
+                .padding(.top, level <= 2 ? 10 : 4)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
 
         case .paragraph(let text):
-            if let ink = replyInk, !caret, !Self.hasPills(text) {
-                SelectableInline(source: text, face: design, ink: ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ParagraphText(text: text, caret: caret)
-                    .font(.system(.body, design: design))
-                    .lineSpacing(5)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            ParagraphText(text: text, caret: caret)
+                .font(.system(.body, design: design))
+                .lineSpacing(5)
+                .fixedSize(horizontal: false, vertical: true)
 
         case .code(let lang, let text):
             CodeBlockView(lang: lang, code: text)
@@ -126,7 +110,6 @@ private struct BlockView: View {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.qAccent.opacity(0.5)).frame(width: 3)
                 MarkdownView(blocks: inner, design: design)
                     .foregroundStyle(Color.qInk2)
-                    .environment(\.replyInk, replyInk == nil ? nil : Color.qInk2)
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -149,20 +132,6 @@ private struct BlockView: View {
         }
     }
 
-    /// A paragraph whose citations are drawn as pills, which only SwiftUI's text can do.
-    private static func hasPills(_ text: String) -> Bool {
-        LinkPills.compose(Inline.attributed(text), icons: Favicons.shared.enabled) != nil
-    }
-
-    private func uiHeadingStyle(_ level: Int) -> UIFont.TextStyle {
-        switch level {
-        case 1: .title2
-        case 2: .title3
-        case 3: .headline
-        default: .subheadline
-        }
-    }
-
     private func headingStyle(_ level: Int) -> Font.TextStyle {
         switch level {
         case 1: .title2
@@ -173,7 +142,7 @@ private struct BlockView: View {
     }
 }
 
-private struct ListMarker: View {
+struct ListMarker: View {
     let ordered: Bool
     let number: Int
     let checked: Bool?
@@ -222,7 +191,7 @@ enum Inline {
             a = hit
         } else {
             a = parse(source)
-            if cache.count > 600 { cache.removeAll(keepingCapacity: true) }
+            if cache.count > 4000 { cache.removeAll(keepingCapacity: true) }
             cache[source] = a
         }
         if caret {
@@ -481,7 +450,19 @@ private enum TableMetrics {
 /// Text measurement shared by tables and code blocks.
 enum TextMetrics {
     /// The width of the longest line of `text` in the monospaced system font (tabs as four spaces).
+    /// Widths already measured, so a code block scrolled past again isn't walked line by line.
+    private static var widths: [String: CGFloat] = [:]
+
     static func monospacedWidth(_ text: String, style: UIFont.TextStyle, size: DynamicTypeSize) -> CGFloat {
+        let key = "\(style.rawValue)\u{1}\(size)\u{1}\(ThemeStore.shared.code.rawValue)\u{1}\(text)"
+        if let hit = widths[key] { return hit }
+        if widths.count > 500 { widths.removeAll(keepingCapacity: true) }
+        let w = measureMonospaced(text, style: style, size: size)
+        widths[key] = w
+        return w
+    }
+
+    private static func measureMonospaced(_ text: String, style: UIFont.TextStyle, size: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: category(size))
         let point = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
         let geist = ThemeStore.shared.code.postScript.flatMap { UIFont(name: $0, size: point) }
@@ -635,7 +616,7 @@ enum MarkdownCache {
         let storeKey = key.isEmpty ? text : "\(key)#\(text.utf8.count)"
         if let hit = store[storeKey] { return hit }
         let parsed = MarkdownParser.parse(text)
-        if store.count > 300 { store.removeAll(keepingCapacity: true) }
+        if store.count > 1500 { store.removeAll(keepingCapacity: true) }
         store[storeKey] = parsed
         return parsed
     }
