@@ -26,7 +26,7 @@ Requires **iOS 26**. Built on GitHub's macOS runners, so you don't need a Mac.
 - A greeting on every new chat that follows the time of day, always on one clean line.
 - Chats are named from their opening exchange (Settings → Models → Name new chats), and a chat that missed its name (offline, a failed first reply) gets one when you next open it.
 - Home Screen quick actions: press and hold the icon for New chat, Incognito chat, or one of your two most recent chats.
-- Long-press any message for copy, select text, edit, branch, details (tokens, cost, the exact request sent) and delete.
+- Press and hold a reply's words and they're selected in place, as in Claude, with Copy, Look Up, Share and Quote in Reply; everything else a reply offers (copy, copy as plain text, regenerate, regenerate with another model, branch, export, details, delete) is under ··· at its foot. Copy keeps the reply's Markdown. Long-press your own message for copy, edit, branch, details and delete.
 - Toasts drop in under the Dynamic Island with a ring that runs down the time left to Undo. Drag one to hold it, flick it up to throw it off at the speed you flicked; the clock waits while Quire is in the background; Undo confirms itself.
 
 **Memory**

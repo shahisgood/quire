@@ -331,12 +331,13 @@ private struct AssistantMessageView: View {
             footer
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.rect)
-        .contextMenu {
-            if !isStreaming { ReplyMenuItems(session: session, message: message, actions: actions) }
-        } preview: {
-            previewCard
-        }
+        // No menu on a long press: that starts selecting the words instead, as in Claude. What a
+        // menu held (copy, regenerate, branch, details…) is under ··· at the reply's foot. A
+        // passage selected can be quoted straight into the message box.
+        .environment(\.quoteInReply, { passage in
+            Haptics.tap()
+            session.quote = passage
+        })
         .accessibilityElement(children: .contain)
         .accessibilityActions {
             Button("Copy") { copyPlain() }
@@ -456,21 +457,6 @@ private struct AssistantMessageView: View {
         "\(Fmt.tokens(u.completionTokens)) tokens · \(Fmt.usd(u.costUsd, estimate: u.authoritative != true))"
     }
 
-    private var previewCard: some View {
-        VStack(alignment: .leading, spacing: Space.s) {
-            Text(app.modelName(modelId).uppercased())
-                .font(.caption2.weight(.semibold))
-                .tracking(1.2)
-                .foregroundStyle(Color.qInk2)
-            Text(String(content.prefix(500)) + (content.count > 500 ? "…" : ""))
-                .font(.system(.callout, design: design))
-                .foregroundStyle(Color.qInk)
-        }
-        .padding(Space.l)
-        .frame(width: 320, alignment: .leading)
-        .background(Color.qBase)
-    }
-
     /// The reply as the model wrote it, Markdown and all: headings, lists, tables, emphasis, links
     /// and code fences come across whole. The button itself confirms (a checkmark for a moment)
     /// rather than a toast over the chat.
@@ -528,7 +514,8 @@ private struct ReplyBody: View {
         VStack(alignment: .leading, spacing: Space.l) {
             ForEach(Array(pieces.enumerated()), id: \.offset) { i, block in
                 MarkdownBlockView(block: block, design: design,
-                                  caret: streaming && i == pieces.count - 1 && block.takesCaret, ink: ink)
+                                  caret: streaming && i == pieces.count - 1 && block.takesCaret, ink: ink,
+                                  selectable: !streaming)
                     .equatable()
             }
             if streaming && !(pieces.last?.takesCaret ?? false) {

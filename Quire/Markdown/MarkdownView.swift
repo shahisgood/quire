@@ -56,10 +56,13 @@ nonisolated struct MarkdownBlockView: View, Equatable {
     let design: Face
     let caret: Bool
     var ink: Double = UISettings.defaultTextStrength
+    /// A finished reply: its text can be selected in place (see `SelectableInline`).
+    var selectable = false
 
     var body: some View {
         BlockView(block: block, design: design, caret: caret)
             .foregroundStyle(Color.qInkStrong.opacity(ink))
+            .environment(\.replyInk, selectable ? Color.qInkStrong.opacity(ink) : nil)
     }
 }
 
@@ -82,22 +85,35 @@ private struct BlockView: View {
     let block: MDBlock
     let design: Face
     var caret = false
+    @Environment(\.replyInk) private var replyInk
 
     var body: some View {
         switch block {
         case .heading(let level, let text):
-            Text(Inline.attributed(text, caret: caret))
-                .font(.system(headingStyle(level), design: design).weight(level <= 2 ? .bold : .semibold))
-                .foregroundStyle(Color.qInkStrong)
-                .padding(.top, level <= 2 ? 10 : 4)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+            Group {
+                if replyInk != nil && !caret {
+                    SelectableInline(source: text, style: uiHeadingStyle(level), weight: level <= 2 ? .bold : .semibold,
+                                     face: design, ink: Color.qInkStrong, lineSpacing: 0)
+                } else {
+                    Text(Inline.attributed(text, caret: caret))
+                        .font(.system(headingStyle(level), design: design).weight(level <= 2 ? .bold : .semibold))
+                        .foregroundStyle(Color.qInkStrong)
+                }
+            }
+            .padding(.top, level <= 2 ? 10 : 4)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
 
         case .paragraph(let text):
-            ParagraphText(text: text, caret: caret)
-                .font(.system(.body, design: design))
-                .lineSpacing(5)
-                .fixedSize(horizontal: false, vertical: true)
+            if let ink = replyInk, !caret, !Self.hasPills(text) {
+                SelectableInline(source: text, face: design, ink: ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ParagraphText(text: text, caret: caret)
+                    .font(.system(.body, design: design))
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
         case .code(let lang, let text):
             CodeBlockView(lang: lang, code: text)
@@ -110,6 +126,7 @@ private struct BlockView: View {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.qAccent.opacity(0.5)).frame(width: 3)
                 MarkdownView(blocks: inner, design: design)
                     .foregroundStyle(Color.qInk2)
+                    .environment(\.replyInk, replyInk == nil ? nil : Color.qInk2)
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -129,6 +146,20 @@ private struct BlockView: View {
         case .rule:
             Rectangle().fill(Color.qRule).frame(height: 1).padding(.vertical, Space.s)
                 .accessibilityHidden(true)
+        }
+    }
+
+    /// A paragraph whose citations are drawn as pills, which only SwiftUI's text can do.
+    private static func hasPills(_ text: String) -> Bool {
+        LinkPills.compose(Inline.attributed(text), icons: Favicons.shared.enabled) != nil
+    }
+
+    private func uiHeadingStyle(_ level: Int) -> UIFont.TextStyle {
+        switch level {
+        case 1: .title2
+        case 2: .title3
+        case 3: .headline
+        default: .subheadline
         }
     }
 

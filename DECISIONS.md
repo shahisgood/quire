@@ -51,7 +51,7 @@ Choices made in porting Quire from the PWA to native SwiftUI, one line of reason
 - **Corners are concentric.** A thing set a padding in from a rounded edge takes that edge's radius less the padding (`Radius.panelInner`, `Radius.composerInner`), and the message box's windows take the box's own span and radius, so a window reads as the box grown upward.
 - **Text files go as text.** Text-like files are sent inline in a `<document>` tag rather than as file parts, so no model needs OpenRouter's file parser to read them. A paste always goes into the box as it is, however long: turning long pastes into files (as Claude does) was tried in 1.7.2 and taken out.
 - **Math is shown as TeX source** in a labelled card, copyable. Native math typesetting would need a third-party renderer; it's the most visible gap left.
-- **"Select text" opens a sheet with real range selection** (a read-only text view), because SwiftUI's text selection on iOS copies only whole strings and would fight the message context menu.
+- **A reply's text is selected in place.** SwiftUI's text can only be copied whole, so a finished reply's headings and paragraphs (including those in lists and quotes) are read-only UIKit text views, set in the same face and size, with no long-press menu on the reply to fight them. A selection stops at its paragraph; paragraphs with citation pills, tables and code are still SwiftUI's, and "Select text" under ··· opens the whole reply in a selectable sheet. While a reply streams it stays SwiftUI text.
 
 ## Not verified
 
