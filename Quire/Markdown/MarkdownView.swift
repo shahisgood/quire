@@ -208,7 +208,11 @@ enum Inline {
         guard var a = try? AttributedString(markdown: source, options: opts) else { return AttributedString(source) }
         // Asterisks the parser couldn't pair (italics switched off and on for a stressed word,
         // bold never closed) are read again as a person would, rather than left on the page.
-        if Emphasis.leftStars(a), let mended = Emphasis.mend(source, parse: { try? AttributedString(markdown: $0, options: opts) }) {
+        // Kept only if it's better: one stray in a paragraph the parser otherwise read well
+        // mustn't cost the rest.
+        let strays = Emphasis.strays(a)
+        if strays > 0, let mended = Emphasis.mend(source, parse: { try? AttributedString(markdown: $0, options: opts) }),
+           Emphasis.strays(mended) < strays {
             a = mended
         }
         for run in a.runs {

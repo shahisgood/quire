@@ -17,20 +17,21 @@ import SwiftUI
 /// before). So `pass *args and *kwargs`, `a footnote* here*` and `x ** 2 + y ** 2` keep their
 /// asterisks. Those that are plainly not marks (escaped, in code, in a link's address, between two
 /// numbers) are left as they are, and so is any with nothing to pair with. A paragraph the parser
-/// read cleanly is never touched.
+/// read cleanly is never touched, and a mended reading is kept only if it leaves fewer asterisks
+/// on the page than the parser's own.
 nonisolated enum Emphasis {
     /// Stand-ins for the marks while the parser reads the rest (links, code, escapes). Private-use
     /// characters, which no reply has reason to contain.
     private static let italicMark: Character = "\u{E000}"
     private static let boldMark: Character = "\u{E001}"
 
-    /// The parser's reading left an asterisk in ordinary text (not in code).
-    static func leftStars(_ a: AttributedString) -> Bool {
-        for run in a.runs {
-            if run.inlinePresentationIntent?.contains(.code) == true { continue }
-            if a[run.range].characters.contains("*") { return true }
+    /// How many asterisks a reading left in ordinary text (not in code).
+    static func strays(_ a: AttributedString) -> Int {
+        var n = 0
+        for run in a.runs where run.inlinePresentationIntent?.contains(.code) != true {
+            n += a[run.range].characters.reduce(0) { $1 == "*" ? $0 + 1 : $0 }
         }
-        return false
+        return n
     }
 
     /// The paragraph read with every mark as a switch, or nil when there's nothing to mend.
