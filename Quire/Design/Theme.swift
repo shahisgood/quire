@@ -557,8 +557,8 @@ enum Motion {
     static let sheet = Animation.spring(response: 0.42, dampingFraction: 0.86)
     /// Full-screen layers sliding across, like a navigation push. No bounce, so it reads as a
     /// screen moving rather than a toy; leaving is a touch quicker than arriving.
-    static let drawerIn = Animation.smooth(duration: 0.38)
-    static let drawerOut = Animation.smooth(duration: 0.3)
+    static let drawerIn = Animation.smooth(duration: 0.32)
+    static let drawerOut = Animation.smooth(duration: 0.26)
     /// First arrival of a screen's content on a screen seen now and then (About, an empty list).
     /// Rare, so it can take its time.
     static let entrance = Animation.smooth(duration: 0.42)
@@ -609,10 +609,17 @@ nonisolated enum Radius {
     static let m: CGFloat = 14
     /// Cards on the page.
     static let l: CGFloat = 20
-    /// Quire's own windows: attach, the model, the context.
-    static let panel: CGFloat = 26
+    /// Quire's own windows: attach, the model, the context. The message box's own radius, so a
+    /// window opened from it reads as the same piece of glass grown upward.
+    static let panel: CGFloat = 28
     /// The message box.
     static let composer: CGFloat = 28
+    /// What sits a window's padding in from its edge (tiles, photos, a row under the finger):
+    /// the window's radius less that padding, so the corners run parallel instead of pinching.
+    static let panelInner: CGFloat = panel - Space.m
+    /// What sits the box's inner margin in from its edge (an attachment, say), likewise. That
+    /// margin is the box's radius less a round button's, which leaves the button's own radius.
+    static let composerInner: CGFloat = Size.control / 2
 }
 
 /// Sizes that recur: the round buttons in bars and the message box.

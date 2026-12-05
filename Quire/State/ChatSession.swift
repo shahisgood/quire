@@ -581,6 +581,8 @@ final class ChatSession {
     }
 
     /// File attachments are sent as `{type: file, file: {filename, file_data}}`, images as `image_url`.
+    /// A file of plain text (a long paste, Markdown, code) goes in as text instead, inside a
+    /// `<document>` tag with its name, so every model reads it and no file parser is involved.
     /// Only your own messages carry them; a model's images stay in the chat but go back as text.
     static func param(for m: Message) -> JSONValue {
         guard m.role == .user, let atts = m.attachments, !atts.isEmpty else {
@@ -590,6 +592,9 @@ final class ChatSession {
         if !m.content.isEmpty { parts.append(["type": "text", "text": .string(m.content)]) }
         for a in atts {
             if a.kind == .image { parts.append(["type": "image_url", "image_url": ["url": .string(a.dataUrl)]]) }
+            else if let text = a.inlineText {
+                parts.append(["type": "text", "text": .string("<document name=\"\(a.name)\">\n\(text)\n</document>")])
+            }
             else { parts.append(["type": "file", "file": ["filename": .string(a.name), "file_data": .string(a.dataUrl)]]) }
         }
         return ["role": .string(m.role.rawValue), "content": .array(parts)]

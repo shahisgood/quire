@@ -133,6 +133,11 @@ struct ComposerView: View {
         }
         // Folded, the whole bar is the place to tap, not just the line of text in it.
         .contentShape(.rect(cornerRadius: Radius.composer, style: .continuous))
+        // Its span, for its windows to match: across only, so rising with the keyboard says nothing.
+        .onGeometryChange(for: CGRect.self) { proxy in
+            let f = proxy.frame(in: .named(ChatPanels.space))
+            return CGRect(x: f.minX.rounded(), y: 0, width: f.width.rounded(), height: 0)
+        } action: { panels.composer = $0 }
         .gesture(TapGesture().onEnded { focused = true }, including: collapsed ? .all : .subviews)
         .padding(.horizontal, collapsed ? Rest.side : Self.inset)
         .padding(.bottom, bottomSpace)
@@ -236,11 +241,19 @@ struct ComposerView: View {
                              onPasteImage: { img in
                                  Task { await add { try await AttachmentMaker.image(img, name: "pasted.jpg") } }
                              },
+                             // A page or more pasted in rides along as a file, as Claude does,
+                             // rather than filling the box.
+                             onPasteLongText: { pasted in
+                                 Task { await add { try AttachmentMaker.text(pasted, name: "Pasted text.txt") } }
+                             },
                              onLines: { lines = $0 },
-                             paused: writing)
-                // Open, a gutter is kept for the expand button whether it shows or not, so the
-                // text never re-wraps the moment it arrives.
-                .padding(.trailing, collapsed ? 0 : Self.expandGutter)
+                             paused: writing,
+                             // Open, a gutter is kept for the expand button whether it shows or
+                             // not, so the text never re-wraps the moment it arrives; the view
+                             // reaches on to the box's edge, so its scroll bar runs down that.
+                             trailingRoom: collapsed ? 0 : Self.expandGutter + Self.reach,
+                             indicatorTop: collapsed ? 0 : Self.expandGutter - Space.xs)
+                .padding(.trailing, collapsed ? 0 : -Self.reach)
         }
         .overlay(alignment: .topTrailing) {
             // Always here, and faded rather than added, so it's there to grow the space out of.
@@ -258,6 +271,10 @@ struct ComposerView: View {
 
     /// The room kept beside the text for the expand button.
     private static let expandGutter: CGFloat = 30
+
+    /// How far the open text view reaches past the text's margin: to just inside the box's edge,
+    /// where a scroll bar belongs.
+    private static let reach: CGFloat = (Space.l - inset) + inset - Space.xs
 
     /// A message long enough to want more room: past a couple of lines, with the box open.
     private var expandable: Bool { !collapsed && lines > 2.5 }
@@ -328,7 +345,7 @@ struct ComposerView: View {
                 .frame(width: Size.control, height: Size.control)
                 .background(Color.qInk.opacity(open ? 0.14 : 0.08), in: .circle)
                 .contentShape(.circle)
-                .animation(reduceMotion ? nil : (open ? .spring(duration: 0.42, bounce: 0.14) : .spring(duration: 0.26, bounce: 0)), value: open)
+                .animation(reduceMotion ? nil : (open ? .spring(duration: 0.38, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
         }
         .buttonStyle(PressableStyle(scale: 0.92))
         // Where the attach window grows out of.
@@ -337,20 +354,37 @@ struct ComposerView: View {
         .accessibilityHint(open ? "" : "Photos, camera, files and projects")
     }
 
+    /// What's going with the message, along the top of the box. The row runs the box's whole
+    /// width, so a long one scrolls out to its edges and fades there rather than stopping short at
+    /// the margin; at rest, each piece sits the margin in, its corners concentric with the box's.
     private var attachmentStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Space.m) {
+            HStack(spacing: Space.s) {
                 ForEach(attachments) { a in pendingChip(a) }
                 if loadingAttachments > 0 {
                     ProgressView()
-                        .frame(width: 60, height: 60)
-                        .card(radius: Radius.s, fill: .qSunken)
+                        .frame(width: Self.chip, height: Self.chip)
+                        .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: Radius.composerInner, style: .continuous))
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        .accessibilityLabel("Adding an attachment")
                 }
             }
-            .padding(.top, Space.s)
-            .padding(.horizontal, Space.s)
         }
+        .contentMargins(.horizontal, Self.inset, for: .scrollContent)
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: Self.inset)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: Self.inset)
+            }
+        }
+        .padding(.horizontal, -Self.inset)
     }
+
+    /// An attachment's side, square: two round buttons' worth less a little.
+    private static let chip: CGFloat = 64
 
     // MARK: Model and thinking
 
@@ -370,33 +404,49 @@ struct ComposerView: View {
         .accessibilityHint("Thinking level, recent models, or another model")
     }
 
+    /// The model by name, then how hard it thinks in a small capsule of its own, set into the
+    /// pill's end the same few points in all round, so the two curves run parallel.
     private var modelPill: some View {
-        HStack(spacing: Space.xs) {
-            Text(app.modelName(session.chat.modelId))
-                .foregroundStyle(Color.qInk)
-                .lineLimit(1)
-                .contentTransition(.opacity)
-            if let t = session.thinkingLabel {
-                Text(t)
-                    .foregroundStyle(Color.qInk2)
+        let open = panels.open == .model
+        let thinking = session.thinkingLabel
+        return HStack(spacing: Space.s) {
+            HStack(spacing: Space.xs + 1) {
+                Text(app.modelName(session.chat.modelId))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.qInk)
                     .lineLimit(1)
-                    .fixedSize()
                     .contentTransition(.opacity)
-                    .transition(.opacity)
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color.qInk2)
+                    .rotationEffect(.degrees(open ? 180 : 0))
             }
-            Image(systemName: "chevron.up")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Color.qInk2)
-                .rotationEffect(.degrees(panels.open == .model ? 180 : 0))
+            if let thinking {
+                HStack(spacing: 3) {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(thinking)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .contentTransition(.opacity)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.qAccent)
+                .padding(.horizontal, Space.s)
+                .frame(height: Size.control - 2 * Space.xs)
+                .background(Color.qAccent.opacity(0.13), in: .capsule)
+                .transition(.scale(scale: 0.8, anchor: .trailing).combined(with: .opacity))
+            }
         }
-        .font(.subheadline.weight(.medium))
-        .padding(.horizontal, Space.m)
+        .padding(.leading, Space.m)
+        .padding(.trailing, thinking == nil ? Space.m : Space.xs)
         .frame(height: Size.control)
-        .background(Color.qInk.opacity(panels.open == .model ? 0.14 : 0.08), in: .capsule)
-        .animation(reduceMotion ? nil : (panels.open == .model ? .spring(duration: 0.42, bounce: 0.14) : .spring(duration: 0.26, bounce: 0)), value: panels.open)
+        .background(Color.qInk.opacity(open ? 0.13 : 0.07), in: .capsule)
+        .overlay { Capsule().strokeBorder(Color.qInk.opacity(open ? 0.1 : 0.05), lineWidth: 1) }
         .contentShape(.capsule)
+        .animation(reduceMotion ? nil : (open ? .spring(duration: 0.38, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
         .animation(Motion.quick, value: session.chat.modelId)
-        .animation(Motion.quick, value: session.thinkingLabel)
+        .animation(Motion.quick, value: thinking)
     }
 
     private var modelAccessibilityLabel: String {
@@ -408,7 +458,7 @@ struct ComposerView: View {
     private var capabilityNote: String? {
         guard let m = model else { return nil }
         if attachments.contains(where: { $0.kind == .image }) && !m.acceptsImages { return "\(m.shortName) doesn't list image input; this will likely fail." }
-        if attachments.contains(where: { $0.kind == .file }) && !m.acceptsFiles { return "\(m.shortName) may not read files; OpenRouter's parser may be used and billed." }
+        if attachments.contains(where: { $0.kind == .file && !$0.isTextual }) && !m.acceptsFiles { return "\(m.shortName) may not read files; OpenRouter's parser may be used and billed." }
         return nil
     }
 
@@ -487,41 +537,90 @@ struct ComposerView: View {
         return t
     }
 
+    /// A photo as itself; a file as a small card with what it is and how big. Either has its
+    /// cross on it, on glass, rather than hanging off its corner.
+    @ViewBuilder
     private func pendingChip(_ a: Attachment) -> some View {
-        ZStack(alignment: .topTrailing) {
-            Group {
-                if a.kind == .image, let img = ThumbnailCache.image(for: a) {
-                    Image(uiImage: img).resizable().scaledToFill()
-                } else {
-                    VStack(spacing: Space.xs) {
-                        Image(systemName: "doc.text")
-                        Text(a.name)
-                            .font(.caption2)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(Space.s)
+        let shape = RoundedRectangle(cornerRadius: Radius.composerInner, style: .continuous)
+        Group {
+            if a.kind == .image, let img = ThumbnailCache.image(for: a) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: Self.chip, height: Self.chip)
+                    .clipShape(shape)
+                    .overlay { shape.strokeBorder(Color.qInk.opacity(0.08), lineWidth: 1) }
+                    .overlay(alignment: .topTrailing) { removeButton(a, onGlass: true).padding(Space.xs) }
+            } else {
+                fileChip(a, shape: shape)
+            }
+        }
+        .transition(.scale(scale: 0.85).combined(with: .opacity))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(a.name)
+    }
+
+    /// "Report.pdf / PDF · 240 KB", beside a tile of its kind.
+    private func fileChip(_ a: Attachment, shape: RoundedRectangle) -> some View {
+        let ext = (a.name as NSString).pathExtension.uppercased()
+        // Concentric: the tile sits as far in from the chip's edge as the chip's radius exceeds its own.
+        let pad = (Self.chip - 40) / 2
+        return HStack(spacing: Space.s) {
+            Image(systemName: a.kind == .image ? "photo" : (a.mime == "application/pdf" ? "doc.richtext" : "doc.text"))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color.qAccent)
+                .frame(width: 40, height: 40)
+                .background(Color.qAccent.opacity(0.14), in: .rect(cornerRadius: max(6, Radius.composerInner - pad), style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(a.name)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text([ext.isEmpty ? nil : ext, a.size > 0 ? Fmt.bytes(a.size) : nil].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(Color.qInk2)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: 132, alignment: .leading)
+            removeButton(a, onGlass: false)
+        }
+        .padding(.leading, pad)
+        .padding(.trailing, Space.s)
+        .frame(height: Self.chip)
+        .background(Color.qInk.opacity(0.06), in: shape)
+        .overlay { shape.strokeBorder(Color.qInk.opacity(0.06), lineWidth: 1) }
+    }
+
+    private func removeButton(_ a: Attachment, onGlass: Bool) -> some View {
+        Button {
+            attachments.removeAll { $0.id == a.id }
+            attachNote = nil
+            Haptics.tap()
+        } label: {
+            let mark = Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .frame(width: 22, height: 22)
+            Group {
+                if onGlass {
+                    // Over a photo: a drop of dark glass, legible on light and dark pictures alike.
+                    mark
+                        .foregroundStyle(.white)
+                        .background(.black.opacity(0.3), in: .circle)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                } else {
+                    mark
+                        .foregroundStyle(Color.qInk2)
+                        .background(Color.qInk.opacity(0.08), in: .circle)
                 }
             }
-            .frame(width: 60, height: 60)
-            .background(Color.qSunken)
-            .clipShape(.rect(cornerRadius: Radius.s, style: .continuous))
-
-            Button {
-                attachments.removeAll { $0.id == a.id }
-                attachNote = nil
-                Haptics.tap()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(Color.qOnAccent, Color.qInk2)
-                    .font(.system(size: 20))
-            }
-            .offset(x: 7, y: -7)
-            .accessibilityLabel("Remove \(a.name)")
+            // A bigger target than it looks.
+            .padding(Space.xs)
+            .contentShape(.circle)
+            .padding(-Space.xs)
         }
-        .transition(.scale(scale: 0.8).combined(with: .opacity))
+        .buttonStyle(PressableStyle(scale: 0.85))
+        .accessibilityLabel("Remove \(a.name)")
     }
 
     private func add(_ make: () async throws -> Attachment) async {

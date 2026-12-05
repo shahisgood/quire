@@ -206,6 +206,11 @@ enum Inline {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                           failurePolicy: .returnPartiallyParsedIfPossible)
         guard var a = try? AttributedString(markdown: source, options: opts) else { return AttributedString(source) }
+        // Asterisks the parser couldn't pair (italics switched off and on for a stressed word,
+        // bold never closed) are read again as a person would, rather than left on the page.
+        if Emphasis.leftStars(a), let mended = Emphasis.mend(source, parse: { try? AttributedString(markdown: $0, options: opts) }) {
+            a = mended
+        }
         for run in a.runs {
             // Bold reads by colour as well as weight: the strongest ink against the softer body.
             if let intent = run.inlinePresentationIntent, intent.contains(.stronglyEmphasized) {
@@ -268,7 +273,7 @@ private struct CodeBlockView: View {
                 .padding(Space.m)
             }
         }
-        .card(radius: Radius.s, fill: .qSunken)
+        .card(radius: Radius.m, fill: .qSunken)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Code block, \(lang.isEmpty ? "plain text" : lang)")
     }
@@ -303,7 +308,7 @@ private struct MathBlockView: View {
         }
         .padding(Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: Radius.s, fill: .qSunken)
+        .card(radius: Radius.m, fill: .qSunken)
         .contextMenu {
             Button { UIPasteboard.general.string = tex } label: { Label("Copy TeX", systemImage: "square.on.square") }
         }
@@ -339,7 +344,7 @@ private struct TableBlockView: View {
             }
             .padding(inset)
         }
-        .card(radius: Radius.s)
+        .card(radius: Radius.m)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
     }
 
@@ -526,18 +531,25 @@ enum TextChunks {
 /// built yet, which made the thread's scroll bar jump). Font and colour come from the caller.
 struct ChunkedText: View {
     let text: String
+    /// Read its emphasis, bold, code and links as Markdown (your own messages), rather than
+    /// showing the text exactly as typed (a reasoning trace).
+    var markdown = false
 
     var body: some View {
         let pieces = TextChunks.split(text)
         if pieces.count == 1 {
-            Text(text)
+            piece(text)
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
-                    Text(piece).fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(pieces.enumerated()), id: \.offset) { _, p in
+                    piece(p).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+    }
+
+    private func piece(_ s: String) -> Text {
+        markdown ? Text(Inline.attributed(s)) : Text(s)
     }
 }
 

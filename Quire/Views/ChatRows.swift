@@ -15,6 +15,8 @@ final class ListSheets {
     var editor: ProjectEditorRequest? = nil
     var instructionsFor: Project? = nil
     var deletingProject: Project? = nil
+    /// The project whose "Add chats" sheet is up.
+    var addingChatsTo: Project? = nil
     /// What to do once the editor sheet has finished closing: open the project it just made, or
     /// ask about deleting the one it was editing. Done then, not straight away, so a push or a
     /// dialog never starts while the sheet is still on its way down.
@@ -357,6 +359,7 @@ private struct ListSheetsHost: ViewModifier {
                               })
             }
             .sheet(item: $sheets.instructionsFor) { p in ProjectInstructionsSheet(project: p) }
+            .sheet(item: $sheets.addingChatsTo) { p in AddChatsSheet(project: p) }
             .projectDeletion($sheets.deletingProject)
     }
 

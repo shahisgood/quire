@@ -354,7 +354,7 @@ private struct AssetThumb: View {
                 }
             }
             .frame(width: 72, height: 72)
-            .clipShape(.rect(cornerRadius: Radius.s, style: .continuous))
+            .clipShape(.rect(cornerRadius: Radius.panelInner, style: .continuous))
             .animation(.easeOut(duration: 0.2), value: image != nil)
             .task(id: asset.localIdentifier) { image = await Self.thumbnail(asset) }
     }

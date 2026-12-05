@@ -55,10 +55,10 @@ struct ProjectsHomeView: View {
     private func card(_ p: Project) -> some View {
         Button { app.push(.project(p.id)) } label: {
             ProjectGridCard(project: p)
-                .contentShape(.rect(cornerRadius: Radius.l, style: .continuous))
+                .contentShape(.rect(cornerRadius: ProjectGridCard.radius, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.97))
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: Radius.l, style: .continuous))
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: ProjectGridCard.radius, style: .continuous))
         .contextMenu {
             Button { app.push(.project(p.id)); app.startNewChat(projectId: p.id) } label: {
                 Label("New chat", systemImage: "square.and.pencil")
@@ -67,6 +67,7 @@ struct ProjectsHomeView: View {
             Button { sheets.instructionsFor = p } label: {
                 Label(p.hasInstructions ? "Edit instructions" : "Add instructions", systemImage: "text.quote")
             }
+            Button { sheets.addingChatsTo = p } label: { Label("Add chats…", systemImage: "plus.bubble") }
             Divider()
             Button(role: .danger) { sheets.deletingProject = p } label: { Label("Delete project…", systemImage: "trash") }
         }
@@ -84,7 +85,7 @@ struct ProjectsHomeView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color.qInk2)
                     .frame(width: 40, height: 40)
-                    .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: 12, style: .continuous))
+                    .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: ProjectTile.radius(40), style: .continuous))
                 Spacer(minLength: Space.l)
                 Text("New project")
                     .font(.subheadline.weight(.semibold))
@@ -98,10 +99,10 @@ struct ProjectsHomeView: View {
             .padding(Space.l)
             .frame(maxWidth: .infinity, minHeight: 136, alignment: .topLeading)
             .overlay {
-                RoundedRectangle(cornerRadius: Radius.l, style: .continuous)
+                RoundedRectangle(cornerRadius: ProjectGridCard.radius, style: .continuous)
                     .strokeBorder(Color.qInk2.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
             }
-            .contentShape(.rect(cornerRadius: Radius.l, style: .continuous))
+            .contentShape(.rect(cornerRadius: ProjectGridCard.radius, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.97))
     }
@@ -112,6 +113,9 @@ struct ProjectsHomeView: View {
 struct ProjectGridCard: View {
     let project: Project
     @Environment(AppModel.self) private var app
+
+    /// Concentric with the tile in its corner, which sits the card's padding in.
+    static let radius = ProjectTile.radius(40) + Space.l
 
     var body: some View {
         let chats = app.chats(inProject: project.id)
@@ -148,7 +152,7 @@ struct ProjectGridCard: View {
         }
         .padding(Space.l)
         .frame(maxWidth: .infinity, minHeight: 136, alignment: .topLeading)
-        .background(CardSurface(radius: Radius.l, tint: project.tintColor))
+        .background(CardSurface(radius: Self.radius, tint: project.tintColor))
         .accessibilityElement(children: .combine)
         .accessibilityValue(unread ? "New replies" : (project.hasInstructions ? "Has instructions" : ""))
     }

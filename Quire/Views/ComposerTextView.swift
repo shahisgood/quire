@@ -24,11 +24,19 @@ struct ComposerTextView: UIViewRepresentable {
     var theme: AppTheme = .quire
     var onSend: () -> Void = {}
     var onPasteImage: (UIImage) -> Void = { _ in }
+    /// A long passage pasted in, which becomes an attachment instead (nil: it's pasted as text).
+    var onPasteLongText: ((String) -> Void)? = nil
     /// How many lines the text runs to, told as it changes (the expand button comes in past a few).
     var onLines: (CGFloat) -> Void = { _ in }
     /// Another editor has the text for now (the writing space): this one leaves it alone, neither
     /// taking the keyboard nor re-setting itself on every keystroke made over there.
     var paused = false
+    /// Room kept clear at the right of the text, inside the view. The view itself reaches out
+    /// toward the box's edge, so its scroll bar runs down that edge, as a native one does, while
+    /// the words keep their margin (and clear the expand button).
+    var trailingRoom: CGFloat = 0
+    /// How far down the scroll bar starts, clear of the expand button above it.
+    var indicatorTop: CGFloat = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -42,7 +50,8 @@ struct ComposerTextView: UIViewRepresentable {
         tv.tintColor = UIColor(Color.qAccent)
         context.coordinator.theme = theme
         tv.backgroundColor = .clear
-        tv.textContainerInset = .zero
+        tv.textContainerInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: trailingRoom)
+        tv.verticalScrollIndicatorInsets = UIEdgeInsets(top: indicatorTop, left: 0, bottom: 0, right: 0)
         tv.textContainer.lineFragmentPadding = 0
         tv.isScrollEnabled = false
         tv.alwaysBounceVertical = false
@@ -59,7 +68,15 @@ struct ComposerTextView: UIViewRepresentable {
         tv.sendOnReturn = sendOnHardwareReturn
         tv.onReturn = onSend
         tv.onPasteImage = onPasteImage
+        tv.onPasteLongText = onPasteLongText
         tv.accessibilityHint = hint
+        if tv.textContainerInset.right != trailingRoom {
+            tv.textContainerInset.right = trailingRoom
+            tv.invalidateIntrinsicContentSize()
+        }
+        if tv.verticalScrollIndicatorInsets.top != indicatorTop {
+            tv.verticalScrollIndicatorInsets.top = indicatorTop
+        }
         if context.coordinator.theme != theme {
             context.coordinator.theme = theme
             tv.textColor = UIColor(Color.qInk)
@@ -151,6 +168,9 @@ final class ComposerUITextView: UITextView {
     var sendOnReturn = false
     var onReturn: (() -> Void)?
     var onPasteImage: ((UIImage) -> Void)?
+    var onPasteLongText: ((String) -> Void)?
+    /// From how many characters a paste is kept as an attachment: about a long page.
+    static let longPaste = 2_500
     /// The text has just changed: the next layout brings the caret into view.
     var followCaret = false
 
@@ -209,6 +229,10 @@ final class ComposerUITextView: UITextView {
         let pb = UIPasteboard.general
         if pb.hasImages, !pb.hasStrings, let image = pb.image {
             onPasteImage?(image)
+            return
+        }
+        if let long = onPasteLongText, let s = pb.string, s.count >= Self.longPaste {
+            long(s)
             return
         }
         super.paste(sender)

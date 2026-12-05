@@ -73,6 +73,14 @@ nonisolated enum AttachmentMaker {
         return Attachment(kind: .file, mime: mime, name: name, size: data.count, dataUrl: dataURL(data, mime: mime))
     }
 
+    /// A long passage pasted into the message box, kept as a text file alongside the message
+    /// rather than poured into the box, as Claude does. It goes to the model as text all the same.
+    static func text(_ s: String, name: String) throws -> Attachment {
+        let data = Data(s.utf8)
+        guard data.count <= maxFileBytes else { throw Failure.tooLarge(name) }
+        return Attachment(kind: .file, mime: "text/plain", name: name, size: data.count, dataUrl: dataURL(data, mime: "text/plain"))
+    }
+
     static func dataURL(_ data: Data, mime: String) -> String { "data:\(mime);base64,\(data.base64EncodedString())" }
 
     static func decode(_ dataUrl: String) -> Data? {
@@ -158,5 +166,22 @@ nonisolated enum ThumbnailMaker {
                     kCGImageSourceThumbnailMaxPixelSize: maxPixel] as CFDictionary
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts) else { return nil }
         return UIImage(cgImage: cg)
+    }
+}
+
+extension Attachment {
+    /// A file of plain words (text, Markdown, CSV, JSON, code), which any model can read when
+    /// it's set into the message as text, with no file parser in between.
+    nonisolated var isTextual: Bool {
+        guard kind == .file else { return false }
+        if mime.hasPrefix("text/") { return true }
+        return ["application/json", "application/xml", "application/x-yaml", "application/yaml",
+                "application/javascript", "application/x-sh", "application/toml"].contains(mime)
+    }
+
+    /// Its words, for a textual file that reads as UTF-8.
+    nonisolated var inlineText: String? {
+        guard isTextual, let data = AttachmentMaker.decode(dataUrl) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 }

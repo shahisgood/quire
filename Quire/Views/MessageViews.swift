@@ -52,7 +52,9 @@ struct UserMessageView: View {
                             QuotedPassage(text: quote, face: face)
                         }
                         if !parts.body.isEmpty {
-                            ChunkedText(text: parts.body)
+                            // Your own words read as you wrote them: *actions* in italics, **bold**,
+                            // `code` and links, as the replies do; line breaks kept.
+                            ChunkedText(text: parts.body, markdown: true)
                                 .font(.system(.body, design: face))
                                 .foregroundStyle(Color.qInk)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -137,6 +139,8 @@ private struct QuotedPassage: View {
 private struct AttachmentStrip: View {
     let attachments: [Attachment]
     let onTap: (Attachment) -> Void
+    /// A text file opened to read (a long paste, notes, code).
+    @State private var reading: Attachment? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -147,24 +151,94 @@ private struct AttachmentStrip: View {
                             .buttonStyle(.pressable)
                             .accessibilityLabel("Image \(a.name)")
                             .accessibilityHint("Opens it full screen")
+                    } else if a.isTextual {
+                        Button { reading = a } label: { FileCard(attachment: a) }
+                            .buttonStyle(.pressable)
+                            .accessibilityHint("Opens it to read")
                     } else {
-                        HStack(spacing: Space.s) {
-                            Image(systemName: "doc.text")
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(a.name).lineLimit(1)
-                                Text(Fmt.bytes(a.size)).font(.caption2).foregroundStyle(Color.qInk2)
-                            }
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(Color.qInk)
-                        .padding(.horizontal, Space.m)
-                        .padding(.vertical, Space.s)
-                        .card(radius: Radius.s, fill: .qSunken)
+                        FileCard(attachment: a)
                     }
                 }
             }
         }
         .scrollDisabled(attachments.count < 2)
+        .sheet(item: $reading) { a in TextAttachmentSheet(attachment: a) }
+    }
+}
+
+/// A file in a message: a tile of its kind, its name, and what it is and how big.
+struct FileCard: View {
+    let attachment: Attachment
+
+    var body: some View {
+        let a = attachment
+        let ext = (a.name as NSString).pathExtension.uppercased()
+        HStack(spacing: Space.s) {
+            Image(systemName: a.mime == "application/pdf" ? "doc.richtext" : "doc.text")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.qAccent)
+                .frame(width: 34, height: 34)
+                .background(Color.qAccent.opacity(0.14), in: .rect(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(a.name)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text([ext.isEmpty ? nil : ext, Fmt.bytes(a.size)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color.qInk2)
+            }
+            .frame(maxWidth: 160, alignment: .leading)
+        }
+        // Concentric: the tile sits 7pt in, so the card's corner is the tile's plus that.
+        .padding(7)
+        .padding(.trailing, Space.s)
+        .background(Color.qSunken, in: .rect(cornerRadius: 15, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.qInk.opacity(0.06), lineWidth: 1) }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A text file, to read and copy from.
+struct TextAttachmentSheet: View {
+    let attachment: Attachment
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        let text = attachment.inlineText ?? ""
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(Color.qInk)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.l)
+            }
+            .background(Color.qBase)
+            .navigationTitle(attachment.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        UIPasteboard.general.string = text
+                        Haptics.success()
+                        withAnimation(Motion.quick) { copied = true }
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .accessibilityLabel(copied ? "Copied" : "Copy")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

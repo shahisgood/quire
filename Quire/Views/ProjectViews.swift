@@ -116,8 +116,11 @@ struct ProjectTile: View {
         self.init(symbol: project.symbolName, color: project.tintColor, size: size)
     }
 
+    /// The tile's corner at a size, for a card around it to stay concentric with.
+    nonisolated static func radius(_ size: CGFloat) -> CGFloat { size * 0.3 }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Self.radius(size), style: .continuous)
         Image(systemName: symbol)
             .font(.system(size: size * 0.42, weight: .semibold))
             .foregroundStyle(Color.white)
@@ -167,12 +170,15 @@ struct ProjectCard: View {
         .padding(.trailing, Space.l)
         .padding(.vertical, Space.m)
         .frame(minWidth: 150, maxWidth: 230, maxHeight: .infinity, alignment: .leading)
-        .background(CardSurface(radius: Radius.l, tint: project.tintColor))
+        .background(CardSurface(radius: Self.radius, tint: project.tintColor))
         .animation(Motion.bouncy, value: unread)
         .animation(Motion.quick, value: writing)
         .accessibilityElement(children: .combine)
         .accessibilityValue(unread ? "New replies" : (project.hasInstructions ? "Has instructions" : ""))
     }
+
+    /// Concentric with its tile, which sits the card's padding in from its corner.
+    static let radius = ProjectTile.radius(36) + Space.m
 
     /// "5 chats · 2h ago", or that it's empty.
     static func summary(_ chats: [Chat]) -> String {
@@ -506,6 +512,8 @@ struct ProjectView: View {
     @State private var cached: Project? = nil
     @State private var showArchived = false
     @State private var titleShown = false
+    /// Narrows the project's chats by title, once there are enough to want it.
+    @State private var query = ""
 
     var body: some View {
         Group {
@@ -521,19 +529,29 @@ struct ProjectView: View {
     }
 
     private func content(_ p: Project) -> some View {
-        let chats = app.chats(inProject: p.id)
+        let all = app.chats(inProject: p.id)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chats = q.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(q) }
         let archived = app.chats(inProject: p.id, archived: true)
         return List {
             // Outside the group below, so its clear cell isn't given the raised one.
             Section {
-                headline(p, chats: chats)
+                headline(p, chats: all)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
             Group {
 
             Section {
-                if chats.isEmpty { emptyRow(p) }
+                if all.isEmpty {
+                    emptyRow(p)
+                } else if chats.isEmpty {
+                    Text("No chats here match “\(q)”.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.qInk2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Space.m)
+                }
                 ForEach(chats) { ChatListRow(chat: $0, sheets: sheets) }
             } header: {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
@@ -589,6 +607,7 @@ struct ProjectView: View {
             titleShown = past
         }
         .toolbar { toolbar(p) }
+        .modifier(ProjectSearch(query: $query, shown: all.count > 6))
         .listSheets(sheets)
     }
 
@@ -629,30 +648,36 @@ struct ProjectView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, Space.l)
-                        .frame(minHeight: 40)
-                        .background(p.tintColor.gradient, in: .capsule)
+                        .frame(minHeight: 44)
                         .contentShape(.capsule)
                 }
-                .buttonStyle(.pressable)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(p.tintColor).interactive(), in: .capsule)
                 Button {
                     Haptics.tap()
-                    app.startNewChat(incognito: true, projectId: p.id)
+                    sheets.addingChatsTo = p
                 } label: {
-                    Label("Incognito", systemImage: "eye.slash")
+                    Label("Add chats", systemImage: "plus.bubble")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.qInk)
                         .padding(.horizontal, Space.l)
-                        .frame(minHeight: 40)
-                        .background(Color.qInk.opacity(0.07), in: .capsule)
+                        .frame(minHeight: 44)
                         .contentShape(.capsule)
                 }
-                .buttonStyle(.pressable)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityHint("Bring chats you already have into this project")
             }
         }
-        .padding(Space.xl)
+        .padding(Self.headlinePad)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CardSurface(radius: Radius.l, tint: p.tintColor))
+        .background(CardSurface(radius: Self.headlineRadius, tint: p.tintColor))
     }
+
+    /// The headline card's padding, and its corner: concentric with the buttons at its foot
+    /// (round, 44 high), so their curves and the card's run parallel.
+    private static let headlinePad = Space.l
+    private static let headlineRadius = 22 + Space.l
 
     private func figure(_ value: String, _ caption: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
@@ -729,10 +754,20 @@ struct ProjectView: View {
                 .foregroundStyle(Color.qInk)
             Text(p.hasInstructions
                  ? "Start one above. It'll follow the instructions."
-                 : "Start one above, or move a chat here from its menu.")
+                 : "Start one above, or bring in chats you already have.")
                 .font(.footnote)
                 .foregroundStyle(Color.qInk2)
                 .multilineTextAlignment(.center)
+            if app.chats.contains(where: { $0.folderId != p.id && !$0.archived }) {
+                Button("Add existing chats") {
+                    Haptics.tap()
+                    sheets.addingChatsTo = p
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(p.tintColor)
+                .buttonStyle(.plain)
+                .padding(.top, Space.xs)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, Space.m)
@@ -748,6 +783,9 @@ struct ProjectView: View {
                 }
                 Button { sheets.instructionsFor = p } label: {
                     Label(p.hasInstructions ? "Edit instructions" : "Add instructions", systemImage: "text.quote")
+                }
+                Button { sheets.addingChatsTo = p } label: {
+                    Label("Add chats…", systemImage: "plus.bubble")
                 }
                 Button { app.startNewChat(incognito: true, projectId: p.id) } label: {
                     Label("Incognito chat", systemImage: "eye.slash")
@@ -765,6 +803,114 @@ struct ProjectView: View {
         ToolbarItem(placement: .topBarTrailing) {
             NewChatButton(projectId: p.id)
         }
+    }
+}
+
+/// Search over a project's chats, offered once there are enough of them to need it.
+private struct ProjectSearch: ViewModifier {
+    @Binding var query: String
+    let shown: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if shown {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search this project")
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - Bringing chats in
+
+/// Brings chats you already have into a project, several at a time: the ones in no project
+/// first, newest first, then those in other projects (which move here). A search narrows them by
+/// title; a tick marks each one going, and the button counts them.
+struct AddChatsSheet: View {
+    let project: Project
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var picked: Set<String> = []
+    @State private var query = ""
+
+    private var candidates: [Chat] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return app.chats
+            .filter { $0.folderId != project.id && !$0.archived && !$0.isIncognito }
+            .filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) }
+            .sorted { a, b in
+                let ia = a.folderId == nil ? 0 : 1, ib = b.folderId == nil ? 0 : 1
+                return ia != ib ? ia < ib : a.updatedAt > b.updatedAt
+            }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let list = candidates
+                if list.isEmpty {
+                    Text(query.isEmpty ? "Every chat you have is already here." : "No chats match “\(query)”.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.qInk2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Space.l)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(list) { row($0) }
+                    .listRowBackground(Color.qRaised)
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color.qBase)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
+            .navigationTitle("Add to \(project.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(picked.isEmpty ? "Add" : "Add \(picked.count)") {
+                        ChatOps.move(app, picked, to: project.id)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(picked.isEmpty)
+                }
+            }
+            .sensoryFeedback(.selection, trigger: picked)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func row(_ c: Chat) -> some View {
+        let on = picked.contains(c.id)
+        let elsewhere = app.project(c.folderId)
+        return Button {
+            if on { picked.remove(c.id) } else { picked.insert(c.id) }
+        } label: {
+            HStack(spacing: Space.m) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 21))
+                    .foregroundStyle(on ? project.tintColor : Color.qInk2.opacity(0.5))
+                    .contentTransition(.symbolEffect(.replace))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(c.title.isEmpty ? "New chat" : c.title)
+                        .font(.body)
+                        .foregroundStyle(Color.qInk)
+                        .lineLimit(1)
+                    Text(elsewhere.map { "In \($0.name) · moves here" } ?? Fmt.relative(c.updatedAt))
+                        .font(.caption)
+                        .foregroundStyle(Color.qInk2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

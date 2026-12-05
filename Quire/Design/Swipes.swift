@@ -111,7 +111,7 @@ final class MenuDrawer {
         let distance = to - from
         guard abs(distance) > 1 else { return Motion.quick }
         let relative = max(-12, min(12, Double(velocity / distance)))
-        return .interpolatingSpring(duration: snapBack ? 0.3 : 0.4, bounce: 0, initialVelocity: relative)
+        return .interpolatingSpring(duration: snapBack ? 0.26 : 0.34, bounce: 0, initialVelocity: relative)
     }
 
     private static func instantly(_ body: () -> Void) {

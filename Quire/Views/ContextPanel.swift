@@ -150,7 +150,7 @@ struct ContextPanel: View {
         }
         .padding(Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.qWarn.opacity(0.1), in: .rect(cornerRadius: Radius.m, style: .continuous))
+        .background(Color.qWarn.opacity(0.1), in: .rect(cornerRadius: Radius.panel - Space.l, style: .continuous))
     }
 
     private var footnote: some View {

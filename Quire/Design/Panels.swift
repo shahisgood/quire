@@ -43,6 +43,13 @@ final class ChatPanels {
     /// Where each window's button is on screen, in global coordinates, for the window to grow out
     /// of. Kept out of observation: it changes as the message box moves, and nothing redraws for it.
     @ObservationIgnored var origins: [ChatPanel: CGRect] = [:]
+    /// Where the message box runs across the chat (its left edge and width, in the chat's own
+    /// coordinates, `space`). Its windows take the same span, folded or open, so a window reads as
+    /// the box grown upward. Observed, but only told when the span itself changes: not as the box
+    /// rises with the keyboard, nor as the whole chat slides aside for the menu.
+    var composer: CGRect = .zero
+    /// The chat screen's coordinate space, which the box and the windows both measure in.
+    static let space = "chat.panels"
     /// Set by the attach window; the message box takes it and clears it.
     var request: AttachRequest? = nil
 
@@ -97,12 +104,13 @@ struct PanelLayer<Content: View>: View {
     /// Counts openings and closings, so a close that finishes late can't remove a newer window.
     @State private var turn = 0
 
-    private var opening: Animation { reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.42, bounce: 0.14) }
-    private var closing: Animation { reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.26, bounce: 0) }
+    private var opening: Animation { reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.38, bounce: 0.12) }
+    private var closing: Animation { reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.24, bounce: 0) }
 
     var body: some View {
         GeometryReader { geo in
             let alignment: Alignment = shown?.fromTop == true ? .topTrailing : .bottomLeading
+            let span = windowSpan(for: shown, in: geo)
             ZStack(alignment: alignment) {
                 Color.black.opacity(0.16 * min(1, max(0, progress)))
                     .ignoresSafeArea()
@@ -113,20 +121,22 @@ struct PanelLayer<Content: View>: View {
                 if let shown {
                     // Always leaves a band of veil to tap, even with the keyboard up.
                     PanelCard(panel: shown,
-                              width: min(440, geo.size.width - 2 * Space.m),
+                              width: span.width,
                               maxHeight: max(160, geo.size.height - 56),
                               progress: progress,
-                              seed: seed(for: shown, in: geo.frame(in: .global)),
+                              seed: seed(for: shown, in: geo.frame(in: .global), lead: span.lead),
                               onClose: panels.close,
                               onReady: { withAnimation(opening) { progress = 1 } }) {
                         content(shown)
                     }
-                    .padding(.horizontal, Space.m)
+                    .padding(shown.fromTop ? .trailing : .leading, span.lead)
                     .padding(shown.fromTop ? .top : .bottom, Space.s)
                     .id(shown)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: alignment)
+            // The box folding or opening under a window takes the window with it, in step.
+            .animation(reduceMotion ? nil : Motion.morph, value: panels.composer)
         }
         .allowsHitTesting(shown != nil)
         .onChange(of: panels.open) { _, open in present(open) }
@@ -155,16 +165,29 @@ struct PanelLayer<Content: View>: View {
         }
     }
 
+    /// How wide the window is and how far it stands in from its side. The message box's windows
+    /// take the box's own span, so they line up with its edges whether it's folded or open; the
+    /// bar's keeps a standard margin. Never wider than a phone's, on a big screen.
+    private func windowSpan(for panel: ChatPanel?, in geo: GeometryProxy) -> (width: CGFloat, lead: CGFloat) {
+        let full = geo.size.width
+        let standard = (width: min(440, full - 2 * Space.m), lead: Space.m)
+        guard let panel, !panel.fromTop else { return standard }
+        let box = panels.composer
+        let lead = box.minX - geo.frame(in: .named(ChatPanels.space)).minX
+        guard box.width > 0, lead >= 0, lead + box.width <= full + 0.5 else { return standard }
+        return (min(box.width, 560), lead)
+    }
+
     /// Where the window's button is, relative to the corner the window grows from: the bottom-left
     /// corner of the message box's buttons, the top-right corner of the bar's ring, each as an
     /// offset from that corner of the window, with the button's size.
-    private func seed(for panel: ChatPanel, in layer: CGRect) -> PanelSeed? {
+    private func seed(for panel: ChatPanel, in layer: CGRect, lead: CGFloat) -> PanelSeed? {
         guard let button = panels.origins[panel], !button.isEmpty, !reduceMotion else { return nil }
         if panel.fromTop {
-            let corner = CGPoint(x: layer.maxX - Space.m, y: layer.minY + Space.s)
+            let corner = CGPoint(x: layer.maxX - lead, y: layer.minY + Space.s)
             return PanelSeed(size: button.size, dx: button.maxX - corner.x, dy: button.minY - corner.y)
         }
-        let corner = CGPoint(x: layer.minX + Space.m, y: layer.maxY - Space.s)
+        let corner = CGPoint(x: layer.minX + lead, y: layer.maxY - Space.s)
         return PanelSeed(size: button.size, dx: button.minX - corner.x, dy: button.maxY - corner.y)
     }
 }
@@ -333,8 +356,8 @@ struct PanelTile: View {
             }
             .foregroundStyle(dimmed ? Color.qInk2 : Color.qInk)
             .frame(maxWidth: .infinity, minHeight: 78)
-            .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: Radius.m, style: .continuous))
-            .contentShape(.rect(cornerRadius: Radius.m, style: .continuous))
+            .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: Radius.panelInner, style: .continuous))
+            .contentShape(.rect(cornerRadius: Radius.panelInner, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.96))
         .accessibilityLabel(title)
@@ -405,7 +428,7 @@ struct PanelSymbol: View {
 struct PanelRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(Color.qInk.opacity(configuration.isPressed ? 0.08 : 0), in: .rect(cornerRadius: Radius.s, style: .continuous))
+            .background(Color.qInk.opacity(configuration.isPressed ? 0.08 : 0), in: .rect(cornerRadius: Radius.panelInner, style: .continuous))
             .animation(configuration.isPressed ? nil : .easeOut(duration: 0.2), value: configuration.isPressed)
     }
 }

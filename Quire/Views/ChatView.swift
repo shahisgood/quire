@@ -104,6 +104,8 @@ struct ChatView: View {
             if aside { panels.close() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        // The box and its windows measure themselves against the chat, not the screen.
+        .coordinateSpace(.named(ChatPanels.space))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .sheet(isPresented: $showSettings) { ChatSettingsSheet(session: session) }
