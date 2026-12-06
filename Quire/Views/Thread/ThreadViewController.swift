@@ -7,9 +7,22 @@ import UIKit.UIGestureRecognizerSubclass
 /// mid-pass is recognized as internal layout rather than an external scroll.
 final class ThreadCollectionView: UICollectionView {
     var performLayout: (() -> Void) -> Void = { $0() }
+    /// The reader scrolling it without a finger: a key (a hardware keyboard, Full Keyboard Access)
+    /// or an accessibility scroll command (Voice Control, VoiceOver).
+    var readerInput: () -> Void = {}
 
     override func layoutSubviews() {
         performLayout { super.layoutSubviews() }
+    }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        readerInput()
+        return super.accessibilityScroll(direction)
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        readerInput()
+        super.pressesBegan(presses, with: event)
     }
 }
 
@@ -88,6 +101,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private var cv: ThreadCollectionView!
     /// Sees every finger on the thread: only a reader stops the thread following the end.
     private var lift: LiftRecognizer!
+    /// Until when a key or an accessibility scroll command counts as the reader moving the thread.
+    private var readerInputUntil: CFTimeInterval = 0
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
 
     private var ids: [String] = []
@@ -180,6 +195,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         cv.allowsSelection = false
         cv.alwaysBounceVertical = true
         cv.delegate = self
+        cv.readerInput = { [weak self] in self?.readerInputUntil = CACurrentMediaTime() + 1 }
         cv.performLayout = { [weak self] superLayout in
             guard let self else { superLayout(); return }
             self.withoutUnfollowing {
@@ -809,10 +825,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         updatePill()
     }
 
-    /// A finger is on the thread, or the thread is being read by VoiceOver or Switch Control (which
-    /// move it without one). Nothing else stops it following the end.
+    /// A finger is on the thread, a key or an accessibility scroll command has just moved it, or
+    /// it's being read by VoiceOver or Switch Control (which move it without either). Nothing else
+    /// stops it following the end.
     private var readerHasThread: Bool {
-        lift.touching || cv.isTracking || cv.isDragging
+        lift.touching || cv.isTracking || cv.isDragging || CACurrentMediaTime() < readerInputUntil
             || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
     }
 
@@ -861,7 +878,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             let caught = self.caughtAtEnd
             self.caughtAtEnd = false
             guard !self.gliding, !self.cv.isDragging, !self.cv.isDecelerating else { return }
-            if caught, !self.isFollowing, self.bottomOffset - self.cv.contentOffset.y <= 32 {
+            // Caught at the end (judged as it was caught): it follows again however much was
+            // written while the finger rested, and easeToEnd covers that.
+            if caught, !self.isFollowing {
                 self.isFollowing = true
             }
             self.easeToEnd()
