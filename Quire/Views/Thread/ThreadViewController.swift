@@ -682,7 +682,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
                 if !gliding { setOffset(bottomOffset) }
                 return
             }
-            if barGrew != 0 {
+            if abs(barGrew) >= 0.5 {
                 // The bar grew or shrank (a rotation): the same line stays at its edge, so what
                 // you're reading is still under it when the width changes after. The end isn't
                 // judged until then: the screen's height is still the old one.

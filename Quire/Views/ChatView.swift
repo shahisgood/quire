@@ -141,21 +141,31 @@ struct ChatView: View {
 
     /// One UIKit collection view whose rows are the SwiftUI messages (`ChatThread`). It runs under
     /// the bar and the message box, and is told how far they reach, so it can scroll under both and
-    /// keep its end just above the box.
+    /// keep its first message just below the bar and its end just above the box.
+    ///
+    /// How far they reach is measured, not read: the outer reader is the space between the bar and
+    /// the box (or the keyboard), the inner one the whole height the thread runs under, and the
+    /// insets are the difference between the two frames. (A reader that ignores the safe area
+    /// isn't reliably told how far it reaches, so its own `safeAreaInsets` aren't used.) Both are
+    /// taken in the chat's own space, so the side menu moving or scaling the chat changes neither.
     private var threadView: some View {
         ZStack(alignment: .bottom) {
-            GeometryReader { proxy in
-                ChatThread(thread: thread,
-                           path: session.path,
-                           actions: actions,
-                           insets: UIEdgeInsets(top: proxy.safeAreaInsets.top, left: 0,
-                                                bottom: proxy.safeAreaInsets.bottom, right: 0),
-                           style: ThreadStyle(ui: app.settings.ui, typeSize: readingSize),
-                           colorScheme: colorScheme,
-                           density: density,
-                           reduceMotion: reduceMotion)
+            GeometryReader { safe in
+                let room = safe.frame(in: .named(ChatPanels.space))
+                GeometryReader { whole in
+                    let span = whole.frame(in: .named(ChatPanels.space))
+                    ChatThread(thread: thread,
+                               path: session.path,
+                               actions: actions,
+                               insets: UIEdgeInsets(top: max(0, (room.minY - span.minY).rounded()), left: 0,
+                                                    bottom: max(0, (span.maxY - room.maxY).rounded()), right: 0),
+                               style: ThreadStyle(ui: app.settings.ui, typeSize: readingSize),
+                               colorScheme: colorScheme,
+                               density: density,
+                               reduceMotion: reduceMotion)
+                }
+                .ignoresSafeArea(.all, edges: .vertical)
             }
-            .ignoresSafeArea(.all, edges: .vertical)
 
             ZStack { jumpPill }
                 .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: thread.showsPill)
