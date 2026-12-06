@@ -655,10 +655,10 @@ extension View {
 struct PressableStyle: ButtonStyle {
     var scale: CGFloat = 0.97
     func makeBody(configuration: Configuration) -> some View {
-        Body(configuration: configuration, scale: scale)
+        Content(configuration: configuration, scale: scale)
     }
 
-    private struct Body: View {
+    private struct Content: View {
         let configuration: Configuration
         let scale: CGFloat
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
