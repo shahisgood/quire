@@ -45,6 +45,9 @@ final class ChatSession {
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// The background run ended before the reply did: stopped from its card, or by the system.
     @ObservationIgnored private var stoppedFromCard = false
+    /// Reasoning traces opened or closed by hand, so a reply built again (scrolled away and back)
+    /// shows its trace as it was left, at the height it was measured at.
+    @ObservationIgnored var reasoningOpen: [String: Bool] = [:]
 
     init(app: AppModel, chat: Chat, persisted: Bool) {
         self.app = app

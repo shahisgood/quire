@@ -361,12 +361,14 @@ struct PilledText: View {
 /// Under a reply that cites the web: its sources' icons, stacked, and a word. Opens the list.
 struct SourcesButton: View {
     let sources: [Source]
+    /// Set in the thread, whose rows can't present a sheet: the chat screen shows the list.
+    var onOpen: (([Source]) -> Void)? = nil
     @State private var open = false
 
     var body: some View {
         Button {
             Haptics.tap()
-            open = true
+            if let onOpen { onOpen(sources) } else { open = true }
         } label: {
             HStack(spacing: Space.s) {
                 if Favicons.shared.enabled {

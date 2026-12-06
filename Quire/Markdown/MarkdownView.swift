@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+extension EnvironmentValues {
+    /// The width of the thread's message column, for a table to lay itself out with before it has
+    /// measured itself. Zero outside the thread.
+    @Entry var replyColumnWidth: CGFloat = 0
+}
+
 /// Renders parsed Markdown with native text. Inline formatting goes through `AttributedString`, so
 /// links open in Safari and nothing needs a web view. While a reply streams, `caret` draws Quire's
 /// accent cursor at the end of the text, the same mark as the app icon.
@@ -325,6 +331,7 @@ private struct TableBlockView: View {
     let rows: [[String]]
     let design: Face
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.replyColumnWidth) private var column
     @State private var available: CGFloat = 0
 
     private let spacing: CGFloat = 18
@@ -370,8 +377,12 @@ private struct TableBlockView: View {
     /// what's left. Only a table that still can't fit at a readable width scrolls sideways.
     private var columnWidths: [CGFloat] {
         let natural = TableMetrics.naturalWidths(header: header, rows: rows, design: design, size: typeSize)
-        guard available > 0 else { return natural }
-        let target = available - inset * 2 - spacing * CGFloat(max(0, natural.count - 1))
+        // Before the table has measured itself, the message column is a close guess (a table in a
+        // quote or a list is a little narrower), so it's first drawn wrapped rather than drawn
+        // wide and then wrapped a moment later, which changed the reply's height under you.
+        let space = available > 0 ? available : column
+        guard space > 0 else { return natural }
+        let target = space - inset * 2 - spacing * CGFloat(max(0, natural.count - 1))
         return TableMetrics.fit(natural, into: target, floor: 88)
     }
 

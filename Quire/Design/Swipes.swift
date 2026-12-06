@@ -537,7 +537,12 @@ struct OpticalSymbol: View {
 /// scrolls under the same finger, and buttons, menus and text selection work as before. A pull
 /// that starts upward or sideways is ignored, and each swipe acts once.
 struct KeyboardSwipe: UIGestureRecognizerRepresentable {
-    func makeUIGestureRecognizer(context: Context) -> DownSwipeRecognizer {
+    func makeUIGestureRecognizer(context: Context) -> DownSwipeRecognizer { Self.makeRecognizer() }
+
+    func handleUIGestureRecognizerAction(_ pan: DownSwipeRecognizer, context: Context) { Self.handle(pan) }
+
+    /// The recognizer itself, for SwiftUI views (above) and for UIKit views such as the thread.
+    static func makeRecognizer() -> DownSwipeRecognizer {
         let pan = DownSwipeRecognizer()
         pan.maximumNumberOfTouches = 1
         pan.cancelsTouchesInView = false
@@ -546,10 +551,12 @@ struct KeyboardSwipe: UIGestureRecognizerRepresentable {
         return pan
     }
 
-    func handleUIGestureRecognizerAction(_ pan: DownSwipeRecognizer, context: Context) {
+    static func handle(_ pan: DownSwipeRecognizer) {
         guard pan.state == .changed || pan.state == .ended, !pan.fired else { return }
-        let t = pan.translation(in: pan.view)
-        let v = pan.velocity(in: pan.view)
+        // Measured in the window: on a view that scrolls under the finger (the thread), its own
+        // coordinates move with the finger and the pull would read as nothing.
+        let t = pan.translation(in: nil)
+        let v = pan.velocity(in: nil)
         // A decided pull, or a quick flick.
         guard t.y > 44 || (t.y > 16 && v.y > 650) else { return }
         pan.fired = true
@@ -562,7 +569,12 @@ struct KeyboardSwipe: UIGestureRecognizerRepresentable {
 /// opens a link, presses a button or stops a scroll. A press held long enough to become a menu,
 /// or a finger that moves, isn't a tap.
 struct KeyboardTap: UIGestureRecognizerRepresentable {
-    func makeUIGestureRecognizer(context: Context) -> TapAwayRecognizer {
+    func makeUIGestureRecognizer(context: Context) -> TapAwayRecognizer { Self.makeRecognizer() }
+
+    func handleUIGestureRecognizerAction(_ tap: TapAwayRecognizer, context: Context) { Self.handle(tap) }
+
+    /// The recognizer itself, for SwiftUI views (above) and for UIKit views such as the thread.
+    static func makeRecognizer() -> TapAwayRecognizer {
         let tap = TapAwayRecognizer()
         tap.cancelsTouchesInView = false
         tap.delaysTouchesBegan = false
@@ -570,7 +582,7 @@ struct KeyboardTap: UIGestureRecognizerRepresentable {
         return tap
     }
 
-    func handleUIGestureRecognizerAction(_ tap: TapAwayRecognizer, context: Context) {
+    static func handle(_ tap: TapAwayRecognizer) {
         guard tap.state == .ended else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }

@@ -13,6 +13,9 @@ struct MessageActions {
     var openChatSettings: () -> Void
     var fixKey: () -> Void
     var viewImage: (Attachment) -> Void
+    /// A text file to read, and a reply's sources: shown by the screen, since a row can't present.
+    var viewText: (Attachment) -> Void
+    var showSources: ([Source]) -> Void
 }
 
 struct ChatView: View {
@@ -45,6 +48,8 @@ struct ChatView: View {
     @State private var selecting: Message? = nil
     @State private var deleting: Message? = nil
     @State private var viewingImage: Attachment? = nil
+    @State private var readingText: Attachment? = nil
+    @State private var sourceList: SourceList? = nil
     @State private var share: SharedFile? = nil
     @State private var shareText: SharedText? = nil
     @State private var exportingPDF = false
@@ -125,6 +130,8 @@ struct ChatView: View {
         .sheet(item: $share) { f in ShareSheet(items: [f.url]).presentationDetents([.medium, .large]) }
         .sheet(item: $shareText) { t in ShareSheet(items: [t.text]).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $exportingPDF) { PDFExportSheet(chatId: session.chat.id) }
+        .sheet(item: $readingText) { a in TextAttachmentSheet(attachment: a) }
+        .sheet(item: $sourceList) { list in SourcesSheet(sources: list.sources) }
         .fullScreenCover(item: $viewingImage) { a in
             ImageGallery(images: galleryImages, startId: a.id)
         }
@@ -265,7 +272,9 @@ struct ChatView: View {
             exportPDF: { exportingPDF = true },
             openChatSettings: { showSettings = true },
             fixKey: { app.push(.section(.connection)) },
-            viewImage: { viewingImage = $0 }
+            viewImage: { viewingImage = $0 },
+            viewText: { readingText = $0 },
+            showSources: { sourceList = SourceList(sources: $0) }
         )
     }
 
@@ -713,4 +722,10 @@ struct SelectTextSheet: View {
 private struct SharedText: Identifiable {
     let id = UUID()
     let text: String
+}
+
+/// A reply's sources, listed in a sheet of their own.
+private struct SourceList: Identifiable {
+    let id = UUID()
+    let sources: [Source]
 }

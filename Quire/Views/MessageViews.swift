@@ -48,7 +48,7 @@ struct UserMessageView: View {
             VStack(alignment: .trailing, spacing: Space.s) {
                 VStack(alignment: .leading, spacing: Space.m) {
                     if let atts = message.attachments, !atts.isEmpty {
-                        AttachmentStrip(attachments: atts, onTap: actions.viewImage)
+                        AttachmentStrip(attachments: atts, onTap: actions.viewImage, onRead: actions.viewText)
                     }
                     if !message.content.isEmpty {
                         let parts = LeadingQuote.split(message.content)
@@ -144,8 +144,9 @@ private struct QuotedPassage: View {
 private struct AttachmentStrip: View {
     let attachments: [Attachment]
     let onTap: (Attachment) -> Void
-    /// A text file opened to read (a long paste, notes, code).
-    @State private var reading: Attachment? = nil
+    /// A text file opened to read (a long paste, notes, code), by the chat screen: a row in the
+    /// thread can't present a sheet of its own.
+    let onRead: (Attachment) -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -157,7 +158,7 @@ private struct AttachmentStrip: View {
                             .accessibilityLabel("Image \(a.name)")
                             .accessibilityHint("Opens it full screen")
                     } else if a.isTextual {
-                        Button { reading = a } label: { FileCard(attachment: a) }
+                        Button { onRead(a) } label: { FileCard(attachment: a) }
                             .buttonStyle(.pressable)
                             .accessibilityHint("Opens it to read")
                     } else {
@@ -167,7 +168,6 @@ private struct AttachmentStrip: View {
             }
         }
         .scrollDisabled(attachments.count < 2)
-        .sheet(item: $reading) { a in TextAttachmentSheet(attachment: a) }
     }
 }
 
@@ -307,7 +307,9 @@ private struct AssistantMessageView: View {
                               streaming: isStreaming,
                               tokens: reasoningTokens,
                               cost: reasoningCost,
-                              expandedByDefault: app.settings.ui.showReasoningByDefault)
+                              expandedByDefault: app.settings.ui.showReasoningByDefault,
+                              session: session,
+                              messageId: message.id)
             }
 
             if isStreaming && content.isEmpty && reasoning.isEmpty && drawn.isEmpty {
@@ -329,7 +331,7 @@ private struct AssistantMessageView: View {
             if !isStreaming {
                 let sources = Source.of(message)
                 if !sources.isEmpty {
-                    SourcesButton(sources: sources)
+                    SourcesButton(sources: sources, onOpen: actions.showSources)
                         .transition(.opacity)
                 }
             }
@@ -670,9 +672,26 @@ private struct ReasoningView: View {
     let tokens: Int
     let cost: Double?
     let expandedByDefault: Bool
+    /// Where a choice made by hand is kept, so the trace comes back as it was left when the reply
+    /// is built again (scrolled away and back).
+    let session: ChatSession
+    let messageId: String
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var userChoice: Bool? = nil
+    @State private var userChoice: Bool?
+
+    init(text: String, thinking: Bool, streaming: Bool, tokens: Int, cost: Double?,
+         expandedByDefault: Bool, session: ChatSession, messageId: String) {
+        self.text = text
+        self.thinking = thinking
+        self.streaming = streaming
+        self.tokens = tokens
+        self.cost = cost
+        self.expandedByDefault = expandedByDefault
+        self.session = session
+        self.messageId = messageId
+        _userChoice = State(initialValue: session.reasoningOpen[messageId])
+    }
 
     var body: some View {
         // Open while the model is thinking; once the answer starts it folds away unless the user
@@ -686,6 +705,7 @@ private struct ReasoningView: View {
             } else {
                 Button {
                     withAnimation(reduceMotion ? nil : Motion.standard) { userChoice = !isOpen }
+                    session.reasoningOpen[messageId] = !isOpen
                     Haptics.selection()
                 } label: {
                     HStack(spacing: Space.s) {
@@ -724,7 +744,10 @@ private struct ReasoningView: View {
             }
         }
         .onChange(of: streaming) { _, nowStreaming in
-            if nowStreaming { userChoice = nil }
+            if nowStreaming {
+                userChoice = nil
+                session.reasoningOpen[messageId] = nil
+            }
         }
     }
 

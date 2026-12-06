@@ -136,6 +136,10 @@ private struct ReplyTextView: UIViewRepresentable {
         tv.isEditable = false
         tv.isSelectable = true
         tv.isScrollEnabled = false
+        // The thread answers a tap on the status bar, not each run of text in it (with more than
+        // one scroll view asking, the tap goes nowhere).
+        tv.scrollsToTop = false
+        tv.contentInsetAdjustmentBehavior = .never
         tv.backgroundColor = .clear
         tv.textContainerInset = .zero
         tv.dataDetectorTypes = []
@@ -178,6 +182,9 @@ private struct ReplyTextView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: ReplyUITextView, context: Context) -> CGSize? {
+        // Asked before the text has been set (a row measured as it's first shown): set it now, so
+        // the answer is the text's height and never the empty view's.
+        if context.coordinator.built == nil { updateUIView(tv, context: context) }
         let width = proposal.width ?? (tv.bounds.width > 0 ? tv.bounds.width : 320)
         guard width.isFinite, width > 0, let built = context.coordinator.built else { return nil }
         // Heights are kept with the text, so a reply scrolled past again isn't measured again.
