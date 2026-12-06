@@ -59,7 +59,14 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     private var ids: [String] = []
     private var loaded = false
+    /// How far the collection view reaches above the screen, out of sight. Rows there stay built:
+    /// when the keyboard moves the thread up (an animated change of offset, which UIKit lays out
+    /// only for where it ends), the rows leaving at the top are still there to be drawn on the way.
+    private let over: CGFloat = 600
+    /// The collection view's insets: the bar above (with `over`), the message box below.
     private var insets = UIEdgeInsets.zero
+    /// The insets as SwiftUI gave them.
+    private var given = UIEdgeInsets.zero
     private var haveInsets = false
     private var style: ThreadStyle? = nil
     private var reduceMotion = false
@@ -77,6 +84,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private var lastY: CGFloat = 0
     private var lastWidth: CGFloat = 0
     private var widthAnchor: Anchor? = nil
+    /// What you were reading before a width or style change, put back after every pass for a
+    /// moment, so rows measured afterwards (the one you're reading among them) can't move it.
+    private var held: (anchor: Anchor, until: CFTimeInterval)? = nil
     /// Heights the rows reported (SwiftUI's onGeometryChange) since the last pass.
     private var pending: [String: CGFloat] = [:]
     /// What the offset owes for reported rows taken so far in this flush.
@@ -98,10 +108,10 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     override func loadView() {
         let root = UIView()
         root.backgroundColor = .clear
+        root.clipsToBounds = true
         layout.controller = self
         let cv = ThreadCollectionView(frame: root.bounds, collectionViewLayout: layout)
         self.cv = cv
-        cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cv.backgroundColor = .clear
         cv.contentInsetAdjustmentBehavior = .never
         cv.automaticallyAdjustsScrollIndicatorInsets = false
@@ -147,9 +157,14 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if cv.frame != view.bounds { cv.frame = view.bounds }
+        // As wide and as low as the screen, and `over` taller, above it.
+        let frame = CGRect(x: 0, y: -over, width: view.bounds.width, height: view.bounds.height + over)
+        if cv.frame != frame { cv.frame = frame }
         if !loaded { loadIfReady() }
     }
+
+    /// The height of the collection view on screen.
+    private var screenHeight: CGFloat { max(0, cv.bounds.height - over) }
 
     // MARK: From SwiftUI (ChatThread.updateUIViewController)
 
@@ -167,7 +182,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             }
             if !first, loaded { relayout(keeping: isFollowing ? nil : anchor()) }
         }
-        if !haveInsets || new != insets { setInsets(new, animation: animation) }
+        if !haveInsets || new != given { setInsets(new, animation: animation) }
         if loaded { applyPath(animated: !reduceMotion) } else { loadIfReady() }
     }
 
@@ -185,8 +200,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// there from no more than a screen and a half away, however far up it was.
     func jumpToEnd(animated: Bool) {
         isFollowing = true
+        held = nil
         guard loaded else { return }
-        let h = cv.bounds.height
+        let h = screenHeight
         let start = cv.contentOffset.y
         gliding = true   // keeps the end from being held mid-measure
         UIView.performWithoutAnimation {
@@ -263,10 +279,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     private func center(on id: String) {
         isFollowing = false
+        held = nil
         UIView.performWithoutAnimation {
             for _ in 0..<3 {
                 guard let i = layout.index(of: id), let f = layout.frame(at: i) else { return }
-                let visible = cv.bounds.height - insets.top - insets.bottom
+                let visible = screenHeight - given.top - given.bottom
                 // A message taller than the screen shows its start.
                 let y = f.height > visible ? f.minY - insets.top - Space.s : f.midY - insets.top - visible / 2
                 setOffset(min(max(-insets.top, y), bottomOffset))
@@ -309,12 +326,16 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         var snap = NSDiffableDataSourceSnapshot<Int, String>()
         snap.appendSections([0])
         snap.appendItems(new)
+        held = nil
         if newTurn {
             ids = new
-            isFollowing = true
-            // Only a message added at the end rises in; a reply replaced (regenerated, edited) is
-            // swapped where it stands, so the old one never shows through the new.
-            if animated && appended {
+            // Following is turned on by jumpToEnd once the rows are in. On before the update, the
+            // layout would take the update itself to the end: from far up, an animated jump over
+            // everything in between, where jumpToEnd glides from a screen and a half away.
+            // Only a message added at the end while you're there rises in; a reply replaced
+            // (regenerated, edited) is swapped where it stands, so the old one never shows
+            // through the new.
+            if animated && appended && isFollowing {
                 dataSource.apply(snap, animatingDifferences: true)
             } else {
                 UIView.performWithoutAnimation { dataSource.apply(snap, animatingDifferences: false) }
@@ -393,7 +414,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         if f.maxY <= top + 0.5 { return delta }
         let settling = first || CACurrentMediaTime() - (shownAt[id] ?? 0) < 0.3
         if settling, id != session.streamingId {
-            let middle = top + max(0, cv.bounds.height - insets.top - insets.bottom) / 2
+            let middle = top + max(0, screenHeight - given.top - given.bottom) / 2
             if f.midY < middle { return delta }
         }
         return 0
@@ -454,12 +475,17 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     // MARK: Layout hooks
 
+    /// The width is about to change (asked by the layout, before anything is laid out at the new
+    /// one): what you're reading is noted from the frames at the old width.
+    func widthWillChange() {
+        guard loaded, widthAnchor == nil else { return }
+        adjusting = true
+        widthAnchor = isFollowing ? nil : anchor()
+    }
+
     private func beforeLayout() {
         guard loaded else { return }
-        if cv.bounds.width != lastWidth, widthAnchor == nil {
-            adjusting = true
-            widthAnchor = isFollowing ? nil : anchor()   // taken from the old frames, before prepare()
-        }
+        if cv.bounds.width != lastWidth { widthWillChange() }
         flush()
     }
 
@@ -468,11 +494,18 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         if cv.bounds.width != lastWidth {
             lastWidth = cv.bounds.width
             thread.columnWidth = max(0, lastWidth - 2 * Space.xl)
-            if let a = widthAnchor { restore(a) }
+            if let a = widthAnchor { hold(a) }
             widthAnchor = nil
             adjusting = false
         }
         flush()
+        if let h = held {
+            if isFollowing || cv.isTracking || cv.isDecelerating || CACurrentMediaTime() > h.until {
+                held = nil
+            } else {
+                restore(h.anchor)
+            }
+        }
         keepPinned()
         // The end moves with a reply being written even when the view doesn't: the pill is asked
         // again after every pass, not only when something scrolls.
@@ -513,7 +546,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         UIView.performWithoutAnimation {
             layout.invalidateLayout()
             cv.layoutIfNeeded()
-            if let a { restore(a) }
+            if let a { hold(a) }
             cv.layoutIfNeeded()
         }
         adjusting = false
@@ -524,41 +557,56 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     private struct Anchor {
         let id: String
-        let screenY: CGFloat
+        /// How far below the bar's edge the row starts (for a row that starts below it).
+        let gap: CGFloat
+        /// Where the bar's edge falls inside the row, as a share of its height: it holds through
+        /// a re-wrap, where a distance from the row's top would not.
+        let fraction: CGFloat?
     }
 
-    /// The row being read (the first whose bottom is below the bar) and where it stands on screen.
+    /// The row being read (the first whose bottom is below the bar) and where the bar's edge is on it.
     private func anchor(among keep: Set<String>? = nil) -> Anchor? {
         let top = cv.contentOffset.y + insets.top
         for ip in cv.indexPathsForVisibleItems.sorted() {
             guard let f = layout.frame(at: ip.item), f.maxY > top,
                   let id = dataSource.itemIdentifier(for: ip), keep?.contains(id) ?? true else { continue }
-            return Anchor(id: id, screenY: f.minY - cv.contentOffset.y)
+            let fraction: CGFloat? = top > f.minY && f.height > 0 ? (top - f.minY) / f.height : nil
+            return Anchor(id: id, gap: f.minY - top, fraction: fraction)
         }
         return nil
     }
 
     private func restore(_ a: Anchor) {
         guard let i = layout.index(of: a.id), let f = layout.frame(at: i) else { return }
-        setOffset(min(max(-insets.top, f.minY - a.screenY), bottomOffset))
+        let edge = a.fraction.map { f.minY + $0 * f.height } ?? (f.minY - a.gap)
+        let y = min(max(-insets.top, edge - insets.top), bottomOffset)
+        if abs(y - cv.contentOffset.y) > 0.01 { setOffset(y) }
+    }
+
+    /// Put back now, and after every pass for a moment (until you take hold of the thread).
+    private func hold(_ a: Anchor) {
+        held = (a, CACurrentMediaTime() + 0.6)
+        restore(a)
     }
 
     // MARK: Insets and keyboard
 
     private func setInsets(_ new: UIEdgeInsets, animation: Animation?) {
         haveInsets = true
+        given = new
+        let inset = UIEdgeInsets(top: new.top + over, left: 0, bottom: new.bottom, right: 0)
         let change = { [self] in
-            insets = new
-            cv.contentInset = new
-            cv.verticalScrollIndicatorInsets = new
+            insets = inset
+            cv.contentInset = inset
+            cv.verticalScrollIndicatorInsets = inset
             guard loaded, !cv.isTracking else { return }
             if isFollowing {
-                // A glide under way lands, and the end is settled when it does.
+                // A glide under way is sent on to the new end below, rather than landing short.
                 if !gliding { setOffset(bottomOffset) }
             } else if cv.contentOffset.y > bottomOffset + 0.5 {
                 setOffset(bottomOffset)
-            } else if cv.contentOffset.y < -new.top - 0.5 {
-                setOffset(-new.top)
+            } else if cv.contentOffset.y < -inset.top - 0.5 {
+                setOffset(-inset.top)
             }
         }
         let now = CACurrentMediaTime()
@@ -570,6 +618,12 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
                            options: [k.curve, .beginFromCurrentState, .allowUserInteraction], animations: change)
         } else {
             change()
+        }
+        if loaded, isFollowing, gliding, !cv.isTracking, abs(bottomOffset - cv.contentOffset.y) > 0.5 {
+            // The glide goes on to the new end (the box opened, the keyboard came) instead of
+            // landing where the end was and jumping the rest.
+            gliding = true   // its 0.6 s guard starts again
+            setOffset(bottomOffset, animated: true)
         }
         if !loaded { loadIfReady() }
         updatePill()
@@ -617,6 +671,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         isFollowing = false
         gliding = false
         movedDown = false
+        held = nil
     }
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,

@@ -58,7 +58,11 @@ final class ThreadLayout: UICollectionViewLayout {
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        newBounds.width != width
+        guard newBounds.width != width else { return false }
+        // Asked before anything is laid out at the new width: what's being read is noted now,
+        // from the frames at the old one.
+        controller?.widthWillChange()
+        return true
     }
 
     // MARK: Self-sizing
