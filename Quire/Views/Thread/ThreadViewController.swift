@@ -1,0 +1,643 @@
+import SwiftUI
+import UIKit
+
+/// The collection view, with a hook either side of its layout pass: heights the rows reported are
+/// taken just before it, and the end of the thread is held just after it.
+final class ThreadCollectionView: UICollectionView {
+    var beforeLayout: () -> Void = {}
+    var afterLayout: () -> Void = {}
+
+    override func layoutSubviews() {
+        beforeLayout()
+        super.layoutSubviews()
+        afterLayout()
+    }
+}
+
+/// A message's cell. It clips to its frame, and measures its row when the row is first shown.
+final class MessageCell: UICollectionViewCell {
+    var id: String? = nil
+    weak var controller: ThreadViewController? = nil
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        contentView.clipsToBounds = true
+        insetsLayoutMarginsFromSafeArea = false
+        contentView.insetsLayoutMarginsFromSafeArea = false
+        backgroundConfiguration = .clear()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        // A row that has told the thread its height at this width, for these words, isn't measured
+        // again: its own report wins, and the work isn't repeated every pass.
+        if let id, let controller, controller.knowsHeight(of: id, width: attributes.size.width) { return attributes }
+        guard let out = attributes.copy() as? UICollectionViewLayoutAttributes else { return attributes }
+        let fit = contentView.systemLayoutSizeFitting(
+            CGSize(width: attributes.size.width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel)
+        guard fit.height.isFinite, fit.height > 0, fit.height < 1_000_000 else { return attributes }
+        let scale = max(traitCollection.displayScale, 1)
+        out.size = CGSize(width: attributes.size.width, height: (fit.height * scale).rounded(.up) / scale)
+        return out
+    }
+}
+
+/// The whole thread: one collection view of SwiftUI messages. It decides where the view stands:
+/// at the end while following, and still under the reader otherwise.
+final class ThreadViewController: UIViewController, UICollectionViewDelegate {
+    let thread: ThreadContext
+    private var session: ChatSession { thread.session }
+    private var heights: RowHeights { session.rowHeights }
+
+    private let layout = ThreadLayout()
+    private var cv: ThreadCollectionView!
+    private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
+
+    private var ids: [String] = []
+    private var loaded = false
+    private var insets = UIEdgeInsets.zero
+    private var haveInsets = false
+    private var style: ThreadStyle? = nil
+    private var reduceMotion = false
+
+    /// Following the end: new text moves the view only while this is on.
+    private(set) var isFollowing = true { didSet { if isFollowing != oldValue { updatePill() } } }
+    /// The offset is being set here, not by a finger, a text selection or UIKit.
+    private var applyingOffset = false
+    /// Rows are being put back under the reader (a width, style or branch change).
+    private var adjusting = false
+    /// An animated move to the end is under way (cleared when it ends, or after 0.6 s at most).
+    private var gliding = false { didSet { if gliding { glideStarted = CACurrentMediaTime() } } }
+    private var glideStarted: CFTimeInterval = 0
+    private var movedDown = false
+    private var lastY: CGFloat = 0
+    private var lastWidth: CGFloat = 0
+    private var widthAnchor: Anchor? = nil
+    /// Heights the rows reported (SwiftUI's onGeometryChange) since the last pass.
+    private var pending: [String: CGFloat] = [:]
+    /// What the offset owes for reported rows taken so far in this flush.
+    private var owedShift: CGFloat = 0
+    private var shownAt: [String: CFTimeInterval] = [:]
+    private var guesses: [String: (width: CGFloat, height: CGFloat)] = [:]
+    private var keyboard: (until: CFTimeInterval, curve: UIView.AnimationOptions)? = nil
+    /// What the pill should show; handed to SwiftUI after the current update, never during it.
+    private var pillWanted = false
+
+    init(thread: ThreadContext) {
+        self.thread = thread
+        super.init(nibName: nil, bundle: nil)
+        thread.controller = self
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func loadView() {
+        let root = UIView()
+        root.backgroundColor = .clear
+        layout.controller = self
+        let cv = ThreadCollectionView(frame: root.bounds, collectionViewLayout: layout)
+        self.cv = cv
+        cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cv.backgroundColor = .clear
+        cv.contentInsetAdjustmentBehavior = .never
+        cv.automaticallyAdjustsScrollIndicatorInsets = false
+        cv.insetsLayoutMarginsFromSafeArea = false
+        cv.keyboardDismissMode = .interactive
+        // Sizes are taken here by hand: UIKit never resizes a row by itself, animated or not.
+        cv.selfSizingInvalidation = .disabled
+        cv.allowsSelection = false
+        cv.alwaysBounceVertical = true
+        cv.delegate = self
+        cv.beforeLayout = { [weak self] in self?.beforeLayout() }
+        cv.afterLayout = { [weak self] in self?.afterLayout() }
+
+        let rows = UICollectionView.CellRegistration<MessageCell, String> { [weak self] cell, _, id in
+            guard let self else { return }
+            cell.id = id
+            cell.controller = self
+            let thread = self.thread
+            cell.contentConfiguration = UIHostingConfiguration {
+                MessageCellRoot(id: id, thread: thread) { [weak self] id, size in self?.reported(id, size) }
+            }
+            .margins(.all, 0)
+            .minSize(width: 0, height: 0)
+        }
+        dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: cv) { cv, indexPath, id in
+            cv.dequeueConfiguredReusableCell(using: rows, for: indexPath, item: id)
+        }
+
+        // A swipe down or a tap on the thread puts the keyboard away. SwiftUI's gestures don't
+        // reach into a UIKit view, so the same recognizers are put on it directly.
+        let swipe = KeyboardSwipe.makeRecognizer()
+        swipe.addTarget(self, action: #selector(keyboardSwipe(_:)))
+        cv.addGestureRecognizer(swipe)
+        let tap = KeyboardTap.makeRecognizer()
+        tap.addTarget(self, action: #selector(keyboardTap(_:)))
+        cv.addGestureRecognizer(tap)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        root.addSubview(cv)
+        view = root
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if cv.frame != view.bounds { cv.frame = view.bounds }
+        if !loaded { loadIfReady() }
+    }
+
+    // MARK: From SwiftUI (ChatThread.updateUIViewController)
+
+    func update(insets new: UIEdgeInsets, style newStyle: ThreadStyle, reduceMotion: Bool, animation: Animation?) {
+        loadViewIfNeeded()
+        self.reduceMotion = reduceMotion
+        if newStyle != style {
+            let first = style == nil
+            style = newStyle
+            guesses.removeAll()
+            layout.edge = max(0, Space.l - thread.density / 2)
+            if heights.style != newStyle {
+                heights.entries.removeAll()
+                heights.style = newStyle
+            }
+            if !first, loaded { relayout(keeping: isFollowing ? nil : anchor()) }
+        }
+        if !haveInsets || new != insets { setInsets(new, animation: animation) }
+        if loaded { applyPath(animated: !reduceMotion) } else { loadIfReady() }
+    }
+
+    /// A search hit picked while this chat is open.
+    func showHit(_ id: String) {
+        guard loaded else { return }   // not open yet: loadIfReady takes it from session.highlightId
+        session.highlightId = nil
+        session.reveal(id)
+        applyPath(animated: false)
+        if layout.index(of: id) != nil { center(on: id) }
+    }
+
+    /// The "Latest" pill, and a turn begun. The last screens are laid out and measured first, out
+    /// of sight (nothing is drawn in between), so the end is known exactly; then the view glides
+    /// there from no more than a screen and a half away, however far up it was.
+    func jumpToEnd(animated: Bool) {
+        isFollowing = true
+        guard loaded else { return }
+        let h = cv.bounds.height
+        let start = cv.contentOffset.y
+        gliding = true   // keeps the end from being held mid-measure
+        UIView.performWithoutAnimation {
+            for back in [2 * h, h, 0] where bottomOffset - back > start + 0.5 {
+                setOffset(max(-insets.top, bottomOffset - back))
+                cv.layoutIfNeeded()
+            }
+            if animated {
+                setOffset(min(bottomOffset, max(start, bottomOffset - 1.5 * h)))
+                cv.layoutIfNeeded()
+            }
+        }
+        gliding = false
+        guard animated else {
+            settleAtEnd()
+            return
+        }
+        let target = bottomOffset
+        guard abs(target - cv.contentOffset.y) > 0.5 else {
+            keepPinned()
+            return
+        }
+        gliding = true
+        setOffset(target, animated: true)
+    }
+
+    // MARK: Opening
+
+    private func loadIfReady() {
+        guard !loaded, haveInsets, style != nil, thread.actions != nil, cv.bounds.width > 0 else { return }
+        loaded = true
+        adjusting = true
+        defer { adjusting = false }
+        // A search hit: its version of the conversation is brought up first, and the thread opens
+        // on it rather than at the end.
+        var hit: String? = nil
+        if let h = session.highlightId {
+            session.highlightId = nil
+            session.reveal(h)
+            hit = h
+        }
+        ids = currentIds()
+        var snap = NSDiffableDataSourceSnapshot<Int, String>()
+        snap.appendSections([0])
+        snap.appendItems(ids)
+        dataSource.applySnapshotUsingReloadData(snap)
+        lastWidth = cv.bounds.width
+        thread.columnWidth = max(0, lastWidth - 2 * Space.xl)
+        // The whole thread placed from known or guessed heights before any row is built, so the
+        // first rows built are the last ones, where it opens.
+        layout.prepare()
+        if layout.count != ids.count { cv.layoutIfNeeded() }
+        if let hit, layout.index(of: hit) != nil {
+            center(on: hit)
+        } else {
+            isFollowing = true
+            settleAtEnd()
+        }
+        updatePill()
+    }
+
+    /// At the end, for real: each pass measures the rows it shows, which can move the end, so it
+    /// is asked for again until the thread's height holds. All before anything is drawn.
+    private func settleAtEnd() {
+        UIView.performWithoutAnimation {
+            for _ in 0..<4 {
+                let before = layout.height
+                setOffset(bottomOffset)
+                cv.layoutIfNeeded()
+                if abs(layout.height - before) < 0.5, abs(cv.contentOffset.y - bottomOffset) < 0.5 { break }
+            }
+        }
+    }
+
+    private func center(on id: String) {
+        isFollowing = false
+        UIView.performWithoutAnimation {
+            for _ in 0..<3 {
+                guard let i = layout.index(of: id), let f = layout.frame(at: i) else { return }
+                let visible = cv.bounds.height - insets.top - insets.bottom
+                // A message taller than the screen shows its start.
+                let y = f.height > visible ? f.minY - insets.top - Space.s : f.midY - insets.top - visible / 2
+                setOffset(min(max(-insets.top, y), bottomOffset))
+                cv.layoutIfNeeded()
+            }
+        }
+        updatePill()
+        flash(id)
+    }
+
+    private func flash(_ id: String) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            withAnimation(Motion.quick) { self?.thread.flashId = id }
+            try? await Task.sleep(for: .seconds(1.8))
+            withAnimation(Motion.standard) { self?.thread.flashId = nil }
+        }
+    }
+
+    // MARK: Path changes
+
+    private func currentIds() -> [String] {
+        var seen = Set<String>()
+        return session.path.filter { id in
+            guard let role = session.messages[id]?.role, role == .user || role == .assistant else { return false }
+            return seen.insert(id).inserted
+        }
+    }
+
+    private func applyPath(animated: Bool) {
+        let new = currentIds()
+        guard new != ids else { return }
+        let old = ids
+        // A turn begins (sent, regenerated, edited and sent again): the new end is brought into
+        // view. Anything else (a version switched, a message deleted) keeps what you're reading
+        // still. (`generating` is set as a turn begins; `streamingId` only later, in its task.)
+        let appended = new.starts(with: old)
+        let lastIsNew = new.last.map { !old.contains($0) } ?? false
+        let newTurn = lastIsNew && (session.generating || appended)
+        var snap = NSDiffableDataSourceSnapshot<Int, String>()
+        snap.appendSections([0])
+        snap.appendItems(new)
+        if newTurn {
+            ids = new
+            isFollowing = true
+            // Only a message added at the end rises in; a reply replaced (regenerated, edited) is
+            // swapped where it stands, so the old one never shows through the new.
+            if animated && appended {
+                dataSource.apply(snap, animatingDifferences: true)
+            } else {
+                UIView.performWithoutAnimation { dataSource.apply(snap, animatingDifferences: false) }
+            }
+            jumpToEnd(animated: animated)
+        } else {
+            let keep = isFollowing ? nil : anchor(among: Set(new))
+            ids = new
+            adjusting = true
+            UIView.performWithoutAnimation {
+                dataSource.apply(snap, animatingDifferences: false)
+                cv.layoutIfNeeded()
+                if let keep { restore(keep) }
+                cv.layoutIfNeeded()
+            }
+            adjusting = false
+            updatePill()
+        }
+    }
+
+    // MARK: Heights (asked by ThreadLayout and MessageCell)
+
+    func itemId(at i: Int) -> String? {
+        dataSource.itemIdentifier(for: IndexPath(item: i, section: 0))
+    }
+
+    func height(for id: String, width: CGFloat) -> CGFloat {
+        if let e = heights.entries[id] {
+            if abs(e.width - width) < 0.5 { return e.height }
+            if e.width > 0 { return pixel(e.height * e.width / width) }   // re-wrapped, roughly
+        }
+        return guess(id, width: width)
+    }
+
+    /// The row has reported its height at this width, for the words it has now.
+    func knowsHeight(of id: String, width: CGFloat) -> Bool {
+        guard let e = heights.entries[id], e.reported, abs(e.width - width) < 0.5,
+              let m = session.messages[id] else { return false }
+        return e.signature == RowHeights.signature(m)
+    }
+
+    /// The one place a row's height is taken, from either path (the cell measuring itself as it's
+    /// shown, or the row reporting a change). The same height twice changes nothing. Returns how
+    /// far the offset must move to keep what you're reading still, or nil if nothing changed.
+    func record(_ id: String, height raw: CGFloat, at i: Int, reported: Bool) -> CGFloat? {
+        let w = layout.width
+        guard w > 0, raw.isFinite, raw > 0, let old = layout.frame(at: i) else { return nil }
+        let h = pixel(raw)
+        let before = heights.entries[id]
+        let first = before.map { abs($0.width - w) >= 0.5 } ?? true
+        // A report is the row's own word on its height; a measure taken as the cell is shown never
+        // overrules one for the same words at the same width.
+        if !reported, let before, before.reported, !first,
+           let m = session.messages[id], before.signature == RowHeights.signature(m) {
+            return nil
+        }
+        var signature = 0
+        if let m = session.messages[id] { signature = RowHeights.signature(m) }
+        heights.entries[id] = RowHeights.Entry(width: w, height: h, reported: reported, signature: signature)
+        let delta = h - old.height
+        guard abs(delta) >= 0.5 else { return nil }
+        layout.setHeight(h, at: i)
+        return shift(id, old: old, delta: delta, first: first)
+    }
+
+    /// How far the offset moves for a row that changed height. Nothing moves while following (the
+    /// end is held instead). Otherwise what you're reading stays still:
+    /// - a row wholly above the top edge grows upward, out of sight;
+    /// - a row just come into view (measured for the first time, or shown under 0.3 s ago) grows
+    ///   away from the middle of the screen: upward if it came in at the top, as it does when you
+    ///   scroll up, downward if it came in at the bottom. The reply being written never moves up;
+    /// - anything else on screen grows downward from where it starts, like anything tapped open.
+    private func shift(_ id: String, old f: CGRect, delta: CGFloat, first: Bool) -> CGFloat {
+        guard loaded, !isFollowing else { return 0 }
+        let top = cv.contentOffset.y + owedShift + insets.top
+        if f.maxY <= top + 0.5 { return delta }
+        let settling = first || CACurrentMediaTime() - (shownAt[id] ?? 0) < 0.3
+        if settling, id != session.streamingId {
+            let middle = top + max(0, cv.bounds.height - insets.top - insets.bottom) / 2
+            if f.midY < middle { return delta }
+        }
+        return 0
+    }
+
+    private func reported(_ id: String, _ size: CGSize) {
+        // Measured at another width (mid-rotation): the right one follows.
+        guard loaded, size.height > 0, abs(size.width - layout.width) < 0.5 else { return }
+        pending[id] = size.height
+        cv.setNeedsLayout()
+    }
+
+    /// Reported heights, taken in order down the thread, and the offset they owe paid at once.
+    private func flush() {
+        guard !pending.isEmpty else { return }
+        let batch = pending.compactMap { id, h in layout.index(of: id).map { (i: $0, id: id, h: h) } }
+            .sorted { $0.i < $1.i }
+        pending.removeAll()
+        var changed = false
+        for r in batch {
+            guard let s = record(r.id, height: r.h, at: r.i, reported: true) else { continue }
+            changed = true
+            owedShift += s
+        }
+        if changed { layout.invalidateLayout() }
+        if owedShift != 0 {
+            let s = owedShift
+            owedShift = 0
+            setOffset(cv.contentOffset.y + s)
+        }
+    }
+
+    /// A first guess from the words alone, close enough that the scroll bar barely moves when the
+    /// row is measured. Kept per width; forgotten when the style changes.
+    private func guess(_ id: String, width: CGFloat) -> CGFloat {
+        if let g = guesses[id], abs(g.width - width) < 0.5 { return g.height }
+        guard let m = session.messages[id] else { return 60 }
+        let traits = UITraitCollection(preferredContentSizeCategory: TextMetrics.category(thread.typeSize))
+        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        let perLine = max(12, (width - 2 * Space.xl) / (body * 0.52))
+        var lines: CGFloat = 0
+        for p in m.content.utf8.split(separator: UInt8(ascii: "\n")) {
+            lines += max(1, (CGFloat(p.count) / perLine).rounded(.up))
+        }
+        let images: CGFloat = (m.attachments ?? []).isEmpty ? 0 : 140
+        let h = m.role == .user
+            ? thread.density + 2 * Space.m + max(1, lines) * body * 1.3 + images
+            : thread.density + 76 + lines * body * 1.55 + images
+        let out = pixel(h)
+        guesses[id] = (width, out)
+        return out
+    }
+
+    private func pixel(_ v: CGFloat) -> CGFloat {
+        let s = max(traitCollection.displayScale, 1)
+        return (v * s).rounded(.up) / s
+    }
+
+    // MARK: Layout hooks
+
+    private func beforeLayout() {
+        guard loaded else { return }
+        if cv.bounds.width != lastWidth, widthAnchor == nil {
+            adjusting = true
+            widthAnchor = isFollowing ? nil : anchor()   // taken from the old frames, before prepare()
+        }
+        flush()
+    }
+
+    private func afterLayout() {
+        guard loaded else { return }
+        if cv.bounds.width != lastWidth {
+            lastWidth = cv.bounds.width
+            thread.columnWidth = max(0, lastWidth - 2 * Space.xl)
+            if let a = widthAnchor { restore(a) }
+            widthAnchor = nil
+            adjusting = false
+        }
+        flush()
+        keepPinned()
+    }
+
+    /// While following, the end is held after every pass: a reply growing, a row measured, the
+    /// keyboard, a rotation. Otherwise the view is only kept inside the thread, never past its end.
+    private func keepPinned() {
+        if gliding, CACurrentMediaTime() - glideStarted > 0.6 { gliding = false }
+        guard loaded, !gliding, !cv.isTracking, !cv.isDecelerating else { return }
+        let target = bottomOffset
+        if isFollowing {
+            if abs(cv.contentOffset.y - target) > 0.5 { setOffset(target) }
+        } else if cv.contentOffset.y > target + 0.5 {
+            // The thread got shorter under you (a message deleted, the keyboard gone).
+            setOffset(target)
+        }
+    }
+
+    var bottomOffset: CGFloat {
+        guard cv != nil else { return 0 }
+        return max(-insets.top, layout.height + insets.bottom - cv.bounds.height)
+    }
+
+    private func setOffset(_ y: CGFloat, animated: Bool = false) {
+        applyingOffset = true
+        if animated {
+            cv.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+        } else {
+            cv.contentOffset = CGPoint(x: 0, y: y)   // the plain setter: a fling in progress carries on
+        }
+        applyingOffset = false
+    }
+
+    private func relayout(keeping a: Anchor?) {
+        adjusting = true
+        UIView.performWithoutAnimation {
+            layout.invalidateLayout()
+            cv.layoutIfNeeded()
+            if let a { restore(a) }
+            cv.layoutIfNeeded()
+        }
+        adjusting = false
+        updatePill()
+    }
+
+    // MARK: Anchors
+
+    private struct Anchor {
+        let id: String
+        let screenY: CGFloat
+    }
+
+    /// The row being read (the first whose bottom is below the bar) and where it stands on screen.
+    private func anchor(among keep: Set<String>? = nil) -> Anchor? {
+        let top = cv.contentOffset.y + insets.top
+        for ip in cv.indexPathsForVisibleItems.sorted() {
+            guard let f = layout.frame(at: ip.item), f.maxY > top,
+                  let id = dataSource.itemIdentifier(for: ip), keep?.contains(id) ?? true else { continue }
+            return Anchor(id: id, screenY: f.minY - cv.contentOffset.y)
+        }
+        return nil
+    }
+
+    private func restore(_ a: Anchor) {
+        guard let i = layout.index(of: a.id), let f = layout.frame(at: i) else { return }
+        setOffset(min(max(-insets.top, f.minY - a.screenY), bottomOffset))
+    }
+
+    // MARK: Insets and keyboard
+
+    private func setInsets(_ new: UIEdgeInsets, animation: Animation?) {
+        haveInsets = true
+        let change = { [self] in
+            insets = new
+            cv.contentInset = new
+            cv.verticalScrollIndicatorInsets = new
+            guard loaded, !cv.isTracking else { return }
+            if isFollowing {
+                // A glide under way lands, and the end is settled when it does.
+                if !gliding { setOffset(bottomOffset) }
+            } else if cv.contentOffset.y > bottomOffset + 0.5 {
+                setOffset(bottomOffset)
+            } else if cv.contentOffset.y < -new.top - 0.5 {
+                setOffset(-new.top)
+            }
+        }
+        let now = CACurrentMediaTime()
+        if loaded, let animation {
+            UIView.animate(animation, changes: change)
+        } else if loaded, let k = keyboard, k.until > now {
+            // The keyboard is moving and SwiftUI didn't say how: move with it.
+            UIView.animate(withDuration: k.until - now, delay: 0,
+                           options: [k.curve, .beginFromCurrentState, .allowUserInteraction], animations: change)
+        } else {
+            change()
+        }
+        if !loaded { loadIfReady() }
+        updatePill()
+    }
+
+    @objc private func keyboardWillChange(_ note: Notification) {
+        let info = note.userInfo ?? [:]
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? 7
+        keyboard = (CACurrentMediaTime() + duration, UIView.AnimationOptions(rawValue: UInt(curve) << 16))
+    }
+
+    @objc private func keyboardSwipe(_ pan: DownSwipeRecognizer) { KeyboardSwipe.handle(pan) }
+    @objc private func keyboardTap(_ tap: TapAwayRecognizer) { KeyboardTap.handle(tap) }
+
+    // MARK: Scrolling
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if let id = dataSource.itemIdentifier(for: indexPath) { shownAt[id] = CACurrentMediaTime() }
+    }
+
+    func scrollViewDidScroll(_ sv: UIScrollView) {
+        let y = sv.contentOffset.y
+        if !applyingOffset, sv.isTracking || sv.isDecelerating, abs(y - lastY) > 0.5 { movedDown = y > lastY }
+        lastY = y
+        if loaded, isFollowing, !applyingOffset, !adjusting, !gliding, y < bottomOffset - 1 {
+            // Moved off the end by something other than this controller: a selection handle
+            // dragged past the top, the status bar tapped, VoiceOver. The reader has the thread.
+            isFollowing = false
+        }
+        updatePill()
+    }
+
+    func scrollViewWillBeginDragging(_ sv: UIScrollView) {
+        // Taking hold of the thread stops following outright: a reply still being written never
+        // pulls the page out from under you.
+        isFollowing = false
+        gliding = false
+        movedDown = false
+    }
+
+    func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { settled() }
+    }
+
+    func scrollViewDidEndDecelerating(_ sv: UIScrollView) { settled() }
+
+    func scrollViewDidEndScrollingAnimation(_ sv: UIScrollView) {
+        guard gliding else { return }
+        gliding = false
+        keepPinned()
+    }
+
+    /// Following picks up again only if you scrolled down to the very end and let go there.
+    private func settled() {
+        if !isFollowing, movedDown, bottomOffset - cv.contentOffset.y <= 32 {
+            isFollowing = true
+            keepPinned()
+        }
+        updatePill()
+    }
+
+    private func updatePill() {
+        guard isViewLoaded, cv != nil else { return }
+        let show = loaded && !isFollowing && !ids.isEmpty && bottomOffset - cv.contentOffset.y > 48
+        guard show != pillWanted else { return }
+        pillWanted = show
+        // Handed over after whatever SwiftUI is in the middle of: the chat screen reads it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.thread.showsPill != self.pillWanted else { return }
+            self.thread.showsPill = self.pillWanted
+        }
+    }
+}

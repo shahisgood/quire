@@ -23,6 +23,7 @@ Requires **iOS 26**. Built on GitHub's macOS runners, so you don't need a Mac.
 - The screen stays on while a reply is being written, so a long one isn't cut off by the phone locking; it sleeps as usual the moment none is.
 - Quire opens on a fresh chat after you close it. Reopen within 30 seconds of leaving a chat and you're back in it. Switching away and back never moves you, and if iOS ends Quire in the background to free memory, you come back exactly where you were.
 - Swipe down or tap anywhere on a chat to put the keyboard away.
+- Long chats open at their last line at once and scroll smoothly all the way up and back, with nothing to load or tap for more: only the messages on screen are built, each placed under the one before it, so none is ever drawn over another.
 - A greeting on every new chat that follows the time of day, always on one clean line.
 - Chats are named from their opening exchange (Settings → Models → Name new chats), and a chat that missed its name (offline, a failed first reply) gets one when you next open it.
 - Home Screen quick actions: press and hold the icon for New chat, Incognito chat, or one of your two most recent chats.
@@ -109,7 +110,8 @@ Quire/
               ChatSession (one thread and its stream engine), memory extraction, backups
   Markdown/   block parser, native renderer, code highlighter
   Design/     palette, type, motion tokens, shared components
-  Views/      every screen and sheet
+  Views/      every screen and sheet; Thread/ is the chat's thread (a UIKit collection
+              view of SwiftUI messages, with its own layout)
 ```
 
 ## Fonts

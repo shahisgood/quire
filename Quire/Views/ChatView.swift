@@ -26,19 +26,10 @@ struct ChatView: View {
     /// The home screen (☰ in the bar) rather than a chat pushed over a project's page (Back).
     @Environment(\.atHome) private var atHome
     @Environment(MenuDrawer.self) private var menu
+    @Environment(\.colorScheme) private var colorScheme
 
-    @State private var position = ScrollPosition(edge: .bottom)
-    /// Following the bottom: new text moves the view only while this is on.
-    @State private var pinned = true
-    @State private var nearBottom = true
-    @State private var tailVisible = true
-    @State private var userScrolling = false
-    @State private var tracker = ScrollTracker()
-    /// The first message of the thread's tail, laid out in full. Fixed once the chat opens, so the
-    /// tail never slides under you as messages arrive; everything before it is built as you
-    /// scroll up to it.
-    @State private var windowStartId: String? = nil
-    @State private var flashId: String? = nil
+    /// The thread's side of things: where it stands, what its rows read, the pill.
+    @State private var thread: ThreadContext
 
     @State private var showSettings = false
     @State private var showModels = false
@@ -58,20 +49,13 @@ struct ChatView: View {
     /// Quire's own windows over the chat: attach, the model, the context.
     @State private var panels = ChatPanels()
 
-    /// Roughly how much text the thread's tail holds. The tail is laid out in full (not lazily), so
-    /// a long chat opens at its real bottom and a reply streaming into it never moves what you're
-    /// reading. Everything older is there too, all of it, but built only as you scroll up to it, so
-    /// opening a long chat costs what opening a short one does.
-    private static let tailChars = 20_000
-
-    private var windowStart: Int {
-        if let id = windowStartId, let i = session.path.firstIndex(of: id) { return i }
-        return budgetStart(before: session.path.count)
+    init(session: ChatSession) {
+        self.session = session
+        _thread = State(initialValue: ThreadContext(session: session))
     }
 
-    private var tail: ArraySlice<String> { session.path[windowStart...] }
-    private var history: ArraySlice<String> { session.path[..<windowStart] }
     private var density: CGFloat { app.settings.ui.density == "compact" ? Space.xl : Space.xxxl }
+    private var readingSize: DynamicTypeSize { ReadingSize(scale: app.settings.ui.fontScale).apply(to: typeSize) }
 
     var body: some View {
         Group {
@@ -81,16 +65,17 @@ struct ChatView: View {
                 EmptyChatView(session: session, openSettings: { showSettings = true })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.qBase)
+                    // A swipe down or a tap over the chat (not the message box) puts the keyboard
+                    // away. The thread puts the same recognizers on its own UIKit view.
+                    .gesture(KeyboardSwipe())
+                    .gesture(KeyboardTap())
                     .transition(.opacity)
             } else {
-                thread
+                threadView
                     .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : Motion.standard, value: session.path.isEmpty)
-        // A swipe down or a tap over the chat (not the message box) puts the keyboard away.
-        .gesture(KeyboardSwipe())
-        .gesture(KeyboardTap())
         // Sources and links open in Safari inside Quire.
         .opensLinksInApp()
         // Outside the keyboard's tap and swipe, so working a window never puts the keyboard away.
@@ -146,89 +131,36 @@ struct ChatView: View {
         } message: { _ in
             Text("Everything after it goes too, in every version of the conversation from here (other replies you regenerated, edits). This can't be undone.")
         }
-        .onAppear(perform: fixWindow)
-        .onChange(of: session.path.first) { fixWindow() }
+        // A search hit picked while the chat is open (one there as it opens, the thread takes).
+        .onChange(of: session.highlightId) { _, hit in
+            if let hit { thread.controller?.showHit(hit) }
+        }
     }
 
     // MARK: Thread
 
-    private var thread: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: density) {
-                if !history.isEmpty {
-                    // The older part of a long chat, each message built as it scrolls near.
-                    LazyVStack(alignment: .leading, spacing: density) {
-                        ForEach(Array(history), id: \.self) { id in row(id) }
-                    }
-                }
-                ForEach(Array(tail), id: \.self) { id in row(id) }
+    /// One UIKit collection view whose rows are the SwiftUI messages (`ChatThread`). It runs under
+    /// the bar and the message box, and is told how far they reach, so it can scroll under both and
+    /// keep its end just above the box.
+    private var threadView: some View {
+        ZStack(alignment: .bottom) {
+            GeometryReader { proxy in
+                ChatThread(thread: thread,
+                           path: session.path,
+                           actions: actions,
+                           insets: UIEdgeInsets(top: proxy.safeAreaInsets.top, left: 0,
+                                                bottom: proxy.safeAreaInsets.bottom, right: 0),
+                           style: ThreadStyle(ui: app.settings.ui, typeSize: readingSize),
+                           colorScheme: colorScheme,
+                           density: density,
+                           reduceMotion: reduceMotion)
             }
-            .padding(.horizontal, Space.xl)
-            .padding(.top, Space.l)
-            .padding(.bottom, Space.l)
-            .environment(\.dynamicTypeSize, ReadingSize(scale: app.settings.ui.fontScale).apply(to: typeSize))
-            .animation(reduceMotion ? nil : Motion.standard, value: session.path)
+            .ignoresSafeArea(.all, edges: .vertical)
 
-            Color.clear
-                .frame(height: 1)
-                .onScrollVisibilityChange(threshold: 0.01) { tailVisible = $0 }
-                .accessibilityHidden(true)
-        }
-        .scrollPosition($position)
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        // While following, growth keeps the bottom in place, so new text rises into view. Once you
-        // have hold of the thread, growth happens below you and the text you're reading stays put.
-        .defaultScrollAnchor(pinned ? .bottom : .top, for: .sizeChanges)
-        .scrollDismissesKeyboard(.interactively)
-        .background(Color.qBase)
-        .onScrollGeometryChange(for: Bool.self) { geo in
-            geo.contentSize.height - geo.visibleRect.maxY <= 32
-        } action: { _, near in
-            nearBottom = near
-        }
-        // Which way your finger last moved the thread, kept out of view state (no redraw per frame).
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y
-        } action: { old, new in
-            if userScrolling, abs(new - old) > 0.5 { tracker.movedDown = new > old }
-        }
-        .onScrollPhaseChange { old, new in
-            userScrolling = Self.isUserPhase(new)
-            // Dragging the thread stops following outright: a reply still streaming never pulls the
-            // page out from under you. A touch that doesn't drag changes nothing.
-            if new == .interacting { pinned = false }
-            // Following picks up again only if you scrolled down to the very end and let go there.
-            if Self.isUserPhase(old), new == .idle, !pinned, nearBottom, tracker.movedDown {
-                pinned = true
-            }
-        }
-        // Watched by a view of its own, so the thread itself isn't redrawn for every word.
-        .background { StreamFollower(session: session, follow: followIfPinned) }
-        .onChange(of: session.path.count) { old, new in
-            if new > old {
-                pinned = true
-                withAnimation(reduceMotion ? nil : Motion.standard) { position.scrollTo(edge: .bottom) }
-            }
-        }
-        .onAppear(perform: jumpToHighlight)
-        .overlay(alignment: .bottom) {
             ZStack { jumpPill }
-                .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: showsJumpPill)
+                .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: thread.showsPill)
         }
-    }
-
-    /// One message. Skipped on a redraw of the thread unless it changed itself (see
-    /// `MessageView`'s equality), so scrolling and streaming don't redraw every message.
-    @ViewBuilder
-    private func row(_ id: String) -> some View {
-        if let m = session.messages[id] {
-            MessageView(session: session, message: m, highlighted: flashId == id, actions: actions)
-                .equatable()
-                .id(id)
-                .transition(reduceMotion ? AnyTransition.opacity
-                            : m.role == .user ? AnyTransition.sent
-                            : AnyTransition.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
-        }
+        .background(Color.qBase)
     }
 
     // MARK: Pieces
@@ -237,14 +169,8 @@ struct ChatView: View {
         ComposerView(session: session,
                      openModels: { showModels = true },
                      openSettings: { showSettings = true },
-                     onFocus: {
-                         if pinned && !session.path.isEmpty {
-                             Task {
-                                 try? await Task.sleep(for: .milliseconds(300))
-                                 withAnimation(Motion.quick) { position.scrollTo(edge: .bottom) }
-                             }
-                         }
-                     },
+                     // The thread holds its end as the keyboard comes up, if it's following.
+                     onFocus: {},
                      panels: panels)
     }
 
@@ -278,24 +204,11 @@ struct ChatView: View {
         )
     }
 
-    /// Never while the end of the thread is in view, whatever the follow state says.
-    private var showsJumpPill: Bool { !pinned && !nearBottom && !tailVisible && !session.path.isEmpty }
-
-    private func followIfPinned() {
-        guard pinned, !userScrolling else { return }
-        position.scrollTo(edge: .bottom)
-    }
-
-    private static func isUserPhase(_ phase: ScrollPhase) -> Bool {
-        phase == .tracking || phase == .interacting || phase == .decelerating
-    }
-
     @ViewBuilder
     private var jumpPill: some View {
-        if showsJumpPill {
+        if thread.showsPill {
             Button {
-                pinned = true
-                withAnimation(reduceMotion ? nil : Motion.standard) { position.scrollTo(edge: .bottom) }
+                thread.controller?.jumpToEnd(animated: !reduceMotion)
                 Haptics.tap()
             } label: {
                 HStack(spacing: Space.s) {
@@ -381,28 +294,6 @@ struct ChatView: View {
 
     // MARK: Behaviour
 
-    /// Where a tail of about `tailChars` of text ending at `end` begins: at least four messages,
-    /// at most thirty.
-    private func budgetStart(before end: Int) -> Int {
-        let path = session.path
-        var i = min(end, path.count)
-        var chars = 0
-        var n = 0
-        while i > 0 {
-            chars += session.messages[path[i - 1]]?.content.utf8.count ?? 0
-            n += 1
-            i -= 1
-            if (n >= 4 && chars > Self.tailChars) || n >= 30 { break }
-        }
-        return i
-    }
-
-    private func fixWindow() {
-        guard windowStartId == nil || !session.path.contains(windowStartId ?? "") else { return }
-        let start = budgetStart(before: session.path.count)
-        windowStartId = start < session.path.count ? session.path[start] : nil
-    }
-
     /// Once the select sheet has closed, so the message box can take the keyboard.
     private func takeQuote() {
         guard let q = pendingQuote else { return }
@@ -426,44 +317,6 @@ struct ChatView: View {
             app.toasts.show("Couldn't make the file to share", symbol: "exclamationmark.triangle")
         }
     }
-
-    private func jumpToHighlight() {
-        guard let h = session.highlightId else { return }
-        session.highlightId = nil
-        // A match in a version of the conversation that isn't the one showing (you edited the
-        // message since, or took another reply): that version is brought up first.
-        session.reveal(h)
-        guard let idx = session.path.firstIndex(of: h) else { return }
-        // Into the tail, which is laid out in full, so the scroll lands exactly on it.
-        if idx < windowStart { windowStartId = session.path[max(0, idx - 2)] }
-        pinned = false
-        Task {
-            try? await Task.sleep(for: .milliseconds(200))
-            withAnimation(reduceMotion ? nil : Motion.standard) { position.scrollTo(id: h, anchor: .center) }
-            withAnimation(Motion.quick) { flashId = h }
-            try? await Task.sleep(for: .seconds(1.8))
-            withAnimation(Motion.standard) { flashId = nil }
-        }
-    }
-}
-
-/// Follows a reply as it's written. Its own view, so only it (not the thread) reads the words as
-/// they come.
-private struct StreamFollower: View {
-    let session: ChatSession
-    let follow: () -> Void
-
-    var body: some View {
-        Color.clear
-            .onChange(of: session.streamContent) { follow() }
-            .onChange(of: session.streamReasoning) { follow() }
-            .accessibilityHidden(true)
-    }
-}
-
-/// Scroll bookkeeping that changes every frame and mustn't redraw the view when it does.
-private final class ScrollTracker {
-    var movedDown = false
 }
 
 // MARK: - Top bar
@@ -651,19 +504,6 @@ private struct EmptyChatView: View {
         }
         .buttonStyle(.pressable)
         .accessibilityHint("Opens chat settings")
-    }
-}
-
-extension AnyTransition {
-    /// Your message, sent: it rises out of the message box and grows from its trailing corner,
-    /// where the send button is, so it reads as the thing you just let go of. Quick, since you'll
-    /// see it every time you send.
-    static var sent: AnyTransition {
-        .asymmetric(insertion: .opacity
-                        .combined(with: .offset(y: 24))
-                        .combined(with: .scale(scale: 0.94, anchor: .bottomTrailing))
-                        .animation(.smooth(duration: 0.24)),
-                    removal: .opacity)
     }
 }
 

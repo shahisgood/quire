@@ -48,6 +48,9 @@ final class ChatSession {
     /// Reasoning traces opened or closed by hand, so a reply built again (scrolled away and back)
     /// shows its trace as it was left, at the height it was measured at.
     @ObservationIgnored var reasoningOpen: [String: Bool] = [:]
+    /// Each message's measured height in the thread, so a chat opened again is laid out from what
+    /// it measured rather than from guesses.
+    @ObservationIgnored let rowHeights = RowHeights()
 
     init(app: AppModel, chat: Chat, persisted: Bool) {
         self.app = app
