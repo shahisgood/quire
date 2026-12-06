@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The collection view, with a hook either side of its layout pass: heights the rows reported are
 /// taken just before it, and the end of the thread is held just after it.
@@ -12,6 +13,25 @@ final class ThreadCollectionView: UICollectionView {
         super.layoutSubviews()
         afterLayout()
     }
+}
+
+/// Says when the last finger comes off the thread, whatever it did there. It never recognizes,
+/// and never delays, cancels or stands in the way of anything else.
+final class LiftRecognizer: UIGestureRecognizer {
+    var onLift: () -> Void = {}
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
+
+    private func lifted(_ event: UIEvent) {
+        let left = (event.touches(for: self) ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
+        guard left.isEmpty else { return }
+        onLift()
+        state = .failed
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 }
 
 /// A message's cell. It clips to its frame, and measures its row when the row is first shown.
@@ -88,6 +108,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private var glideTarget: CGFloat? = nil
     /// The last drag was let go at the end, past it, or close enough to land on it.
     private var releasedAtEnd = false
+    /// Where the end was when it was let go.
+    private var endAtRelease: CGFloat = 0
     private var movedDown = false
     private var lastY: CGFloat = 0
     private var lastWidth: CGFloat = 0
@@ -156,6 +178,12 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         let tap = KeyboardTap.makeRecognizer()
         tap.addTarget(self, action: #selector(keyboardTap(_:)))
         cv.addGestureRecognizer(tap)
+        let lift = LiftRecognizer()
+        lift.cancelsTouchesInView = false
+        lift.delaysTouchesBegan = false
+        lift.delaysTouchesEnded = false
+        lift.onLift = { [weak self] in self?.lifted() }
+        cv.addGestureRecognizer(lift)
 
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)),
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
@@ -535,10 +563,12 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
                 held = nil
             } else {
                 restore(h.anchor)
-                // Once the row has reported its height at this width, the share has done its work
-                // (the re-wrap): from then on it's held by its distance into the row, so a reply
-                // still being written grows below the bar without moving the view.
-                if h.anchor.fraction != nil, let e = heights.entries[h.anchor.id], e.reported,
+                // The reply still being written: once it has reported its height at this width, the
+                // share has done its work (the re-wrap), and from then on it's held by its distance
+                // into the row, so what's written below the bar doesn't move the view. Any other
+                // row keeps its share (a table in it can settle in two steps).
+                if h.anchor.fraction != nil, h.anchor.id == session.streamingId,
+                   let e = heights.entries[h.anchor.id], e.reported,
                    abs(e.width - layout.width) < 0.5,
                    let i = layout.index(of: h.anchor.id), let f = layout.frame(at: i) {
                     let top = cv.contentOffset.y + insets.top
@@ -636,6 +666,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         given = new
         let inset = UIEdgeInsets(top: new.top + over, left: 0, bottom: new.bottom, right: 0)
         let change = { [self] in
+            let was = cv.contentOffset.y
             insets = inset
             cv.contentInset = inset
             cv.verticalScrollIndicatorInsets = inset
@@ -645,9 +676,14 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
                 if !gliding { setOffset(bottomOffset) }
                 return
             }
-            // The bar grew or shrank (a rotation): the same line stays at its edge, so what you're
-            // reading is still under it when the width changes after.
-            if barGrew != 0 { setOffset(cv.contentOffset.y - barGrew) }
+            if barGrew != 0 {
+                // The bar grew or shrank (a rotation): the same line stays at its edge, so what
+                // you're reading is still under it when the width changes after. The end isn't
+                // judged until then: the screen's height is still the old one.
+                setOffset(was - barGrew)
+                if cv.contentOffset.y < -inset.top - 0.5 { setOffset(-inset.top) }
+                return
+            }
             if cv.contentOffset.y > bottomOffset + 0.5 {
                 setOffset(bottomOffset)
             } else if cv.contentOffset.y < -inset.top - 0.5 {
@@ -730,13 +766,26 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         // target, the end itself for a release past it), not by which way the last frame moved.
         // A line written while it springs back or slows down can't undo it.
         releasedAtEnd = targetContentOffset.pointee.y >= end - 0.5
+        endAtRelease = end
     }
 
     func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { settled() }
     }
 
-    func scrollViewDidEndDecelerating(_ sv: UIScrollView) { settled() }
+    func scrollViewDidEndDecelerating(_ sv: UIScrollView) {
+        // A finger that stops a fling isn't letting go: the view stays where it was caught.
+        settled(caught: sv.isTracking)
+    }
+
+    /// A finger came off the thread. While one rests on it nothing is pinned (a long press picks
+    /// the words under it); whatever was written meanwhile is caught up now, in a short animation.
+    private func lifted() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isFollowing, !self.gliding, !self.cv.isDragging, !self.cv.isDecelerating else { return }
+            self.easeToEnd()
+        }
+    }
 
     func scrollViewDidEndScrollingAnimation(_ sv: UIScrollView) {
         // Only the glide under way ends it: one it replaced may say it ended too.
@@ -748,15 +797,25 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     }
 
     func scrollViewShouldScrollToTop(_ sv: UIScrollView) -> Bool {
-        // The status bar tapped: what you were reading is let go of, so the scroll isn't undone.
+        // The status bar tapped: the reader has the thread. Nothing held, followed or gliding
+        // undoes the scroll to the top.
         held = nil
+        releasedAtEnd = false
+        // (A thread that already fits isn't going anywhere, and goes on following.)
+        if cv.contentOffset.y > -insets.top + 0.5 {
+            isFollowing = false
+            gliding = false
+            glideTarget = nil
+        }
         return true
     }
 
     /// Following picks up again only if you scrolled down to the end and let go there.
-    private func settled() {
+    private func settled(caught: Bool = false) {
         let gap = bottomOffset - cv.contentOffset.y
-        if !isFollowing, releasedAtEnd || (movedDown && gap <= 32) {
+        // Let go at the end counts once the scroll got there: a fling stopped halfway doesn't.
+        let arrived = releasedAtEnd && cv.contentOffset.y >= endAtRelease - 32
+        if !isFollowing, !caught, arrived || (movedDown && gap <= 32) {
             isFollowing = true
             // What's left (a few points short, or what was written while it slowed) is covered
             // in a short animation, never in one step after the scroll stopped.
