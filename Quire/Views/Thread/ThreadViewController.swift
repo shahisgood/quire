@@ -110,6 +110,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private var releasedAtEnd = false
     /// Where the end was when it was let go.
     private var endAtRelease: CGFloat = 0
+    /// A fling was caught by a finger at the end: following picks up when the finger lifts.
+    private var caughtAtEnd = false
     private var movedDown = false
     private var lastY: CGFloat = 0
     private var lastWidth: CGFloat = 0
@@ -277,9 +279,13 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private func easeToEnd() {
         guard loaded, isFollowing else { return }
         let target = bottomOffset
-        guard abs(target - cv.contentOffset.y) > 0.5 else { return }
+        let distance = abs(target - cv.contentOffset.y)
+        guard distance > 0.5 else { return }
         if reduceMotion {
             setOffset(target)
+        } else if distance > over / 2 {
+            // Further than the band above the screen safely covers: UIKit's own scroll instead.
+            glide(to: target)
         } else {
             UIView.animate(withDuration: 0.25, delay: 0,
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) { [self] in
@@ -753,6 +759,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         glideTarget = nil
         movedDown = false
         releasedAtEnd = false
+        caughtAtEnd = false
         held = nil
     }
 
@@ -780,9 +787,18 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     /// A finger came off the thread. While one rests on it nothing is pinned (a long press picks
     /// the words under it); whatever was written meanwhile is caught up now, in a short animation.
+    /// Looked at once any glide under way is over (a touch may have stopped it short), so the view
+    /// is taken the rest of the way from wherever it stands.
     private func lifted() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isFollowing, !self.gliding, !self.cv.isDragging, !self.cv.isDecelerating else { return }
+        let wait = max(0, glideUntil - CACurrentMediaTime())
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self else { return }
+            let caught = self.caughtAtEnd
+            self.caughtAtEnd = false
+            guard !self.gliding, !self.cv.isDragging, !self.cv.isDecelerating else { return }
+            if caught, !self.isFollowing, self.bottomOffset - self.cv.contentOffset.y <= 32 {
+                self.isFollowing = true
+            }
             self.easeToEnd()
         }
     }
@@ -801,6 +817,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         // undoes the scroll to the top.
         held = nil
         releasedAtEnd = false
+        movedDown = false
+        caughtAtEnd = false
         // (A thread that already fits isn't going anywhere, and goes on following.)
         if cv.contentOffset.y > -insets.top + 0.5 {
             isFollowing = false
@@ -815,11 +833,17 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         let gap = bottomOffset - cv.contentOffset.y
         // Let go at the end counts once the scroll got there: a fling stopped halfway doesn't.
         let arrived = releasedAtEnd && cv.contentOffset.y >= endAtRelease - 32
-        if !isFollowing, !caught, arrived || (movedDown && gap <= 32) {
-            isFollowing = true
-            // What's left (a few points short, or what was written while it slowed) is covered
-            // in a short animation, never in one step after the scroll stopped.
-            easeToEnd()
+        if !isFollowing, arrived || (movedDown && gap <= 32) {
+            if caught {
+                // Caught by a finger at the end: it follows once the finger lifts (lifted()),
+                // not under it.
+                caughtAtEnd = true
+            } else {
+                isFollowing = true
+                // What's left (a few points short, or what was written while it slowed) is
+                // covered in a short animation, never in one step after the scroll stopped.
+                easeToEnd()
+            }
         }
         releasedAtEnd = false
         updatePill()
