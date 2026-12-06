@@ -77,9 +77,17 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private var applyingOffset = false
     /// Rows are being put back under the reader (a width, style or branch change).
     private var adjusting = false
-    /// An animated move to the end is under way (cleared when it ends, or after 0.6 s at most).
-    private var gliding = false { didSet { if gliding { glideStarted = CACurrentMediaTime() } } }
-    private var glideStarted: CFTimeInterval = 0
+    /// An animated move to the end is under way: cleared when it ends, and over 0.6 s after it
+    /// began whatever UIKit says, so a glide stopped without word never holds anything up for longer.
+    private var gliding: Bool {
+        get { CACurrentMediaTime() < glideUntil }
+        set { glideUntil = newValue ? CACurrentMediaTime() + 0.6 : 0 }
+    }
+    private var glideUntil: CFTimeInterval = 0
+    /// Where the glide under way is headed: only its own end ends it (one it replaced may say so too).
+    private var glideTarget: CGFloat? = nil
+    /// The last drag was let go at the end, past it, or close enough to land on it.
+    private var releasedAtEnd = false
     private var movedDown = false
     private var lastY: CGFloat = 0
     private var lastWidth: CGFloat = 0
@@ -225,8 +233,31 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             keepPinned()
             return
         }
+        glide(to: target)
+    }
+
+    /// UIKit's own animated scroll, which lays rows out every frame (it can go further than the
+    /// band above the screen). The end isn't held while it runs.
+    private func glide(to y: CGFloat) {
         gliding = true
-        setOffset(target, animated: true)
+        glideTarget = y
+        setOffset(y, animated: true)
+    }
+
+    /// Following, and short of the end by what came while the view was moving: the rest is covered
+    /// in a short animation of the offset, never one step. The end keeps being held under it.
+    private func easeToEnd() {
+        guard loaded, isFollowing else { return }
+        let target = bottomOffset
+        guard abs(target - cv.contentOffset.y) > 0.5 else { return }
+        if reduceMotion {
+            setOffset(target)
+        } else {
+            UIView.animate(withDuration: 0.25, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) { [self] in
+                setOffset(target)
+            }
+        }
     }
 
     // MARK: Opening
@@ -504,6 +535,15 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
                 held = nil
             } else {
                 restore(h.anchor)
+                // Once the row has reported its height at this width, the share has done its work
+                // (the re-wrap): from then on it's held by its distance into the row, so a reply
+                // still being written grows below the bar without moving the view.
+                if h.anchor.fraction != nil, let e = heights.entries[h.anchor.id], e.reported,
+                   abs(e.width - layout.width) < 0.5,
+                   let i = layout.index(of: h.anchor.id), let f = layout.frame(at: i) {
+                    let top = cv.contentOffset.y + insets.top
+                    held = (Anchor(id: h.anchor.id, gap: f.minY - top, fraction: nil), h.until)
+                }
             }
         }
         keepPinned()
@@ -515,7 +555,6 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// While following, the end is held after every pass: a reply growing, a row measured, the
     /// keyboard, a rotation. Otherwise the view is only kept inside the thread, never past its end.
     private func keepPinned() {
-        if gliding, CACurrentMediaTime() - glideStarted > 0.6 { gliding = false }
         guard loaded, !gliding, !cv.isTracking, !cv.isDecelerating else { return }
         let target = bottomOffset
         if isFollowing {
@@ -593,6 +632,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     private func setInsets(_ new: UIEdgeInsets, animation: Animation?) {
         haveInsets = true
+        let barGrew = new.top - given.top
         given = new
         let inset = UIEdgeInsets(top: new.top + over, left: 0, bottom: new.bottom, right: 0)
         let change = { [self] in
@@ -603,7 +643,12 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             if isFollowing {
                 // A glide under way is sent on to the new end below, rather than landing short.
                 if !gliding { setOffset(bottomOffset) }
-            } else if cv.contentOffset.y > bottomOffset + 0.5 {
+                return
+            }
+            // The bar grew or shrank (a rotation): the same line stays at its edge, so what you're
+            // reading is still under it when the width changes after.
+            if barGrew != 0 { setOffset(cv.contentOffset.y - barGrew) }
+            if cv.contentOffset.y > bottomOffset + 0.5 {
                 setOffset(bottomOffset)
             } else if cv.contentOffset.y < -inset.top - 0.5 {
                 setOffset(-inset.top)
@@ -622,8 +667,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         if loaded, isFollowing, gliding, !cv.isTracking, abs(bottomOffset - cv.contentOffset.y) > 0.5 {
             // The glide goes on to the new end (the box opened, the keyboard came) instead of
             // landing where the end was and jumping the rest.
-            gliding = true   // its 0.6 s guard starts again
-            setOffset(bottomOffset, animated: true)
+            glide(to: bottomOffset)
         }
         if !loaded { loadIfReady() }
         updatePill()
@@ -670,7 +714,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         // pulls the page out from under you.
         isFollowing = false
         gliding = false
+        glideTarget = nil
         movedDown = false
+        releasedAtEnd = false
         held = nil
     }
 
@@ -680,6 +726,10 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         let end = bottomOffset
         let target = targetContentOffset.pointee.y
         if velocity.y > 0, target < end, end - target <= 32 { targetContentOffset.pointee.y = end }
+        // Let go at the end: judged here, by where the scroll will come to rest (UIKit's own
+        // target, the end itself for a release past it), not by which way the last frame moved.
+        // A line written while it springs back or slows down can't undo it.
+        releasedAtEnd = targetContentOffset.pointee.y >= end - 0.5
     }
 
     func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
@@ -689,26 +739,30 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     func scrollViewDidEndDecelerating(_ sv: UIScrollView) { settled() }
 
     func scrollViewDidEndScrollingAnimation(_ sv: UIScrollView) {
-        guard gliding else { return }
+        // Only the glide under way ends it: one it replaced may say it ended too.
+        guard gliding, let t = glideTarget, abs(sv.contentOffset.y - t) <= 1 else { return }
         gliding = false
-        keepPinned()
+        glideTarget = nil
+        // Anything written while it moved is covered in a short animation, not one step.
+        easeToEnd()
     }
 
-    /// Following picks up again only if you scrolled down to the very end and let go there.
+    func scrollViewShouldScrollToTop(_ sv: UIScrollView) -> Bool {
+        // The status bar tapped: what you were reading is let go of, so the scroll isn't undone.
+        held = nil
+        return true
+    }
+
+    /// Following picks up again only if you scrolled down to the end and let go there.
     private func settled() {
         let gap = bottomOffset - cv.contentOffset.y
-        if !isFollowing, movedDown, gap <= 32 {
+        if !isFollowing, releasedAtEnd || (movedDown && gap <= 32) {
             isFollowing = true
-            // What's left is covered in a short glide, never in one step after the scroll stopped.
-            if gap > 0.5 {
-                if reduceMotion {
-                    setOffset(bottomOffset)
-                } else {
-                    gliding = true   // cleared as the glide ends, which then holds the end
-                    setOffset(bottomOffset, animated: true)
-                }
-            }
+            // What's left (a few points short, or what was written while it slowed) is covered
+            // in a short animation, never in one step after the scroll stopped.
+            easeToEnd()
         }
+        releasedAtEnd = false
         updatePill()
     }
 
