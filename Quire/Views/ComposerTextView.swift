@@ -113,8 +113,7 @@ struct ComposerTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: ComposerUITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? (tv.bounds.width > 0 ? tv.bounds.width : 300)
         guard width.isFinite, width > 0 else { return nil }
-        let line = (tv.font ?? .preferredFont(forTextStyle: .body)).lineHeight
-        let fitted = ceil(tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let (height, fitted, line) = Self.fit(tv, width: width, maxLines: maxLines)
         let limit = ceil(line * CGFloat(maxLines))
         let scrolls = fitted > limit + 0.5
         if tv.isScrollEnabled != scrolls {
@@ -132,7 +131,16 @@ struct ComposerTextView: UIViewRepresentable {
             let report = onLines
             DispatchQueue.main.async { report(lines) }
         }
-        return CGSize(width: width, height: min(max(fitted, ceil(line)), limit))
+        return CGSize(width: width, height: height)
+    }
+
+    /// The height the text asks for at this width: a line at least, `maxLines` at most. Also what
+    /// it runs to unclamped, and the height of a line.
+    static func fit(_ tv: UITextView, width: CGFloat, maxLines: Int) -> (height: CGFloat, fitted: CGFloat, line: CGFloat) {
+        let line = (tv.font ?? .preferredFont(forTextStyle: .body)).lineHeight
+        let fitted = ceil(tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let limit = ceil(line * CGFloat(maxLines))
+        return (min(max(fitted, ceil(line)), limit), fitted, line)
     }
 
     /// Body text that follows Dynamic Type, in the system face or a bundled one.
@@ -152,7 +160,21 @@ struct ComposerTextView: UIViewRepresentable {
         init(_ parent: ComposerTextView) { self.parent = parent }
 
         func textViewDidChange(_ tv: UITextView) {
-            parent.text = tv.text
+            // A line gained or lost as you type: the box grows or shrinks in a short animation,
+            // and the chat above moves with it (the same animation reaches the thread's insets),
+            // rather than both jumping a line in one frame. Not from an empty box (the prompt
+            // would fade out over what was pasted) and not with Reduce Motion.
+            // Judged against the height it has on screen now, at the width it has now.
+            let size = tv.bounds.size
+            var resizes = false
+            if !parent.text.isEmpty, size.width > 0, size.height > 0, !UIAccessibility.isReduceMotionEnabled {
+                resizes = abs(ComposerTextView.fit(tv, width: size.width, maxLines: parent.maxLines).height - size.height) >= 0.5
+            }
+            if resizes {
+                withAnimation(Motion.quick) { parent.text = tv.text }
+            } else {
+                parent.text = tv.text
+            }
             // The caret is brought into view after the new line has been laid out (and after the
             // box has grown, or started to scroll), not before, when where it will be isn't known.
             if let tv = tv as? ComposerUITextView {
