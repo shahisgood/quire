@@ -429,6 +429,7 @@ struct SelectableTextView: UIViewRepresentable {
             v.font = UIFont.preferredFont(forTextStyle: .body)
         }
         v.textColor = UIColor(Color.qInk)
+        v.tintColor = UIColor(Color.qAccent)
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {

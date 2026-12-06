@@ -465,6 +465,8 @@ final class ChatSession {
         // The failed attempt's cost stays counted: that money was spent.
         m.content = ""
         m.reasoning = nil
+        m.attachments = nil
+        m.citations = nil
         m.error = nil
         m.usage = nil
         // The failed attempt's id too, or its figures would be fetched and set against this one.
@@ -472,6 +474,8 @@ final class ChatSession {
         m.status = .streaming
         messages[assistantId] = m
         path = computePath(to: assistantId)
+        chat.activeLeafId = assistantId
+        saveChat()
         saveMessages()
         startGeneration(assistantId: assistantId, modelId: m.modelId ?? chat.modelId)
     }
@@ -496,14 +500,18 @@ final class ChatSession {
     /// Delete a message and everything under it. If the shown branch was inside, fall back to the
     /// nearest surviving sibling or parent.
     func delete(_ id: String) {
-        guard let m = messages[id], streamingId != id else { return }
+        guard !generating, let m = messages[id], streamingId != id else { return }
         var doomed: Set<String> = []
         var stack = [id]
         while let cur = stack.popLast() {
             guard doomed.insert(cur).inserted else { continue }
             stack += children(of: cur).map(\.id)
         }
-        for d in doomed { messages[d] = nil }
+        for d in doomed {
+            messages[d] = nil
+            rowHeights.entries[d] = nil
+            reasoningOpen[d] = nil
+        }
         siblings = nil
         var leaf = chat.activeLeafId
         if let l = leaf, doomed.contains(l) { leaf = nil }
@@ -897,11 +905,11 @@ final class ChatSession {
         if status == .complete && !deleted { app.replyFinished(chatId: chat.id, title: chat.title, preview: chat.lastPreview ?? "") }
 
         if status == .complete {
-            Haptics.soft()
-            if UIAccessibility.isVoiceOverRunning {
+            if !deleted && isOnScreen { Haptics.soft() }
+            if !deleted && UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .announcement, argument: "Reply finished")
             }
-        } else if finalError != nil {
+        } else if finalError != nil, !deleted, isOnScreen {
             Haptics.warning()
         }
 

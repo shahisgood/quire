@@ -126,7 +126,10 @@ struct PanelLayer<Content: View>: View {
                               progress: progress,
                               seed: seed(for: shown, in: geo.frame(in: .global), lead: span.lead),
                               onClose: panels.close,
-                              onReady: { withAnimation(opening) { progress = 1 } }) {
+                              onReady: {
+                                  guard panels.open == shown else { return }
+                                  withAnimation(opening) { progress = 1 }
+                              }) {
                         content(shown)
                     }
                     .padding(shown.fromTop ? .trailing : .leading, span.lead)

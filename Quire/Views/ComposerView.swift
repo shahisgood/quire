@@ -715,8 +715,11 @@ private struct Arrival: ViewModifier {
 /// rotation by a probe view.
 enum HomeIndicator {
     static var inset: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .filter { !($0 is ToastWindow) }
+        let window = windows.first(where: \.isKeyWindow) ?? windows.first
         return window?.safeAreaInsets.bottom ?? 0
     }
 

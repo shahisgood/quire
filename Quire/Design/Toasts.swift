@@ -22,7 +22,7 @@ final class ToastWindow: UIWindow {
         let window = ToastWindow(windowScene: scene)
         window.windowLevel = .normal + 1
         window.backgroundColor = .clear
-        let host = UIHostingController(rootView: AnyView(ToastHost(window: window).environment(app)))
+        let host = UIHostingController(rootView: AnyView(ToastHost(onFrame: { [weak window] in window?.hitFrame = $0 }).environment(app)))
         host.view.backgroundColor = .clear
         window.rootViewController = host
         window.isHidden = false
@@ -39,7 +39,7 @@ final class ToastWindow: UIWindow {
 /// window is above everything Quire shows (sheets and the full-screen picture viewer included),
 /// the page that stands in for an incognito chat in the app switcher.
 private struct ToastHost: View {
-    let window: ToastWindow
+    let onFrame: (CGRect) -> Void
     @Environment(AppModel.self) private var app
     /// Quire isn't the app in use right now (the switcher is up, or it's on its way out).
     @State private var away = false
@@ -50,7 +50,7 @@ private struct ToastHost: View {
                 IncognitoCover()
                     .transition(.opacity)
             }
-            ToastOverlay(center: app.toasts) { window.hitFrame = $0 }
+            ToastOverlay(center: app.toasts, onFrame: onFrame)
         }
         .environment(\.displayFace, app.settings.ui.titleFace)
         .tint(Color.qTint)
@@ -158,6 +158,7 @@ private struct ToastCard: View {
         .onTapGesture {
             if toast.tapRunsAction { center.runAction() } else { center.dismiss() }
         }
+        .onDisappear { center.release() }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { center.dismiss() }
     }

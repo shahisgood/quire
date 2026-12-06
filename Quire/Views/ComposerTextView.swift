@@ -52,6 +52,7 @@ struct ComposerTextView: UIViewRepresentable {
         tv.verticalScrollIndicatorInsets = UIEdgeInsets(top: indicatorTop, left: 0, bottom: 0, right: 0)
         tv.textContainer.lineFragmentPadding = 0
         tv.isScrollEnabled = false
+        tv.scrollsToTop = false
         tv.alwaysBounceVertical = false
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -92,11 +93,20 @@ struct ComposerTextView: UIViewRepresentable {
             tv.setNeedsLayout()
         }
         // Focus changes go through the run loop: taking or giving up the keyboard calls back into
-        // the binding, which mustn't happen in the middle of a view update.
+        // the binding, which mustn't happen in the middle of a view update. Re-check the current
+        // desired state when the block runs so a quick toggle never applies a stale change.
+        let coordinator = context.coordinator
         if focused, !tv.isFirstResponder {
-            DispatchQueue.main.async { if tv.window != nil { tv.becomeFirstResponder() } }
+            DispatchQueue.main.async { [weak tv, weak coordinator] in
+                guard let tv, let coordinator, coordinator.parent.focused, !coordinator.parent.paused,
+                      tv.window != nil, !tv.isFirstResponder else { return }
+                tv.becomeFirstResponder()
+            }
         } else if !focused, tv.isFirstResponder {
-            DispatchQueue.main.async { tv.resignFirstResponder() }
+            DispatchQueue.main.async { [weak tv, weak coordinator] in
+                guard let tv, let coordinator, !coordinator.parent.focused, tv.isFirstResponder else { return }
+                tv.resignFirstResponder()
+            }
         }
     }
 

@@ -2,16 +2,14 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// The collection view, with a hook either side of its layout pass: heights the rows reported are
-/// taken just before it, and the end of the thread is held just after it.
+/// The collection view, with a wrapper around its layout pass: heights the rows reported are taken
+/// just before it, the end of the thread is held just after it, and any offset callback UIKit fires
+/// mid-pass is recognized as internal layout rather than an external scroll.
 final class ThreadCollectionView: UICollectionView {
-    var beforeLayout: () -> Void = {}
-    var afterLayout: () -> Void = {}
+    var performLayout: (() -> Void) -> Void = { $0() }
 
     override func layoutSubviews() {
-        beforeLayout()
-        super.layoutSubviews()
-        afterLayout()
+        performLayout { super.layoutSubviews() }
     }
 }
 
@@ -79,6 +77,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     private var ids: [String] = []
     private var loaded = false
+    /// When the thread first loaded, so initial bar/composer inset settling never animates on open.
+    private var loadedAt: CFTimeInterval = 0
     /// How far the collection view reaches above the screen, out of sight. Rows there stay built:
     /// when the keyboard moves the thread up (an animated change of offset, which UIKit lays out
     /// only for where it ends), the rows leaving at the top are still there to be drawn on the way.
@@ -97,6 +97,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private var applyingOffset = false
     /// Rows are being put back under the reader (a width, style or branch change).
     private var adjusting = false
+    /// Re-entrant guard for internal UIKit layout, inset and frame passes: any `scrollViewDidScroll`
+    /// UIKit fires during one is internal and must never turn off following.
+    private var internalLayoutDepth = 0
+    /// A width change is under way between `widthWillChange()` and `afterLayout()`.
+    private var rotatingWidth = false
     /// An animated move to the end is under way: cleared when it ends, and over 0.6 s after it
     /// began whatever UIKit says, so a glide stopped without word never holds anything up for longer.
     private var gliding: Bool {
@@ -137,6 +142,12 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    private func withoutUnfollowing<T>(_ body: () -> T) -> T {
+        internalLayoutDepth += 1
+        defer { internalLayoutDepth -= 1 }
+        return body()
+    }
+
     override func loadView() {
         let root = UIView()
         root.backgroundColor = .clear
@@ -154,8 +165,14 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         cv.allowsSelection = false
         cv.alwaysBounceVertical = true
         cv.delegate = self
-        cv.beforeLayout = { [weak self] in self?.beforeLayout() }
-        cv.afterLayout = { [weak self] in self?.afterLayout() }
+        cv.performLayout = { [weak self] superLayout in
+            guard let self else { superLayout(); return }
+            self.withoutUnfollowing {
+                self.beforeLayout()
+                superLayout()
+                self.afterLayout()
+            }
+        }
 
         let rows = UICollectionView.CellRegistration<MessageCell, String> { [weak self] cell, _, id in
             guard let self else { return }
@@ -197,7 +214,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         super.viewDidLayoutSubviews()
         // As wide and as low as the screen, and `over` taller, above it.
         let frame = CGRect(x: 0, y: -over, width: view.bounds.width, height: view.bounds.height + over)
-        if cv.frame != frame { cv.frame = frame }
+        if cv.frame != frame {
+            withoutUnfollowing { cv.frame = frame }
+        }
         if !loaded { loadIfReady() }
     }
 
@@ -297,8 +316,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     // MARK: Opening
 
     private func loadIfReady() {
-        guard !loaded, haveInsets, style != nil, thread.actions != nil, cv.bounds.width > 0 else { return }
+        guard !loaded, haveInsets, style != nil, thread.actions != nil, cv.bounds.width > 0, screenHeight > 0 else { return }
         loaded = true
+        loadedAt = CACurrentMediaTime()
         adjusting = true
         defer { adjusting = false }
         // A search hit: its version of the conversation is brought up first, and the thread opens
@@ -333,11 +353,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// is asked for again until the thread's height holds. All before anything is drawn.
     private func settleAtEnd() {
         UIView.performWithoutAnimation {
-            for _ in 0..<4 {
+            for _ in 0..<6 {
                 let before = layout.height
                 setOffset(bottomOffset)
                 cv.layoutIfNeeded()
-                if abs(layout.height - before) < 0.5, abs(cv.contentOffset.y - bottomOffset) < 0.5 { break }
+                if abs(layout.height - before) < 0.5, abs(cv.contentOffset.y - bottomOffset) < 0.5, pending.isEmpty { break }
             }
         }
     }
@@ -509,6 +529,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             let s = owedShift
             owedShift = 0
             setOffset(cv.contentOffset.y + s)
+        } else if changed, isFollowing, !gliding, !cv.isTracking, !cv.isDecelerating {
+            // Following: advance to the new end before UIKit lays cells out, so there is never an
+            // extra frame where a newly measured row sits behind the composer bar.
+            let target = bottomOffset
+            if abs(cv.contentOffset.y - target) > 0.5 { setOffset(target) }
         }
     }
 
@@ -520,14 +545,16 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         let traits = UITraitCollection(preferredContentSizeCategory: TextMetrics.category(thread.typeSize))
         let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
         let perLine = max(12, (width - 2 * Space.xl) / (body * 0.52))
+        let paragraphs = m.content.utf8.split(separator: UInt8(ascii: "\n"))
         var lines: CGFloat = 0
-        for p in m.content.utf8.split(separator: UInt8(ascii: "\n")) {
+        for p in paragraphs {
             lines += max(1, (CGFloat(p.count) / perLine).rounded(.up))
         }
+        let gaps: CGFloat = paragraphs.count > 1 ? CGFloat(paragraphs.count - 1) * Space.m : 0
         let images: CGFloat = (m.attachments ?? []).isEmpty ? 0 : 140
         let h = m.role == .user
-            ? thread.density + 2 * Space.m + max(1, lines) * body * 1.3 + images
-            : thread.density + 76 + lines * body * 1.55 + images
+            ? thread.density + 2 * Space.m + max(1, lines) * body * 1.3 + gaps * 0.5 + images
+            : thread.density + 76 + lines * body * 1.55 + gaps + images
         let out = pixel(h)
         guesses[id] = (width, out)
         return out
@@ -543,8 +570,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// The width is about to change (asked by the layout, before anything is laid out at the new
     /// one): what you're reading is noted from the frames at the old width.
     func widthWillChange() {
-        guard loaded, widthAnchor == nil else { return }
-        adjusting = true
+        guard loaded, !rotatingWidth else { return }
+        rotatingWidth = true
         widthAnchor = isFollowing ? nil : anchor()
     }
 
@@ -561,7 +588,10 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             thread.columnWidth = max(0, lastWidth - 2 * Space.xl)
             if let a = widthAnchor { hold(a) }
             widthAnchor = nil
-            adjusting = false
+            rotatingWidth = false
+        } else if rotatingWidth {
+            widthAnchor = nil
+            rotatingWidth = false
         }
         flush()
         if let h = held {
@@ -607,13 +637,14 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     }
 
     private func setOffset(_ y: CGFloat, animated: Bool = false) {
+        let wasApplying = applyingOffset
         applyingOffset = true
+        defer { applyingOffset = wasApplying }
         if animated {
             cv.setContentOffset(CGPoint(x: 0, y: y), animated: true)
         } else {
             cv.contentOffset = CGPoint(x: 0, y: y)   // the plain setter: a fling in progress carries on
         }
-        applyingOffset = false
     }
 
     private func relayout(keeping a: Anchor?) {
@@ -667,39 +698,46 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     // MARK: Insets and keyboard
 
     private func setInsets(_ new: UIEdgeInsets, animation: Animation?) {
+        let wasZero = !haveInsets || given == .zero
         haveInsets = true
         let barGrew = new.top - given.top
         given = new
         let inset = UIEdgeInsets(top: new.top + over, left: 0, bottom: new.bottom, right: 0)
         let change = { [self] in
-            let was = cv.contentOffset.y
-            insets = inset
-            cv.contentInset = inset
-            cv.verticalScrollIndicatorInsets = inset
-            guard loaded, !cv.isTracking else { return }
-            if isFollowing {
-                // A glide under way is sent on to the new end below, rather than landing short.
-                if !gliding { setOffset(bottomOffset) }
-                return
-            }
-            if abs(barGrew) >= 0.5 {
-                // The bar grew or shrank (a rotation): the same line stays at its edge, so what
-                // you're reading is still under it when the width changes after. The end isn't
-                // judged until then: the screen's height is still the old one.
-                setOffset(was - barGrew)
-                if cv.contentOffset.y < -inset.top - 0.5 { setOffset(-inset.top) }
-                return
-            }
-            if cv.contentOffset.y > bottomOffset + 0.5 {
-                setOffset(bottomOffset)
-            } else if cv.contentOffset.y < -inset.top - 0.5 {
-                setOffset(-inset.top)
+            withoutUnfollowing {
+                let was = cv.contentOffset.y
+                insets = inset
+                cv.contentInset = inset
+                cv.verticalScrollIndicatorInsets = inset
+                guard loaded, !cv.isTracking else { return }
+                if isFollowing {
+                    // A glide under way is sent on to the new end below, rather than landing short.
+                    if !gliding { setOffset(bottomOffset) }
+                    return
+                }
+                if abs(barGrew) >= 0.5 {
+                    // The bar grew or shrank (a rotation): the same line stays at its edge, so what
+                    // you're reading is still under it when the width changes after. The end isn't
+                    // judged until then: the screen's height is still the old one.
+                    setOffset(was - barGrew)
+                    if cv.contentOffset.y < -inset.top - 0.5 { setOffset(-inset.top) }
+                    return
+                }
+                if cv.contentOffset.y > bottomOffset + 0.5 {
+                    setOffset(bottomOffset)
+                } else if cv.contentOffset.y < -inset.top - 0.5 {
+                    setOffset(-inset.top)
+                }
             }
         }
         let now = CACurrentMediaTime()
-        if loaded, let animation {
+        let keyboardMoving = (keyboard?.until ?? 0) > now
+        // Initial inset settlement right after opening (when SwiftUI may still carry the chat's
+        // arrival or drawer transaction animation) must land in place without sliding.
+        let settlingOpen = wasZero || (!keyboardMoving && now - loadedAt < 0.12)
+        if loaded, !settlingOpen, let animation {
             UIView.animate(animation, changes: change)
-        } else if loaded, let k = keyboard, k.until > now {
+        } else if loaded, !wasZero, let k = keyboard, k.until > now {
             // The keyboard is moving and SwiftUI didn't say how: move with it.
             UIView.animate(withDuration: k.until - now, delay: 0,
                            options: [k.curve, .beginFromCurrentState, .allowUserInteraction], animations: change)
@@ -737,15 +775,18 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     }
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
+        let prevY = lastY
         let y = sv.contentOffset.y
-        if !applyingOffset, sv.isTracking || sv.isDecelerating, abs(y - lastY) > 0.5 {
+        if !applyingOffset, sv.isTracking || sv.isDecelerating, abs(y - prevY) > 0.5 {
             // Springing back from past the end moves up, but you did arrive at the end.
-            movedDown = y > lastY || lastY > bottomOffset + 0.5
+            movedDown = y > prevY || prevY > bottomOffset + 0.5
         }
         lastY = y
-        if loaded, isFollowing, !applyingOffset, !adjusting, !gliding, y < bottomOffset - 1 {
-            // Moved off the end by something other than this controller: a selection handle
-            // dragged past the top, the status bar tapped, VoiceOver. The reader has the thread.
+        // Only unfollow on an external scroll that actually moved upward off the end (a selection
+        // handle dragged past the top, the status bar tapped, VoiceOver) — never when internal
+        // layout, insets or a newly measured row moved the end down under a stationary offset.
+        if loaded, isFollowing, !applyingOffset, !adjusting, internalLayoutDepth == 0, !gliding,
+           y < prevY - 0.01, y < bottomOffset - 1 {
             isFollowing = false
         }
         updatePill()

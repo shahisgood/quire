@@ -174,6 +174,8 @@ struct WritingTextView: UIViewRepresentable {
 
     func updateUIView(_ tv: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
+        tv.onPasteImage = onPasteImage
+        tv.accessibilityHint = hint
         if context.coordinator.face != face || context.coordinator.theme != theme {
             context.coordinator.face = face
             context.coordinator.theme = theme
@@ -183,10 +185,17 @@ struct WritingTextView: UIViewRepresentable {
             tv.text = text
             style(tv)
         }
+        let coordinator = context.coordinator
         if focused, !tv.isFirstResponder {
-            DispatchQueue.main.async { if tv.window != nil { tv.becomeFirstResponder() } }
+            DispatchQueue.main.async { [weak tv, weak coordinator] in
+                guard let tv, let coordinator, coordinator.parent.focused, tv.window != nil, !tv.isFirstResponder else { return }
+                tv.becomeFirstResponder()
+            }
         } else if !focused, tv.isFirstResponder {
-            DispatchQueue.main.async { tv.resignFirstResponder() }
+            DispatchQueue.main.async { [weak tv, weak coordinator] in
+                guard let tv, let coordinator, !coordinator.parent.focused, tv.isFirstResponder else { return }
+                tv.resignFirstResponder()
+            }
         }
     }
 

@@ -306,7 +306,7 @@ final class GalleryPagerView: UIView, UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let stride = bounds.width + gap
-        guard stride > gap else { return }
+        guard stride > gap, !pages.isEmpty else { return }
         let i = min(max(0, Int((scrollView.contentOffset.x / stride).rounded())), pages.count - 1)
         if jumping {
             loadAround(i)

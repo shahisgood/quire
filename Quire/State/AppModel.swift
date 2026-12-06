@@ -215,7 +215,10 @@ final class AppModel {
     func openChat(_ id: String, highlight: String? = nil) {
         // Not one that's gone (deleted, or incognito and cleared), say from an old notification.
         guard chat(id) != nil || sessions[id] != nil else { return }
-        if let highlight { session(for: id)?.highlightId = highlight }
+        // Loaded before it's shown, so a cold chat opened from the menu or search arrives drawn on
+        // the first frame rather than flashing blank and mounting mid-transition.
+        let s = session(for: id)
+        if let highlight { s?.highlightId = highlight }
         home = .chat(id)
         path = []
         menuOpen = false
@@ -834,17 +837,29 @@ final class AppModel {
         defaults.set(chatOnScreen, forKey: Left.chat)
     }
 
+    @ObservationIgnored private var flushBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
     func didEnterBackground() {
         greetingSeed = UUID().uuidString
         noteLeaving()
         for s in sessions.values { s.flushDraft() }
         persistSettings()
         let store = self.store
-        let task = UIApplication.shared.beginBackgroundTask(withName: "quire.flush", expirationHandler: nil)
-        Task {
-            await store.flush()
-            UIApplication.shared.endBackgroundTask(task)
+        endFlushBackgroundTask()
+        flushBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "quire.flush") { [weak self] in
+            self?.endFlushBackgroundTask()
         }
+        Task { [weak self] in
+            await store.flush()
+            self?.endFlushBackgroundTask()
+        }
+    }
+
+    private func endFlushBackgroundTask() {
+        guard flushBackgroundTask != .invalid else { return }
+        let id = flushBackgroundTask
+        flushBackgroundTask = .invalid
+        UIApplication.shared.endBackgroundTask(id)
     }
 }
 

@@ -635,7 +635,6 @@ struct SiblingSwitcher: View {
         if info.count > 1 {
             HStack(spacing: Space.xxs) {
                 Button {
-                    Haptics.selection()
                     withAnimation(Motion.quick) { session.switchBranch(messageId, by: -1) }
                 } label: {
                     Image(systemName: "chevron.left").frame(width: 28, height: 28).contentShape(.rect)
@@ -646,7 +645,6 @@ struct SiblingSwitcher: View {
                     .font(.caption.monospacedDigit())
                     .contentTransition(.numericText())
                 Button {
-                    Haptics.selection()
                     withAnimation(Motion.quick) { session.switchBranch(messageId, by: 1) }
                 } label: {
                     Image(systemName: "chevron.right").frame(width: 28, height: 28).contentShape(.rect)
