@@ -13,19 +13,32 @@ final class ThreadCollectionView: UICollectionView {
     }
 }
 
-/// Says when the last finger comes off the thread, whatever it did there. It never recognizes,
-/// and never delays, cancels or stands in the way of anything else.
+/// Says whether a finger is on the thread, and when the last one comes off, whatever it did
+/// there (a drag, a selection handle, the scroll bar). It never recognizes, and never delays,
+/// cancels or stands in the way of anything else.
 final class LiftRecognizer: UIGestureRecognizer {
     var onLift: () -> Void = {}
+    /// A finger is down on the thread (or on anything in it).
+    private(set) var touching = false
 
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        touching = true
+    }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
 
     private func lifted(_ event: UIEvent) {
         let left = (event.touches(for: self) ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
         guard left.isEmpty else { return }
+        touching = false
         onLift()
         state = .failed
+    }
+
+    override func reset() {
+        super.reset()
+        touching = false
     }
 
     override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
@@ -73,6 +86,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     private let layout = ThreadLayout()
     private var cv: ThreadCollectionView!
+    /// Sees every finger on the thread: only a reader stops the thread following the end.
+    private var lift: LiftRecognizer!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
 
     private var ids: [String] = []
@@ -198,6 +213,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         tap.addTarget(self, action: #selector(keyboardTap(_:)))
         cv.addGestureRecognizer(tap)
         let lift = LiftRecognizer()
+        self.lift = lift
         lift.cancelsTouchesInView = false
         lift.delaysTouchesBegan = false
         lift.delaysTouchesEnded = false
@@ -782,14 +798,22 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             movedDown = y > prevY || prevY > bottomOffset + 0.5
         }
         lastY = y
-        // Only unfollow on an external scroll that actually moved upward off the end (a selection
-        // handle dragged past the top, the status bar tapped, VoiceOver) — never when internal
-        // layout, insets or a newly measured row moved the end down under a stationary offset.
-        if loaded, isFollowing, !applyingOffset, !adjusting, internalLayoutDepth == 0, !gliding,
-           y < prevY - 0.01, y < bottomOffset - 1 {
+        // Moved up off the end by the reader without a drag (a selection handle taken past the
+        // top, the scroll bar, VoiceOver): the reader has the thread. Anything else that moves it
+        // (a pass of the layout, the insets settling as a chat opens, whatever UIKit does on its
+        // own) is never taken for the reader: the end is put back after the next pass.
+        if loaded, isFollowing, readerHasThread, !applyingOffset, !adjusting, internalLayoutDepth == 0,
+           !gliding, y < prevY - 0.01, y < bottomOffset - 1 {
             isFollowing = false
         }
         updatePill()
+    }
+
+    /// A finger is on the thread, or the thread is being read by VoiceOver or Switch Control (which
+    /// move it without one). Nothing else stops it following the end.
+    private var readerHasThread: Bool {
+        lift.touching || cv.isTracking || cv.isDragging
+            || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
     }
 
     func scrollViewWillBeginDragging(_ sv: UIScrollView) {
