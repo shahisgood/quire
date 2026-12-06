@@ -704,7 +704,10 @@ private struct ReasoningView: View {
                     .foregroundStyle(Color.qInk2)
             } else {
                 Button {
-                    withAnimation(reduceMotion ? nil : Motion.standard) { userChoice = !isOpen }
+                    // In one step, not animated: the row's cell takes its new height in the same
+                    // frame, so the trace never slides against a cell that has already changed size.
+                    // Only the chevron turns.
+                    userChoice = !isOpen
                     session.reasoningOpen[messageId] = !isOpen
                     Haptics.selection()
                 } label: {
@@ -721,6 +724,7 @@ private struct ReasoningView: View {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.bold))
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .animation(reduceMotion ? nil : Motion.quick, value: isOpen)
                     }
                     .font(.footnote)
                     .foregroundStyle(thinking ? Color.qAccent : Color.qInk2)

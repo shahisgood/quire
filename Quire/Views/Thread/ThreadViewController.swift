@@ -474,6 +474,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         }
         flush()
         keepPinned()
+        // The end moves with a reply being written even when the view doesn't: the pill is asked
+        // again after every pass, not only when something scrolls.
+        updatePill()
     }
 
     /// While following, the end is held after every pass: a reply growing, a row measured, the
@@ -579,7 +582,12 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         keyboard = (CACurrentMediaTime() + duration, UIView.AnimationOptions(rawValue: UInt(curve) << 16))
     }
 
-    @objc private func keyboardSwipe(_ pan: DownSwipeRecognizer) { KeyboardSwipe.handle(pan) }
+    @objc private func keyboardSwipe(_ pan: DownSwipeRecognizer) {
+        // A passage selected in a reply holds the first responder (the keyboard went away when it
+        // took it): dragging its handle down, or scrolling back up, leaves it selected.
+        if let held = ReplyUITextView.holder, held.isFirstResponder { return }
+        KeyboardSwipe.handle(pan)
+    }
     @objc private func keyboardTap(_ tap: TapAwayRecognizer) { KeyboardTap.handle(tap) }
 
     // MARK: Scrolling
@@ -590,7 +598,10 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
         let y = sv.contentOffset.y
-        if !applyingOffset, sv.isTracking || sv.isDecelerating, abs(y - lastY) > 0.5 { movedDown = y > lastY }
+        if !applyingOffset, sv.isTracking || sv.isDecelerating, abs(y - lastY) > 0.5 {
+            // Springing back from past the end moves up, but you did arrive at the end.
+            movedDown = y > lastY || lastY > bottomOffset + 0.5
+        }
         lastY = y
         if loaded, isFollowing, !applyingOffset, !adjusting, !gliding, y < bottomOffset - 1 {
             // Moved off the end by something other than this controller: a selection handle
@@ -608,6 +619,14 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         movedDown = false
     }
 
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        // A fling down that would come to rest just short of the end lands on it instead.
+        let end = bottomOffset
+        let target = targetContentOffset.pointee.y
+        if velocity.y > 0, target < end, end - target <= 32 { targetContentOffset.pointee.y = end }
+    }
+
     func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { settled() }
     }
@@ -622,9 +641,18 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     /// Following picks up again only if you scrolled down to the very end and let go there.
     private func settled() {
-        if !isFollowing, movedDown, bottomOffset - cv.contentOffset.y <= 32 {
+        let gap = bottomOffset - cv.contentOffset.y
+        if !isFollowing, movedDown, gap <= 32 {
             isFollowing = true
-            keepPinned()
+            // What's left is covered in a short glide, never in one step after the scroll stopped.
+            if gap > 0.5 {
+                if reduceMotion {
+                    setOffset(bottomOffset)
+                } else {
+                    gliding = true   // cleared as the glide ends, which then holds the end
+                    setOffset(bottomOffset, animated: true)
+                }
+            }
         }
         updatePill()
     }

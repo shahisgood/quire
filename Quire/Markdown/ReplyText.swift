@@ -60,6 +60,7 @@ private struct ReplyBlock: View {
     let design: Face
     let ink: Double
     let quoted: Bool
+    @Environment(\.replyColumnWidth) private var column
 
     var body: some View {
         switch block {
@@ -70,6 +71,8 @@ private struct ReplyBlock: View {
                         ListMarker(ordered: ordered, number: start + n, checked: item.checked, design: design)
                         ReplyFlow(blocks: item.blocks, key: "\(key).\(n)", design: design, ink: ink,
                                   quoted: quoted, spacing: Space.s)
+                            // A table in a list item is first laid out at the item's width, not the reply's.
+                            .environment(\.replyColumnWidth, ListMarker.inner(column, ordered: ordered, checked: item.checked))
                     }
                 }
             }
@@ -77,6 +80,7 @@ private struct ReplyBlock: View {
             HStack(alignment: .top, spacing: Space.m) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.qAccent.opacity(0.5)).frame(width: 3)
                 ReplyFlow(blocks: inner, key: "\(key).q", design: design, ink: ink, quoted: true, spacing: Space.m)
+                    .environment(\.replyColumnWidth, max(0, column - 3 - Space.m))
             }
             .fixedSize(horizontal: false, vertical: true)
         default:
@@ -241,6 +245,16 @@ final class ReplyUITextView: UITextView {
         let tv = ReplyUITextView(frame: .zero, textContainer: container)
         tv.storage = storage
         return tv
+    }
+
+    /// The run of text that last took the first responder, to hold a selection: the thread's
+    /// swipe down leaves it alone.
+    static weak var holder: ReplyUITextView? = nil
+
+    override func becomeFirstResponder() -> Bool {
+        let done = super.becomeFirstResponder()
+        if done { Self.holder = self }
+        return done
     }
 
     override func resignFirstResponder() -> Bool {

@@ -21,10 +21,34 @@ final class ThreadContext {
     init(session: ChatSession) { self.session = session }
 }
 
-/// What row heights depend on besides the words. Any change forgets every measured height.
+/// What row heights depend on besides the words. Any change forgets every measured height, so
+/// only settings that can change a row's size are here: a colour, haptics or notifications
+/// leave the thread where it is.
 nonisolated struct ThreadStyle: Hashable {
-    var ui: UISettings
+    var fontScale: Double
+    var density: String
+    var readingFace: ReadingFace
+    var typeface: Typeface
+    var geistStyle: GeistStyle
+    /// Kept to be safe: at full strength the text may be set heavier, which can re-wrap it.
+    var textStrength: Double
+    var showReasoningByDefault: Bool
+    var showCosts: Bool
+    var siteIcons: Bool
     var typeSize: DynamicTypeSize
+
+    init(ui: UISettings, typeSize: DynamicTypeSize) {
+        fontScale = ui.fontScale
+        density = ui.density
+        readingFace = ui.readingFace
+        typeface = ui.typeface
+        geistStyle = ui.geistStyle
+        textStrength = ui.textStrength
+        showReasoningByDefault = ui.showReasoningByDefault
+        showCosts = ui.showCosts
+        siteIcons = ui.siteIcons
+        self.typeSize = typeSize
+    }
 }
 
 /// A chat's measured row heights, kept with its session, so a chat opened again (or a row scrolled

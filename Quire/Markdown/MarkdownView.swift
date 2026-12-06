@@ -88,6 +88,7 @@ private struct BlockView: View {
     let block: MDBlock
     let design: Face
     var caret = false
+    @Environment(\.replyColumnWidth) private var column
 
     var body: some View {
         switch block {
@@ -116,6 +117,7 @@ private struct BlockView: View {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.qAccent.opacity(0.5)).frame(width: 3)
                 MarkdownView(blocks: inner, design: design)
                     .foregroundStyle(Color.qInk2)
+                    .environment(\.replyColumnWidth, max(0, column - 3 - Space.m))
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -125,6 +127,7 @@ private struct BlockView: View {
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                         ListMarker(ordered: ordered, number: start + n, checked: item.checked, design: design)
                         MarkdownView(blocks: item.blocks, design: design, compact: true)
+                            .environment(\.replyColumnWidth, ListMarker.inner(column, ordered: ordered, checked: item.checked))
                     }
                 }
             }
@@ -153,6 +156,13 @@ struct ListMarker: View {
     let number: Int
     let checked: Bool?
     let design: Face
+
+    /// The width left for an item's own blocks beside its marker (a check box is about 20 wide),
+    /// so a table in it is first laid out at nearly its real width.
+    static func inner(_ column: CGFloat, ordered: Bool, checked: Bool?) -> CGFloat {
+        let marker: CGFloat = checked != nil ? 20 : (ordered ? 22 : 12)
+        return max(0, column - marker - Space.s)
+    }
 
     var body: some View {
         if let checked {
