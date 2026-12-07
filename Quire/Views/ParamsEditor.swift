@@ -402,11 +402,14 @@ struct ParamsEditor: View {
                         smallButton("Add model", symbol: "plus") { pickFallback = true }
                     }
                 }
-                SettingRow("Cache the conversation", detail: "Claude models",
-                           help: "Claude models only keep a conversation in their cache when asked. Turned on, each reply writes the chat so far to the cache, which costs 25% more than sending it plainly, and a reply within five minutes reads it back for a tenth of the price. A big saving in a back-and-forth; a small loss in a chat you answer now and then. Other models cache on their own.",
-                           overridden: isSet(\.promptCache), onInherit: overrideMode ? { target.promptCache = nil } : nil) {
-                    Toggle("Cache the conversation", isOn: Binding(get: { display.promptCache ?? false }, set: { target.promptCache = $0 }))
-                        .labelsHidden()
+                SettingRow("Cache the conversation", detail: "Claude models", help: cacheHelp,
+                           overridden: isSet(\.promptCache),
+                           onInherit: overrideMode ? { target.promptCache = nil; target.promptCacheLength = nil } : nil) {
+                    EmptyView()
+                } below: {
+                    ChoiceStrip(options: [(CacheChoice.off, "Off"), (CacheChoice.fiveMinutes, "5 min"), (CacheChoice.hour, "1 hour")],
+                                selection: Binding(get: { cacheChoice }, set: { setCache($0) }),
+                                label: "Cache the conversation")
                 }
                 SettingRow("Trim long chats to fit", help: "When the conversation exceeds the model's context, OpenRouter silently removes content from the middle. Turn on only if you'd rather lose context than get an error.",
                            overridden: isSet(\.transforms), onInherit: overrideMode ? { target.transforms = nil } : nil) {
@@ -454,6 +457,32 @@ struct ParamsEditor: View {
         }
     }
 
+    // MARK: Cache
+
+    private enum CacheChoice: Hashable { case off, fiveMinutes, hour }
+
+    private var cacheChoice: CacheChoice {
+        guard display.promptCache == true else { return .off }
+        return display.promptCacheLength == .hour ? .hour : .fiveMinutes
+    }
+
+    /// Both fields at once, so a chat's own choice never takes its length from somewhere else.
+    private func setCache(_ c: CacheChoice) {
+        switch c {
+        case .off: target.promptCache = false; target.promptCacheLength = nil
+        case .fiveMinutes: target.promptCache = true; target.promptCacheLength = .fiveMinutes
+        case .hour: target.promptCache = true; target.promptCacheLength = .hour
+        }
+    }
+
+    private var cacheHelp: String {
+        var s = "Claude models keep a conversation in their cache only when asked. Each reply then saves the chat so far, and the next reply reads it back for a small part of the usual price"
+        if let m = model, m.id.hasPrefix("anthropic/"), Pricing.parse(m.pricing.cacheRead) > 0, Pricing.parse(m.pricing.prompt) > 0 {
+            s += " (on this model, \(Pricing.perMillion(m.pricing.cacheRead)) a million tokens instead of \(Pricing.perMillion(m.pricing.prompt)))"
+        }
+        return s + ". 5 min: saving costs 25% more than sending the chat plainly, and pays off when you answer within five minutes. 1 hour: saving costs twice as much, and pays off when you take longer to answer but come back within the hour, from the third reply on. Each reply read from the cache keeps it for another full five minutes or hour. Other models cache on their own."
+    }
+
     private var routingSummary: String {
         var parts: [String] = []
         switch provider.sort {
@@ -464,6 +493,11 @@ struct ParamsEditor: View {
         }
         let fallbacks = display.fallbackModels?.count ?? 0
         if fallbacks > 0 { parts.append("\(fallbacks) fallback\(fallbacks == 1 ? "" : "s")") }
+        switch cacheChoice {
+        case .off: break
+        case .fiveMinutes: parts.append("Cached 5 min")
+        case .hour: parts.append("Cached 1 hour")
+        }
         return parts.joined(separator: " · ")
     }
 

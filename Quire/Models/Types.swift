@@ -306,6 +306,13 @@ nonisolated struct WebSearchSettings: Codable, Hashable, Sendable {
     }
 }
 
+/// How long a Claude model keeps a cached conversation. Saving it for an hour costs twice the usual
+/// input price, for five minutes 25% over it; reading it back is the same either way.
+nonisolated enum CacheLength: String, Codable, Hashable, Sendable {
+    case fiveMinutes = "5m"
+    case hour = "1h"
+}
+
 /// Every field is optional so the same type serves as both the global settings and a partial per-chat override.
 nonisolated struct GenerationSettings: Codable, Hashable, Sendable {
     var temperature: Double?
@@ -327,6 +334,9 @@ nonisolated struct GenerationSettings: Codable, Hashable, Sendable {
     var fallbackModels: [String]?
     /// iOS only: ask Claude models to cache the conversation between replies (see `RequestBuilder`).
     var promptCache: Bool?
+    /// With `promptCache` on, how long the cache lasts: five minutes (also when nil) or an hour.
+    /// Set and inherited together with `promptCache`, as one choice.
+    var promptCacheLength: CacheLength?
 
     init() {}
 
@@ -361,6 +371,7 @@ nonisolated struct GenerationSettings: Codable, Hashable, Sendable {
         transforms = c.lenient(.transforms, nil)
         fallbackModels = c.lenient(.fallbackModels, nil)
         promptCache = c.lenient(.promptCache, nil)
+        promptCacheLength = c.lenient(.promptCacheLength, nil)
     }
 
     /// Overlay: fields set in `override` win; everything else comes from `self`.
@@ -384,7 +395,10 @@ nonisolated struct GenerationSettings: Codable, Hashable, Sendable {
         if let v = o.webSearch { out.webSearch = v }
         if let v = o.transforms { out.transforms = v }
         if let v = o.fallbackModels { out.fallbackModels = v }
-        if let v = o.promptCache { out.promptCache = v }
+        if let v = o.promptCache {
+            out.promptCache = v
+            out.promptCacheLength = o.promptCacheLength
+        }
         return out
     }
 }

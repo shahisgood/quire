@@ -568,7 +568,9 @@ final class ChatSession {
         }
     }
 
-    private func requestMessages(upTo assistantId: String, continueMode: Bool) -> [JSONValue] {
+    /// `stableMemory`: the conversation is cached, so the memories sent with it are picked by how
+    /// the chat began rather than by the newest message (see below).
+    private func requestMessages(upTo assistantId: String, continueMode: Bool, stableMemory: Bool) -> [JSONValue] {
         var history: [Message] = []
         for id in path {
             if id == assistantId { break }
@@ -581,8 +583,13 @@ final class ChatSession {
         if !sp.isEmpty { system.append(sp) }
         if let pi = projectInstructions { system.append(pi) }
         if chat.memoryEnabled && app.settings.memory.enabled {
-            let lastUser = history.last(where: { $0.role == .user })?.content ?? ""
-            let plan = MemoryLogic.plan(app.memory, userText: lastUser, budget: app.settings.memory.maxInjectedChars)
+            // When they don't all fit, the memories that best match a message are sent. Matched to
+            // the newest message, the set can change with every reply, and it sits at the very
+            // start of the request: a cached conversation would then be saved again in full each
+            // time instead of read back. So while it's cached, they're matched to the chat's first
+            // message, which never changes.
+            let matchTo = stableMemory ? history.first(where: { $0.role == .user }) : history.last(where: { $0.role == .user })
+            let plan = MemoryLogic.plan(app.memory, userText: matchTo?.content ?? "", budget: app.settings.memory.maxInjectedChars)
             // In the order they were first noted, not by how well each matches this message: the
             // block then reads the same from one reply to the next while the same facts are in it,
             // so the start of the conversation stays the same and can be read from a cache.
@@ -672,7 +679,8 @@ final class ChatSession {
         let client = OpenRouterClient(apiKey: apiKey, baseURL: app.settings.proxyBaseUrl)
         let model = app.model(modelId)
         let settings = effectiveSettings
-        let msgs = requestMessages(upTo: assistantId, continueMode: continueMode)
+        let msgs = requestMessages(upTo: assistantId, continueMode: continueMode,
+                                   stableMemory: RequestBuilder.caches(modelId: modelId, settings: settings))
         // The chat's id keeps its turns on one provider, so what it has cached is used. Not for an
         // incognito chat, whose turns are better left unlinked.
         let body = RequestBuilder.body(modelId: modelId, model: model, settings: settings, messages: msgs,

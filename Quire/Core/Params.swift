@@ -84,6 +84,12 @@ nonisolated enum RequestBuilder {
         }
     }
 
+    /// Whether a request to this model asks for the conversation to be cached: a Claude model,
+    /// with Cache the conversation on.
+    static func caches(modelId: String, settings s: GenerationSettings) -> Bool {
+        s.promptCache == true && modelId.hasPrefix("anthropic/")
+    }
+
     /// The OpenRouter request body. Only parameters the model reports as supported are sent.
     /// `session` names the conversation (a chat's id) so OpenRouter keeps sending its turns to the
     /// same provider, where the start of it is likely still in that provider's cache: OpenAI,
@@ -94,11 +100,14 @@ nonisolated enum RequestBuilder {
         var body: [String: JSONValue] = ["model": .string(modelId), "messages": .array(messages), "usage": ["include": true]]
         if let session, !session.isEmpty { body["session_id"] = .string(String(session.prefix(256))) }
         // Claude models cache only when asked. Asked, each reply writes the conversation so far to
-        // the cache (25% over the usual input price) and the next reply within five minutes reads
-        // it back for a tenth. Worth it in a back-and-forth; not in a chat answered once an hour,
-        // so it's a choice (Routing → Cache the conversation), off unless turned on.
-        if s.promptCache == true, modelId.hasPrefix("anthropic/") {
-            body["cache_control"] = ["type": "ephemeral"]
+        // the cache and the next reply reads it back for a small part of the input price (the
+        // model's own cache price). For five minutes the write costs 25% over the usual price,
+        // for an hour twice it; a read starts the time again. So it's a choice (Routing → Cache
+        // the conversation: off, 5 minutes or 1 hour), off unless turned on.
+        if caches(modelId: modelId, settings: s) {
+            var cache: [String: JSONValue] = ["type": "ephemeral"]
+            if s.promptCacheLength == .hour { cache["ttl"] = "1h" }
+            body["cache_control"] = .object(cache)
         }
 
         func put(_ api: String, _ v: Double?) {
