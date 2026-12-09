@@ -176,7 +176,8 @@ nonisolated enum ORParse {
             isModerated: top["is_moderated"]?.boolValue ?? false,
             supportedParameters: strs(r["supported_parameters"]),
             tokenizer: arch["tokenizer"]?.stringValue,
-            topContextLength: top["context_length"]?.intValue
+            topContextLength: top["context_length"]?.intValue,
+            reasoningMandatory: r["reasoning"]?["mandatory"]?.boolValue
         )
     }
 }

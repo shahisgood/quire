@@ -214,10 +214,15 @@ struct ModelPanel: View {
             options.append((value: e.rawValue, label: Self.short(e)))
         }
         let selected: String
-        switch r?.mode {
-        case .effort?: selected = (r?.effort ?? .medium).rawValue
-        case .budget?: selected = "budget"
-        default: selected = "off"
+        if let level = style.alwaysOnLevel(r ?? ReasoningSettings()) {
+            // A model that always thinks shows the level it's sent (Off as its lowest).
+            selected = level.rawValue
+        } else {
+            switch r?.mode {
+            case .effort?: selected = (r?.effort ?? .medium).rawValue
+            case .budget?: selected = "budget"
+            default: selected = "off"
+            }
         }
         if selected == "budget" { options.append((value: "budget", label: "Budget")) }
         return VStack(alignment: .leading, spacing: Space.s) {

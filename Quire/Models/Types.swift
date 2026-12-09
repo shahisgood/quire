@@ -49,6 +49,9 @@ nonisolated struct Chat: Codable, Identifiable, Hashable, Sendable {
     /// The titles model has named this chat (or answered and had nothing better than its opening
     /// line), so it's never asked again.
     var titled: Bool?
+    /// While the chat is cached: the memories it was first sent with, by id. They're sent again as
+    /// they are, so a fact noted since doesn't change the start of every request (see `ChatSession`).
+    var cachedMemoryIds: [String]?
     /// Off the record: never written to this iPhone, never named, never reading or adding to memory,
     /// and gone once you leave it. Never read back from disk either, so nothing saved can claim it.
     var incognito: Bool? = nil
@@ -96,6 +99,7 @@ nonisolated struct Chat: Codable, Identifiable, Hashable, Sendable {
         titleAuto = c.lenient(.titleAuto, nil)
         unread = c.lenient(.unread, nil)
         titled = c.lenient(.titled, nil)
+        cachedMemoryIds = c.lenient(.cachedMemoryIds, nil)
     }
 }
 
@@ -623,6 +627,9 @@ nonisolated struct ORModel: Codable, Identifiable, Hashable, Sendable {
     var supportedParameters: [String]
     var tokenizer: String?
     var topContextLength: Int?
+    /// Whether OpenRouter says the model's thinking can't be turned off (a request that asks is
+    /// refused). Nil where it says nothing, and in a catalogue saved before 1.8.5.
+    var reasoningMandatory: Bool? = nil
 
     var provider: String { id.split(separator: "/", maxSplits: 1).first.map(String.init) ?? "" }
     var shortName: String {

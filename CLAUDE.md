@@ -1,0 +1,56 @@
+# Quire
+
+Quire is an iPhone chat client for OpenRouter, written in SwiftUI for iOS 26. Each person installs it on their own phone from an unsigned IPA. README.md says what the app does and how to install it; DECISIONS.md says why it works the way it does and lists what hasn't been checked. Read the DECISIONS.md section for any area before changing it.
+
+## Branches
+
+Work on the branch your task names. The owner also runs other agents on their own branches, so leave branches you weren't given alone. The Build IPA workflow runs only on a push to `main` or when started by hand from the Actions tab; work on any other branch isn't built until someone does one of those.
+
+## Building and checking
+
+- There is no local Xcode in a cloud session. The project is generated from `project.yml` by XcodeGen on GitHub Actions (`.github/workflows/build.yml`), and that build is the only compiler. Read your diff closely before pushing: a failed build costs a full run.
+- A new push to the same branch cancels a build that's still running.
+- When a build fails, the **Compiler errors** step lists the errors, and the **build-log** artifact holds the whole log. A finished build uploads **Quire-ipa**.
+- Read the whole build log, not only the result. Expected and harmless:
+  - the App Intents line "Metadata extraction skipped. No AppIntents.framework dependency found.";
+  - git's `hint:` lines;
+  - actool's `--warnings` flags;
+  - the upload step finding no `errors.txt` on a build that succeeded.
+  
+  Any other warning is something to fix.
+- There's no test target. The owner tests on the phone, so finish each change with a short list of what to try there.
+
+## Code
+
+- **Swift settings:** Swift 5 language mode, main actor by default. Value types are marked `nonisolated`.
+- **Saved data:** every saved type decodes each field with `c.lenient(...)` and a default. Files saved by older builds, and backups from the web app, must keep loading, and backups must round-trip in the web app's format. Add new fields the same way.
+- **Comments:** they say why, in plain full sentences, and so do README and DECISIONS. Match that voice, including the British spelling.
+- **Releases:**
+  - bump `MARKETING_VERSION` in `project.yml`;
+  - update README for anything a user would notice;
+  - update DECISIONS for any choice with a reason.
+- **Where things live:**
+  - The OpenRouter client is in `Quire/Core/OpenRouter.swift`.
+  - Request settings are in `Quire/Core/Params.swift`: `RequestBuilder`, and `ReasoningStyle`, the table of thinking controls per model family.
+  - Request assembly and streaming are in `Quire/State/ChatSession.swift`.
+  - The memory prompts are in `Quire/Core/Memory.swift`.
+  - The chat thread is in `Quire/Views/Thread`. The thread's DECISIONS entry ("Autoscroll follows new text…") explains its layout and its follow rule.
+
+## Models
+
+- Requests go through OpenRouter's chat API to many providers, and what a model accepts changes with each release.
+- Before adding or changing a request field, check the live catalogue at `https://openrouter.ai/api/v1/models`:
+  - `supported_parameters`;
+  - the per-model `reasoning` object, including whether thinking is `mandatory`.
+- Also check OpenRouter's migration guide for that model family, listed in `https://openrouter.ai/docs/llms.txt`.
+- Claude-specific handling is keyed on the `anthropic/` prefix.
+
+## Prompts the app sends
+
+The app writes a few prompts of its own: the memory block, the memory-extraction prompt, the title prompt, and the request that continues a Claude reply. Write them plainly:
+- Say what you want.
+- Keep a real constraint once, with its reason.
+- Leave out emphasis such as capitals or "MUST".
+- Leave out lists of things not to do.
+
+The extraction parser reads the operation names and JSON shape exactly as the prompt states them, so keep those unchanged.

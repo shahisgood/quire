@@ -363,6 +363,8 @@ final class ChatSession {
     /// when thinking is off or the model can't think.
     var thinkingLabel: String? {
         guard model?.supportsReasoning == true, let r = effectiveSettings.reasoning else { return nil }
+        // A model that always thinks is labelled with the level it's sent, Off included.
+        if let level = ReasoningStyle.detect(model).alwaysOnLevel(r) { return level.label }
         switch r.mode {
         case .off: return nil
         case .effort:
@@ -569,8 +571,9 @@ final class ChatSession {
     }
 
     /// `stableMemory`: the conversation is cached, so the memories sent with it are picked by how
-    /// the chat began rather than by the newest message (see below).
-    private func requestMessages(upTo assistantId: String, continueMode: Bool, stableMemory: Bool) -> [JSONValue] {
+    /// the chat began rather than by the newest message (see below). `prefill`: the model can carry
+    /// on from a request that ends with its own unfinished reply.
+    private func requestMessages(upTo assistantId: String, continueMode: Bool, stableMemory: Bool, prefill: Bool) -> [JSONValue] {
         var history: [Message] = []
         for id in path {
             if id == assistantId { break }
@@ -588,12 +591,26 @@ final class ChatSession {
             // start of the request: a cached conversation would then be saved again in full each
             // time instead of read back. So while it's cached, they're matched to the chat's first
             // message, which never changes.
-            let matchTo = stableMemory ? history.first(where: { $0.role == .user }) : history.last(where: { $0.role == .user })
-            let plan = MemoryLogic.plan(app.memory, userText: matchTo?.content ?? "", budget: app.settings.memory.maxInjectedChars)
+            // The list changes too: a fact noted after any reply, in this chat or another, would
+            // join the set and change the start of the request just the same. So while it's cached,
+            // the chat keeps the facts it was first sent with. One you delete or turn off still
+            // leaves at once: the set is then chosen again, and the conversation saved again.
+            var entries: [MemoryEntry]? = nil
+            if stableMemory, let ids = chat.cachedMemoryIds {
+                let live = app.memory.filter { !$0.disabled }
+                let kept = ids.compactMap { id in live.first { $0.id == id } }
+                if kept.count == ids.count { entries = kept }
+            }
+            if entries == nil {
+                let matchTo = stableMemory ? history.first(where: { $0.role == .user }) : history.last(where: { $0.role == .user })
+                let chosen = MemoryLogic.plan(app.memory, userText: matchTo?.content ?? "", budget: app.settings.memory.maxInjectedChars).entries
+                if stableMemory { chat.cachedMemoryIds = chosen.map(\.id) }
+                entries = chosen
+            }
             // In the order they were first noted, not by how well each matches this message: the
             // block then reads the same from one reply to the next while the same facts are in it,
             // so the start of the conversation stays the same and can be read from a cache.
-            let block = MemoryLogic.block(plan.entries.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) })
+            let block = MemoryLogic.block((entries ?? []).sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) })
             if !block.isEmpty { system.append(block) }
         }
         var out: [JSONValue] = []
@@ -601,6 +618,11 @@ final class ChatSession {
         for m in history { out.append(Self.param(for: m)) }
         if continueMode, let existing = messages[assistantId], !existing.content.isEmpty {
             out.append(["role": "assistant", "content": .string(existing.content)])
+            // Claude models from Opus 4.6 and Sonnet 4.6 on turn away a request that ends with the
+            // model's own words, so a Claude reply is continued by asking for the rest of it.
+            if !prefill {
+                out.append(["role": "user", "content": "Your last reply was cut off. Continue it from the exact word where it stopped."])
+            }
         }
         return out
     }
@@ -680,7 +702,8 @@ final class ChatSession {
         let model = app.model(modelId)
         let settings = effectiveSettings
         let msgs = requestMessages(upTo: assistantId, continueMode: continueMode,
-                                   stableMemory: RequestBuilder.caches(modelId: modelId, settings: settings))
+                                   stableMemory: RequestBuilder.caches(modelId: modelId, settings: settings),
+                                   prefill: !modelId.hasPrefix("anthropic/"))
         // The chat's id keeps its turns on one provider, so what it has cached is used. Not for an
         // incognito chat, whose turns are better left unlinked.
         let body = RequestBuilder.body(modelId: modelId, model: model, settings: settings, messages: msgs,
@@ -875,6 +898,12 @@ final class ChatSession {
             let bg = UIApplication.shared.applicationState == .background
             err = MessageError(code: "interrupted", message: stoppedFromCard ? "Stopped while Quire was in the background"
                                                     : bg ? "Interrupted when the app was in the background too long" : "Stopped")
+        } else if modelId.hasPrefix("anthropic/") && content.isEmpty && drawn.isEmpty && finish != "length" {
+            // A Claude reply that ended without an error but with nothing to read. A safety check
+            // turning the request down can end this way (Claude Opus 5.5 declines some requests),
+            // so it's shown as a failed reply, with Retry and another model on offer.
+            status = .error
+            err = MessageError(code: "empty", message: "No reply came back. The model may have declined the request; try again, or regenerate with another model.")
         } else {
             status = .complete
             if finish == "length" { err = MessageError(code: "length", message: "Reply hit the max output token limit") }
@@ -923,7 +952,8 @@ final class ChatSession {
 
         let webSearchCost = usage?.webSearchCost ?? prior?.webSearchCostUsd
         let cachedTokens = Self.sum(usage?.cachedTokens, prior?.cachedTokens)
-        if let gid = finalGenerationId, status != .error {
+        // An empty reply was still a request OpenRouter may have charged for, so its figure is fetched too.
+        if let gid = finalGenerationId, status != .error || err?.code == "empty" {
             // Through the app, not this session: the figure takes a few seconds to come, and by
             // then you may be in another chat and this session let go. It's applied all the same.
             let chatId = chat.id
@@ -1055,12 +1085,14 @@ final class ChatSession {
             var body: [String: JSONValue] = [
                 "model": .string(modelId),
                 "messages": [
-                    ["role": "system", "content": "Write a title for this conversation: two to six words, sentence case, no quotes, no trailing punctuation. Reply with the title only."],
+                    ["role": "system", "content": "Reply with only a title for this conversation: two to six words, in sentence case."],
                     ["role": "user", "content": .string(exchange)],
                 ],
                 "max_tokens": 40,
-                "temperature": 0.3,
             ]
+            // Claude models from Opus 4.7 on take no temperature: one the catalogue doesn't list it
+            // for is sent none, as a reply would be.
+            if !modelId.hasPrefix("anthropic/") || RequestBuilder.supports(model, "temperature") { body["temperature"] = 0.3 }
             if let quiet = RequestBuilder.quietReasoning(for: model) {
                 body["reasoning"] = quiet
                 // Room for whatever thinking the model insists on, before the title itself.

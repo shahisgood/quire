@@ -44,7 +44,7 @@ nonisolated enum MemoryLogic {
     static func block(_ entries: [MemoryEntry]) -> String {
         guard !entries.isEmpty else { return "" }
         let lines = entries.map { "- \($0.text)" }.joined(separator: "\n")
-        return "<user_memory>\nFacts previously stated by the user. Use them where relevant; do not\nmention this block or announce that you remember things.\n\(lines)\n</user_memory>"
+        return "<user_memory>\nFacts the user has shared with you before. Draw on them where they're relevant, as naturally as anything else you know about the user.\n\(lines)\n</user_memory>"
     }
 
     static func totalChars(_ all: [MemoryEntry]) -> Int {
@@ -54,17 +54,15 @@ nonisolated enum MemoryLogic {
     // MARK: Extraction
 
     static let extractionSystem = """
-    You maintain a short list of durable facts a user has stated about themselves or their world. You receive the current list and one recent exchange.
+    You keep a short list of lasting facts about a user: who they are, what they prefer, their projects, the people in their life and their situation. You're given the current list and the latest exchanges from one chat.
 
-    Rules:
-    - Only record facts the USER explicitly stated about themselves, their preferences, their projects, people in their life, or their situation. Never record inferences or guesses.
-    - Never record facts about the assistant, about the conversation itself, or about what the user asked for in the moment.
-    - One atomic fact per entry, written in third person about the user, under 140 characters. Example: "Prefers TypeScript over Python for new projects."
-    - Do not add anything already in the list, even reworded. Prefer updating an existing entry over adding a near-duplicate. Delete an entry only when the user clearly contradicts or supersedes it.
-    - Most exchanges contain nothing durable. When that is the case, return {"operations":[{"op":"none"}]}.
-    - Categories: identity, preference, project, relationship, context.
+    - Record what the user has said outright about themselves that will still be true in later conversations. The list holds facts about the user only; what they ask for in the moment, and anything about the assistant or the chat itself, stays out of it.
+    - Write each entry as one fact in the third person, under 140 characters, for example "Prefers TypeScript over Python for new projects."
+    - A fact already in the list, in any wording, stays as it is. When the user adds to or changes one, update that entry. Delete an entry only when the user clearly contradicts or replaces it.
+    - Most exchanges hold nothing lasting; for those, return {"operations":[{"op":"none"}]}.
+    - Each entry's category is one of identity, preference, project, relationship, context.
 
-    Respond with strict JSON and nothing else, no prose, no code fences:
+    Reply with the JSON object alone, in this shape:
     {"operations":[{"op":"add","text":"...","category":"preference"},{"op":"update","id":"...","text":"..."},{"op":"delete","id":"...","reason":"superseded"},{"op":"none"}]}
     """
 
@@ -100,7 +98,7 @@ nonisolated enum MemoryLogic {
     static func extractionPrompt(current: [MemoryEntry], batch: [Exchange]) -> String {
         let list = current.isEmpty ? "(empty)" : current.map { "- [\($0.id)] (\($0.category.rawValue)) \($0.text)" }.joined(separator: "\n")
         let exchange = batch.map { "USER: \($0.user)\nASSISTANT: \($0.assistant)" }.joined(separator: "\n\n")
-        return "Current memory list:\n\(list)\n\nRecent exchange:\n\(exchange)"
+        return "Current memory list:\n\(list)\n\nRecent exchanges:\n\(exchange)"
     }
 
     /// Apply operations to the list. Never adds an exact duplicate, and never deletes or rewrites

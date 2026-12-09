@@ -46,15 +46,18 @@ final class MemoryExtractor {
 
         // A fact you've disabled is kept but sent nowhere: not into chats, and not here either.
         let current = app.memory.filter { !$0.disabled }
+        let modelId = app.settings.memory.extractionModelId
         var body: [String: JSONValue] = [
-            "model": .string(app.settings.memory.extractionModelId),
+            "model": .string(modelId),
             "messages": [
                 ["role": "system", "content": .string(MemoryLogic.extractionSystem)],
                 ["role": "user", "content": .string(MemoryLogic.extractionPrompt(current: current, batch: batch))],
             ],
-            "temperature": 0,
             "max_tokens": 600,
         ]
+        // Claude models from Opus 4.7 on take no temperature: one the catalogue doesn't list it
+        // for is sent none, as a reply would be.
+        if !modelId.hasPrefix("anthropic/") || RequestBuilder.supports(app.model(modelId), "temperature") { body["temperature"] = 0 }
         // Routed as your chats are (providers refused, data collection denied if you deny it).
         if let routing = RequestBuilder.provider(app.settings.globalSettings.provider) { body["provider"] = routing }
         // Memory cleared, or everything erased or replaced, while the call is out: what comes back

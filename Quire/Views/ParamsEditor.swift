@@ -240,32 +240,40 @@ struct ParamsEditor: View {
 
     private var reasoningGroup: some View {
         let style = ReasoningStyle.detect(model)
+        // A model that always thinks shows the level it's sent (Off as its lowest), as effort.
+        let level = style.alwaysOnLevel(reasoning)
+        let shownMode = level == nil ? reasoning.mode : .effort
         var modes: [(value: ReasoningSettings.Mode, label: String)] = []
         if style.canDisable { modes.append((.off, "Off")) }
         modes.append((.effort, "Effort"))
         // A budget only for models that take one (some reason at set levels and nothing else).
-        if style.defaultBudget > 0 || reasoning.mode == .budget { modes.append((.budget, "Budget")) }
-        return SettingsGroup(label: "Reasoning", detail: reasoningSummary(style), footer: Text(style.note)) {
-            SettingRow("Thinking", detail: reasoningDetail(style),
+        if style.defaultBudget > 0 || shownMode == .budget { modes.append((.budget, "Budget")) }
+        return SettingsGroup(label: "Reasoning", detail: reasoningSummary(style, level), footer: Text(style.note)) {
+            SettingRow("Thinking", detail: reasoningDetail(style, level),
                        help: "Let the model think before answering. Thinking tokens are billed as output.",
                        overridden: isSet(\.reasoning), onInherit: overrideMode ? { target.reasoning = nil } : nil) {
                 EmptyView()
             } below: {
                 VStack(alignment: .leading, spacing: Space.m) {
-                    ChoiceStrip(options: modes, selection: Binding(get: { reasoning.mode }, set: { m in
+                    ChoiceStrip(options: modes, selection: Binding(get: { shownMode }, set: { m in
                         setReasoning { r in
                             r.mode = m
                             if r.effort == nil { r.effort = .medium }
                             if m == .budget && r.maxTokens == nil { r.maxTokens = style.defaultBudget }
                         }
                     }), label: "Reasoning mode")
-                    if reasoning.mode == .effort {
+                    if shownMode == .effort {
                         ChoiceStrip(options: style.efforts.map { (value: $0, label: shortLabel($0)) },
-                                    selection: Binding(get: { reasoning.effort ?? .medium }, set: { e in setReasoning { $0.effort = e } }),
+                                    selection: Binding(get: { level ?? reasoning.effort ?? .medium }, set: { e in
+                                        setReasoning { r in
+                                            r.mode = .effort
+                                            r.effort = e
+                                        }
+                                    }),
                                     label: "Effort")
                             .transition(.opacity.combined(with: .offset(y: -6)))
                     }
-                    if reasoning.mode == .budget {
+                    if shownMode == .budget {
                         HStack(spacing: Space.m) {
                             Text("Thinking budget, in tokens")
                                 .font(.subheadline)
@@ -289,16 +297,18 @@ struct ParamsEditor: View {
         }
     }
 
-    private func reasoningSummary(_ style: ReasoningStyle) -> String {
-        switch reasoning.mode {
+    private func reasoningSummary(_ style: ReasoningStyle, _ level: ReasoningEffort?) -> String {
+        if let level { return "\(level.label) effort" }
+        return switch reasoning.mode {
         case .off: style.canDisable ? "Off" : "Always on"
         case .effort: "\((reasoning.effort ?? .medium).label) effort"
         case .budget: "\((reasoning.maxTokens ?? style.defaultBudget).formatted()) tokens"
         }
     }
 
-    private func reasoningDetail(_ style: ReasoningStyle) -> String {
-        switch reasoning.mode {
+    private func reasoningDetail(_ style: ReasoningStyle, _ level: ReasoningEffort?) -> String {
+        if let level { return "Always thinks; at \(level.rawValue) effort" }
+        return switch reasoning.mode {
         case .off: style.canDisable ? "Answers straight away" : "This model always reasons"
         case .effort: "Thinks at \((reasoning.effort ?? .medium).rawValue) effort"
         case .budget: "Up to \((reasoning.maxTokens ?? style.defaultBudget).formatted()) thinking tokens"
