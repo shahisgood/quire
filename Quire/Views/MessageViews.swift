@@ -832,7 +832,7 @@ private struct ErrorCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Label {
-                Text(code.isEmpty || code == "unknown" ? "Request failed" : "Request failed (\(code))")
+                Text(code.isEmpty || code == "unknown" || code == "empty" ? "Request failed" : "Request failed (\(code))")
                     .fontWeight(.semibold)
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill")

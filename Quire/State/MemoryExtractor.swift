@@ -57,7 +57,7 @@ final class MemoryExtractor {
         ]
         // Claude models from Opus 4.7 on take no temperature: one the catalogue doesn't list it
         // for is sent none, as a reply would be.
-        if !modelId.hasPrefix("anthropic/") || RequestBuilder.supports(app.model(modelId), "temperature") { body["temperature"] = 0 }
+        if !RequestBuilder.isClaude(modelId) || RequestBuilder.supports(app.model(modelId), "temperature") { body["temperature"] = 0 }
         // Routed as your chats are (providers refused, data collection denied if you deny it).
         if let routing = RequestBuilder.provider(app.settings.globalSettings.provider) { body["provider"] = routing }
         // Memory cleared, or everything erased or replaced, while the call is out: what comes back

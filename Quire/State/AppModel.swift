@@ -100,7 +100,12 @@ final class AppModel {
         presets = store.loadPresets().sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         memory = store.loadMemory().sorted { $0.updatedAt > $1.updatedAt }
         folders = store.loadFolders().sorted { $0.order < $1.order }
-        if let c = store.loadCatalogue() { applyCatalogue(c.models, fetchedAt: c.fetchedAt) }
+        if let c = store.loadCatalogue() {
+            applyCatalogue(c.models, fetchedAt: c.fetchedAt)
+            // A list saved before 1.8.5 doesn't say which models always think, and asking one of
+            // those not to think is refused, so it's fetched again at once rather than when stale.
+            if !c.models.contains(where: { $0.reasoningMandatory != nil }) { catalogueFetchedAt = 0 }
+        }
         Haptics.enabled = settings.ui.hapticsEnabled
         // Storage trouble is said out loud, once each: a file that couldn't be read whole (the
         // damaged original is kept beside it), or one that couldn't be written.

@@ -280,6 +280,8 @@ final class ChatSession {
         var c = updated
         c.activeLeafId = chat.activeLeafId
         c.draft = chat.draft
+        // Set while a request is built, and only here: an edit from elsewhere doesn't know of it.
+        c.cachedMemoryIds = chat.cachedMemoryIds
         chat = c
     }
 
@@ -571,9 +573,10 @@ final class ChatSession {
     }
 
     /// `stableMemory`: the conversation is cached, so the memories sent with it are picked by how
-    /// the chat began rather than by the newest message (see below). `prefill`: the model can carry
-    /// on from a request that ends with its own unfinished reply.
-    private func requestMessages(upTo assistantId: String, continueMode: Bool, stableMemory: Bool, prefill: Bool) -> [JSONValue] {
+    /// the chat began rather than by the newest message (see below). `partial`: the unfinished
+    /// reply being continued. `prefill`: the model can carry on from a request that ends with its
+    /// own unfinished reply.
+    private func requestMessages(upTo assistantId: String, partial: String?, stableMemory: Bool, prefill: Bool) -> [JSONValue] {
         var history: [Message] = []
         for id in path {
             if id == assistantId { break }
@@ -585,6 +588,9 @@ final class ChatSession {
         let sp = effectiveSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !sp.isEmpty { system.append(sp) }
         if let pi = projectInstructions { system.append(pi) }
+        // Kept only while the conversation is cached; caching turned off lets the set follow each
+        // message again, and turned back on starts a fresh one.
+        if !stableMemory && chat.cachedMemoryIds != nil { chat.cachedMemoryIds = nil }
         if chat.memoryEnabled && app.settings.memory.enabled {
             // When they don't all fit, the memories that best match a message are sent. Matched to
             // the newest message, the set can change with every reply, and it sits at the very
@@ -595,11 +601,13 @@ final class ChatSession {
             // join the set and change the start of the request just the same. So while it's cached,
             // the chat keeps the facts it was first sent with. One you delete or turn off still
             // leaves at once: the set is then chosen again, and the conversation saved again.
+            // A fact you pin is always sent, so pinning one chooses the set again too.
             var entries: [MemoryEntry]? = nil
             if stableMemory, let ids = chat.cachedMemoryIds {
                 let live = app.memory.filter { !$0.disabled }
                 let kept = ids.compactMap { id in live.first { $0.id == id } }
-                if kept.count == ids.count { entries = kept }
+                let pinnedLeftOut = live.contains { $0.pinned && !ids.contains($0.id) }
+                if kept.count == ids.count && !pinnedLeftOut { entries = kept }
             }
             if entries == nil {
                 let matchTo = stableMemory ? history.first(where: { $0.role == .user }) : history.last(where: { $0.role == .user })
@@ -616,12 +624,12 @@ final class ChatSession {
         var out: [JSONValue] = []
         if !system.isEmpty { out.append(["role": "system", "content": .string(system.joined(separator: "\n\n"))]) }
         for m in history { out.append(Self.param(for: m)) }
-        if continueMode, let existing = messages[assistantId], !existing.content.isEmpty {
-            out.append(["role": "assistant", "content": .string(existing.content)])
+        if let partial, !partial.isEmpty {
+            out.append(["role": "assistant", "content": .string(partial)])
             // Claude models from Opus 4.6 and Sonnet 4.6 on turn away a request that ends with the
             // model's own words, so a Claude reply is continued by asking for the rest of it.
             if !prefill {
-                out.append(["role": "user", "content": "Your last reply was cut off. Continue it from the exact word where it stopped."])
+                out.append(["role": "user", "content": "Your reply above was cut off. Write the rest of it from the exact point where it stopped. What you write is joined straight onto the end of it, so pick up mid-sentence, or inside a code block, just as it left off."])
             }
         }
         return out
@@ -631,6 +639,21 @@ final class ChatSession {
     private var isOnScreen: Bool {
         guard !app.settingsOpen, !app.menuOpen, !app.searchOpen, UIApplication.shared.applicationState == .active else { return false }
         return app.chatInFront == chat.id
+    }
+
+    /// An unfinished reply up to the end of its last whole word: through its last space or line
+    /// break, so a word cut in half is written again whole rather than finished from its middle.
+    /// A last stretch longer than any word is kept as it is, and so is one with a character from
+    /// U+0E00 on (Thai, Chinese, Japanese and the other scripts written without spaces, or an
+    /// emoji), where it could be a whole line rather than a word. Vietnamese letters, quotes and
+    /// dashes, between U+1E00 and U+2BFF, still count as part of a word.
+    static func wholeWords(_ s: String) -> String {
+        guard let last = s.lastIndex(where: { $0.isWhitespace }) else { return s }
+        let cut = s.index(after: last)
+        let tail = s[cut...]
+        let unspaced = tail.unicodeScalars.contains { $0.value >= 0x0E00 && !(0x1E00..<0x2C00).contains($0.value) }
+        if tail.count > 40 || unspaced { return s }
+        return String(s[..<cut])
     }
 
     /// A model's image, kept as an attachment on its reply.
@@ -701,9 +724,17 @@ final class ChatSession {
         let client = OpenRouterClient(apiKey: apiKey, baseURL: app.settings.proxyBaseUrl)
         let model = app.model(modelId)
         let settings = effectiveSettings
-        let msgs = requestMessages(upTo: assistantId, continueMode: continueMode,
+        // Where the reply may come from a Claude model, this one or a fallback, it's continued by
+        // asking for the rest rather than from its own unfinished words.
+        let prefill = !([modelId] + (settings.fallbackModels ?? [])).contains { RequestBuilder.isClaude($0) }
+        let existing = messages[assistantId]
+        let original = continueMode ? (existing?.content ?? "") : ""
+        // Asked for the rest, a model starts on a whole word, so the reply is sent, and joined
+        // onto, up to the end of its last one (see `wholeWords`).
+        let base = prefill ? original : Self.wholeWords(original)
+        let msgs = requestMessages(upTo: assistantId, partial: continueMode ? base : nil,
                                    stableMemory: RequestBuilder.caches(modelId: modelId, settings: settings),
-                                   prefill: !modelId.hasPrefix("anthropic/"))
+                                   prefill: prefill)
         // The chat's id keeps its turns on one provider, so what it has cached is used. Not for an
         // incognito chat, whose turns are better left unlinked.
         let body = RequestBuilder.body(modelId: modelId, model: model, settings: settings, messages: msgs,
@@ -716,10 +747,11 @@ final class ChatSession {
         let pReasonRaw = Pricing.parse(model?.pricing.internalReasoning)
         let pReason = pReasonRaw > 0 ? pReasonRaw : pComp
 
-        let existing = messages[assistantId]
-        let base = continueMode ? (existing?.content ?? "") : ""
         let baseReason = continueMode ? (existing?.reasoning ?? "") : ""
         var content = base
+        // The reply as it reads so far: until something new arrives, a continued one keeps the
+        // words it was sent without.
+        var shown: String { content == base ? original : content }
         var reasoning = baseReason
         // This request's own id, whatever an earlier attempt or the first part of a continued
         // reply was given: it's this one whose figures are looked up afterwards.
@@ -740,6 +772,14 @@ final class ChatSession {
         func cite(_ list: [Citation]) {
             for c in list where !sources.contains(where: { $0.url == c.url }) { sources.append(c) }
         }
+        // Asked for the rest of a reply that ends in a space, the model may start with another; one is enough.
+        func add(_ t: String) {
+            if content == base, !prefill, base.hasSuffix(" ") {
+                content += t.drop(while: { $0 == " " })
+            } else {
+                content += t
+            }
+        }
         func attach(_ urls: [String]) {
             for u in urls { drawn.append(Self.drawnImage(u, number: baseImages.count + drawn.count + 1)) }
             let all = baseImages + drawn
@@ -753,7 +793,7 @@ final class ChatSession {
             $0.requestSnapshot = Self.snapshot(body)
         }
         streamingId = assistantId
-        streamContent = content
+        streamContent = shown
         streamReasoning = reasoning
         streamCompletionTokens = 0
         streamReasoningTokens = 0
@@ -788,7 +828,7 @@ final class ChatSession {
                 lastPublish = now
                 let ct = Tokens.estimate(String(content.dropFirst(base.count)))
                 let rt = Tokens.estimate(String(reasoning.dropFirst(baseReason.count)))
-                streamContent = content
+                streamContent = shown
                 streamReasoning = reasoning
                 streamCompletionTokens = ct
                 streamReasoningTokens = rt
@@ -798,7 +838,7 @@ final class ChatSession {
             }
             if now.timeIntervalSince(lastPersist) > 1.5 {
                 lastPersist = now
-                let c = content
+                let c = shown
                 let r = reasoning
                 let g = generationId
                 update(assistantId) {
@@ -818,7 +858,7 @@ final class ChatSession {
                 if settings.stream ?? true {
                     try await client.stream(body: body) { ev in
                         if generationId == nil, let id = ev.id { generationId = id }
-                        if let t = ev.content { content += t }
+                        if let t = ev.content { add(t) }
                         if let r = ev.reasoning { reasoning += r }
                         if let f = ev.finishReason { finish = f }
                         if let u = ev.usage { usage = u }
@@ -836,7 +876,7 @@ final class ChatSession {
                 } else {
                     let r = try await client.complete(body: body)
                     if !r.id.isEmpty { generationId = r.id }
-                    content += r.content
+                    add(r.content)
                     reasoning += r.reasoning
                     finish = r.finishReason
                     usage = r.usage
@@ -866,7 +906,11 @@ final class ChatSession {
             }
         }
         publish(force: true)
-        BackgroundReplies.shared.end(run, success: finalError == nil && !aborted)
+        // A Claude reply that ended without an error but with nothing new to read. A safety check
+        // turning the request down can end this way (Claude Opus 5.5 declines some requests).
+        let blank = finalError == nil && !aborted && RequestBuilder.isClaude(modelId)
+            && content == base && drawn.isEmpty && finish != "length"
+        BackgroundReplies.shared.end(run, success: finalError == nil && !aborted && !blank)
 
         // Final accounting: usage from the stream when present, otherwise an estimate. The
         // authoritative /generation figure replaces it a few seconds later.
@@ -898,17 +942,16 @@ final class ChatSession {
             let bg = UIApplication.shared.applicationState == .background
             err = MessageError(code: "interrupted", message: stoppedFromCard ? "Stopped while Quire was in the background"
                                                     : bg ? "Interrupted when the app was in the background too long" : "Stopped")
-        } else if modelId.hasPrefix("anthropic/") && content.isEmpty && drawn.isEmpty && finish != "length" {
-            // A Claude reply that ended without an error but with nothing to read. A safety check
-            // turning the request down can end this way (Claude Opus 5.5 declines some requests),
-            // so it's shown as a failed reply, with Retry and another model on offer.
-            status = .error
+        } else if blank {
+            // Shown as a failed reply, with Retry and another model on offer. A continued reply
+            // keeps what it had, with Continue still on offer.
+            status = continueMode && !original.isEmpty ? .interrupted : .error
             err = MessageError(code: "empty", message: "No reply came back. The model may have declined the request; try again, or regenerate with another model.")
         } else {
             status = .complete
             if finish == "length" { err = MessageError(code: "length", message: "Reply hit the max output token limit") }
         }
-        let finalContent = content
+        let finalContent = shown
         let finalReasoning = reasoning
         let finalGenerationId = generationId
         let finalSources = sources
@@ -929,7 +972,7 @@ final class ChatSession {
 
         let now = nowMs()
         chat.updatedAt = now
-        let preview = content.isEmpty ? (drawn.isEmpty ? (err?.message ?? "") : (drawn.count == 1 ? "Image" : "\(drawn.count) images")) : content
+        let preview = finalContent.isEmpty ? (drawn.isEmpty ? (err?.message ?? "") : (drawn.count == 1 ? "Image" : "\(drawn.count) images")) : finalContent
         chat.lastPreview = TextUtil.stripMarkdown(preview, max: 100)
         chat.tokenEstimate = contextTokens
         saveChat()
@@ -946,14 +989,13 @@ final class ChatSession {
             if !deleted && UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .announcement, argument: "Reply finished")
             }
-        } else if finalError != nil, !deleted, isOnScreen {
+        } else if finalError != nil || blank, !deleted, isOnScreen {
             Haptics.warning()
         }
 
         let webSearchCost = usage?.webSearchCost ?? prior?.webSearchCostUsd
         let cachedTokens = Self.sum(usage?.cachedTokens, prior?.cachedTokens)
-        // An empty reply was still a request OpenRouter may have charged for, so its figure is fetched too.
-        if let gid = finalGenerationId, status != .error || err?.code == "empty" {
+        if let gid = finalGenerationId, status != .error {
             // Through the app, not this session: the figure takes a few seconds to come, and by
             // then you may be in another chat and this session let go. It's applied all the same.
             let chatId = chat.id
@@ -1092,7 +1134,7 @@ final class ChatSession {
             ]
             // Claude models from Opus 4.7 on take no temperature: one the catalogue doesn't list it
             // for is sent none, as a reply would be.
-            if !modelId.hasPrefix("anthropic/") || RequestBuilder.supports(model, "temperature") { body["temperature"] = 0.3 }
+            if !RequestBuilder.isClaude(modelId) || RequestBuilder.supports(model, "temperature") { body["temperature"] = 0.3 }
             if let quiet = RequestBuilder.quietReasoning(for: model) {
                 body["reasoning"] = quiet
                 // Room for whatever thinking the model insists on, before the title itself.
@@ -1138,7 +1180,7 @@ final class ChatSession {
         for prefix in ["title:", "**title:**", "title -"] where title.lowercased().hasPrefix(prefix) {
             title = String(title.dropFirst(prefix.count))
         }
-        title = title.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’.*#`_").union(.whitespaces))
+        title = title.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’.*#`_?!:…").union(.whitespaces))
         guard !title.isEmpty, title.count <= 80 else { return nil }
         return String(title.prefix(60))
     }

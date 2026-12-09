@@ -3,33 +3,41 @@ import Foundation
 /// Which reasoning controls to show for a model.
 /// The levels and budgets come from a curated table keyed on the model id: OpenRouter maps a level
 /// the provider lacks to the nearest one it has, so a wrong guess there degrades to "close enough"
-/// rather than an error. Whether thinking can be turned off comes from OpenRouter's catalogue where
-/// it says, because asking a model that always thinks to stop is refused outright. Edit the table
-/// freely as families change (ported from the PWA's `detectReasoningStyle`, June 2026 knowledge).
+/// rather than an error. Where OpenRouter's catalogue says a model always thinks and the table
+/// doesn't know it, the catalogue wins, because asking such a model not to think is refused
+/// outright. Edit the table freely as families change (ported from the PWA's
+/// `detectReasoningStyle`, June 2026 knowledge).
 nonisolated struct ReasoningStyle: Sendable {
     var defaultMode: ReasoningSettings.Mode
     var canDisable: Bool
     var efforts: [ReasoningEffort]
     var defaultBudget: Int
     var note: String
+    /// The model turns away a request not to think, so every setting is sent as one of its levels,
+    /// Off as the lowest. The table's older always-thinking families (GPT-5, the o-series, R1, Grok)
+    /// accept a request with no reasoning settings and keep their own level, so Off still sends
+    /// nothing to them, as it always has.
+    var refusesOff = false
 
     static func detect(_ model: ORModel?) -> ReasoningStyle {
         var style = fromTable(model)
-        if let mandatory = model?.reasoningMandatory, mandatory == style.canDisable {
-            style.canDisable = !mandatory
-            if mandatory { style.note = "OpenRouter lists this model as always thinking, so Off runs it at its lowest level. " + style.note }
+        if model?.reasoningMandatory == true, style.canDisable {
+            style.canDisable = false
+            style.refusesOff = true
+            style.note = "OpenRouter lists this model as always thinking, so Off runs it at its lowest level. " + style.note
         }
         // A Claude model that always thinks takes no thinking budget: OpenRouter doesn't pass one on.
-        if !style.canDisable, model?.id.hasPrefix("anthropic/") == true { style.defaultBudget = 0 }
+        if style.refusesOff, RequestBuilder.isClaude(model?.id) { style.defaultBudget = 0 }
         return style
     }
 
-    /// For a model that always thinks, the level a setting runs at: Off at the lowest level the model
-    /// has, None or a level it lacks at the nearest one above, and a budget on a model that takes none
-    /// at the setting's level. Nil where the setting is sent as it is.
+    /// For a model that turns away a request not to think, the level a setting runs at: Off at the
+    /// lowest level the model has, None or a level it lacks at the nearest one above, and a budget,
+    /// on a Claude model that takes none, at the setting's level. Nil where the setting is sent as
+    /// it is.
     func alwaysOnLevel(_ r: ReasoningSettings) -> ReasoningEffort? {
         let levels = efforts.filter { $0 != .none }
-        guard !canDisable, let lowest = levels.first else { return nil }
+        guard refusesOff, let lowest = levels.first else { return nil }
         let want: ReasoningEffort
         switch r.mode {
         case .off:
@@ -61,9 +69,11 @@ nonisolated struct ReasoningStyle: Sendable {
         if m("^openai/o[1-9]") {
             return .init(defaultMode: .effort, canDisable: false, efforts: std, defaultBudget: 8000, note: "o-series models always reason. " + src)
         }
-        // Also listed as always thinking in the catalogue; kept here for a catalogue saved before 1.8.5.
-        if m("^anthropic/claude-(opus|sonnet)-5\\.5|^anthropic/claude-(fable|mythos)-5") {
-            return .init(defaultMode: .effort, canDisable: false, efforts: [.low, .medium, .high, .xhigh], defaultBudget: 0, note: "These Claude models always think, so Off runs them at their lowest level, and they take no thinking budget. " + src)
+        // Also listed as always thinking in the catalogue. Kept here for the levels Claude takes
+        // (OpenRouter passes a Claude level straight through, so one it lacks is refused), for the
+        // `-latest` aliases that point at these models, and for a catalogue saved before 1.8.5.
+        if m("^anthropic/claude-(opus|sonnet)-5\\.5|^anthropic/claude-(fable|mythos)-5|^~anthropic/claude-(opus|sonnet|fable|mythos)-latest") {
+            return .init(defaultMode: .effort, canDisable: false, efforts: [.low, .medium, .high, .xhigh], defaultBudget: 0, note: "These Claude models always think, so Off runs them at their lowest level, and they take no thinking budget. " + src, refusesOff: true)
         }
         if m("^anthropic/claude-(3\\.7|4|opus-4|sonnet-4|haiku-4)") {
             return .init(defaultMode: .budget, canDisable: true, efforts: std, defaultBudget: 8000, note: "Claude takes a thinking-token budget; effort is converted by OpenRouter. " + src)
@@ -88,6 +98,12 @@ nonisolated struct ReasoningStyle: Sendable {
 }
 
 nonisolated enum RequestBuilder {
+    /// A Claude model, by id, including OpenRouter's `~anthropic/…-latest` aliases.
+    static func isClaude(_ id: String?) -> Bool {
+        guard let id else { return false }
+        return id.hasPrefix("anthropic/") || id.hasPrefix("~anthropic/")
+    }
+
     static func supports(_ model: ORModel?, _ api: String) -> Bool {
         guard let model else { return true }   // unknown model: send everything
         return model.supportedParameters.contains(api)
@@ -106,8 +122,7 @@ nonisolated enum RequestBuilder {
     static func reasoningPayload(_ r: ReasoningSettings?, model: ORModel?) -> JSONValue? {
         guard let r, let model, model.supportsReasoning else { return nil }
         let style = ReasoningStyle.detect(model)
-        // A model that always thinks is sent a level it has (Off as its lowest): asking it not to
-        // think, or for None, is refused.
+        // A model that turns away a request not to think is sent a level it has, Off as its lowest.
         if let level = style.alwaysOnLevel(r) {
             var p: [String: JSONValue] = ["effort": .string(level.rawValue)]
             if r.exclude { p["exclude"] = true }
@@ -131,7 +146,7 @@ nonisolated enum RequestBuilder {
     /// Whether a request to this model asks for the conversation to be cached: a Claude model,
     /// with Cache the conversation on.
     static func caches(modelId: String, settings s: GenerationSettings) -> Bool {
-        s.promptCache == true && modelId.hasPrefix("anthropic/")
+        s.promptCache == true && isClaude(modelId)
     }
 
     /// The OpenRouter request body. Only parameters the model reports as supported are sent.

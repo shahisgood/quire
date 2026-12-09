@@ -263,7 +263,8 @@ struct ParamsEditor: View {
                         }
                     }), label: "Reasoning mode")
                     if shownMode == .effort {
-                        ChoiceStrip(options: style.efforts.map { (value: $0, label: shortLabel($0)) },
+                        // None means no thinking, which a model that always thinks doesn't offer.
+                        ChoiceStrip(options: style.efforts.filter { style.canDisable || $0 != ReasoningEffort.none }.map { (value: $0, label: shortLabel($0)) },
                                     selection: Binding(get: { level ?? reasoning.effort ?? .medium }, set: { e in
                                         setReasoning { r in
                                             r.mode = .effort
@@ -487,7 +488,7 @@ struct ParamsEditor: View {
 
     private var cacheHelp: String {
         var s = "Claude models keep a conversation in their cache only when asked. Each reply then saves the chat so far, and the next reply reads it back for a small part of the usual price"
-        if let m = model, m.id.hasPrefix("anthropic/"), Pricing.parse(m.pricing.cacheRead) > 0, Pricing.parse(m.pricing.prompt) > 0 {
+        if let m = model, RequestBuilder.isClaude(m.id), Pricing.parse(m.pricing.cacheRead) > 0, Pricing.parse(m.pricing.prompt) > 0 {
             s += " (on this model, \(Pricing.perMillion(m.pricing.cacheRead)) a million tokens instead of \(Pricing.perMillion(m.pricing.prompt)))"
         }
         return s + ". 5 min: saving costs 25% more than sending the chat plainly, and pays off when you answer within five minutes. 1 hour: saving costs twice as much, and pays off when you take longer to answer but come back within the hour, from the third reply on. Each reply read from the cache keeps it for another full five minutes or hour. Other models cache on their own."

@@ -23,7 +23,7 @@ Work on the branch your task names. The owner also runs other agents on their ow
 ## Code
 
 - **Swift settings:** Swift 5 language mode, main actor by default. Value types are marked `nonisolated`.
-- **Saved data:** every saved type decodes each field with `c.lenient(...)` and a default. Files saved by older builds, and backups from the web app, must keep loading, and backups must round-trip in the web app's format. Add new fields the same way.
+- **Saved data:** every type that holds the user's own data (chats, messages, settings, memory, personas, folders, costs) decodes each field with `c.lenient(...)` and a default. Files saved by older builds, and backups from the web app, must keep loading, and backups must round-trip in the web app's format. Add new fields the same way. The model catalogue and the key's details are fetched again from OpenRouter and use plain `Codable`; a field added to one of those is an optional.
 - **Comments:** they say why, in plain full sentences, and so do README and DECISIONS. Match that voice, including the British spelling.
 - **Releases:**
   - bump `MARKETING_VERSION` in `project.yml`;
@@ -43,7 +43,7 @@ Work on the branch your task names. The owner also runs other agents on their ow
   - `supported_parameters`;
   - the per-model `reasoning` object, including whether thinking is `mandatory`.
 - Also check OpenRouter's migration guide for that model family, listed in `https://openrouter.ai/docs/llms.txt`.
-- Claude-specific handling is keyed on the `anthropic/` prefix.
+- Claude-specific handling goes through `RequestBuilder.isClaude`, which takes the `anthropic/` prefix and OpenRouter's `~anthropic/…-latest` aliases.
 
 ## Prompts the app sends
 

@@ -115,7 +115,12 @@ extension AppModel {
         for s in sessions.values where ids.contains(s.chat.id) { s.flushDraft() }
         await store.flush()
         var b = BackupBundle()
-        b.chats = chats.filter { ids.contains($0.id) }
+        // Which memories a cached chat was sent with means nothing outside this phone.
+        b.chats = chats.filter { ids.contains($0.id) }.map { c in
+            var c = c
+            c.cachedMemoryIds = nil
+            return c
+        }
         b.messages = b.chats.flatMap { allMessages($0.id) }.map { m in
             var m = m
             m.requestSnapshot = nil
