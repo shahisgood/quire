@@ -231,8 +231,8 @@ final class ComposerUITextView: UITextView {
     /// The text has just changed: the next layout brings the caret into view.
     var followCaret = false
 
-    // Discardable, as UIKit's own are: an override doesn't inherit the attribute, and the box and
-    // the writing space call these for their effect alone.
+    // Discardable, as UIKit's own are: an override doesn't inherit the attribute, and the box
+    // calls these for their effect alone.
     @discardableResult
     override func becomeFirstResponder() -> Bool {
         let previous = Self.active

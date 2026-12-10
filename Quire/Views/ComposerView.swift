@@ -34,6 +34,8 @@ struct ComposerView: View {
     @AccessibilityFocusState private var windowButton: ChatPanel?
     /// The writing space is open: the box's own text field stands aside meanwhile.
     @State private var writing = false
+    /// Where the caret was in the box as the writing space opened, for it to open there too.
+    @State private var writingSelection: NSRange? = nil
     /// How many lines the text runs to, for the expand button.
     @State private var lines: CGFloat = 1
     @Namespace private var writingSpace
@@ -227,16 +229,25 @@ struct ComposerView: View {
             focus(true)
         }) {
             WritingSpace(text: $text, placeholder: placeholder, face: typedFace, theme: app.settings.ui.colorTheme,
+                         selection: writingSelection,
                          attachments: attachments.count, canSend: canSend,
                          onSend: {
                              send()
-                             if trimmedEmpty && attachments.isEmpty { writing = false }
+                             // Gone: the box is empty again, and the space closes.
+                             guard trimmedEmpty && attachments.isEmpty else { return false }
+                             writing = false
+                             return true
                          },
                          onPasteImage: { img in
                              Task { await add { try await AttachmentMaker.image(img, name: "pasted.jpg") } }
                          },
                          onClose: { writing = false })
                 .navigationTransition(.zoom(sourceID: "write", in: writingSpace))
+                // The zoom brings its own swipe down and pinch to close, which can take drags
+                // meant for the text (a selection pulled down the page, a held finger moving the
+                // caret) and the three-finger pinches that copy and paste. The space closes from
+                // its button instead.
+                .interactiveDismissDisabled()
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { img in
@@ -310,6 +321,7 @@ struct ComposerView: View {
         Button {
             Haptics.selection()
             panels.close()
+            writingSelection = textHandle.view?.selectedRange
             focus(false)
             writing = true
         } label: {

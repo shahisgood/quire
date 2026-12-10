@@ -34,9 +34,14 @@ final class ThreadContext {
     /// Set before the first row is built (its closures write the chat screen's state).
     @ObservationIgnored var actions: MessageActions? = nil
     @ObservationIgnored weak var controller: ThreadViewController? = nil
-    /// How far the navigation bar reaches over the thread, measured from a keyboard-immune probe.
+    /// How far the navigation bar reaches over the thread (see `takeTopInset`).
     @ObservationIgnored var topInset: CGFloat = 0
     @ObservationIgnored var hasTopInset = false
+    /// Where the room below the bar starts, and where the thread itself starts, in the chat's own
+    /// space: how far the bar reaches over the thread is the one less the other. The chat screen
+    /// measures each on its own view, and whichever moves, the difference is taken again here.
+    @ObservationIgnored private var roomTop: CGFloat? = nil
+    @ObservationIgnored private var threadTop: CGFloat? = nil
     /// The message box's own layout height (including its bottom margin), measured on the box.
     @ObservationIgnored var composerHeight: CGFloat = 0
     @ObservationIgnored var hasComposerHeight = false
@@ -55,7 +60,25 @@ final class ThreadContext {
         _ = KeyboardFrame.shared
     }
 
-    func setTopInset(_ value: CGFloat) {
+    func setRoomTop(_ y: CGFloat) {
+        roomTop = y
+        takeTopInset()
+    }
+
+    func setThreadTop(_ y: CGFloat) {
+        threadTop = y
+        takeTopInset()
+    }
+
+    /// Once both have been measured, how far the bar reaches over the thread is the distance from
+    /// the thread's own top down to the room's. Measured from the thread's own frame, it's right
+    /// however far up the thread really reaches.
+    private func takeTopInset() {
+        guard let roomTop, let threadTop else { return }
+        setTopInset(max(0, (roomTop - threadTop).rounded()))
+    }
+
+    private func setTopInset(_ value: CGFloat) {
         let changed = !hasTopInset || abs(topInset - value) >= 0.5
         topInset = value
         hasTopInset = true

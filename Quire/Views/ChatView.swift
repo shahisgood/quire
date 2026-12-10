@@ -75,8 +75,15 @@ struct ChatView: View {
             // Everything that lives inside the safe room between the bar and the message box /
             // keyboard: the empty-chat greeting, the Latest pill, Quire's windows, the box itself.
             ZStack {
+                // The room itself, sized to it whatever else is here: where it starts is where
+                // the thread's first message rests (see `threadView`).
                 Color.clear
                     .allowsHitTesting(false)
+                    .onGeometryChange(for: CGFloat.self) { room in
+                        room.frame(in: .named(ChatPanels.space)).minY
+                    } action: { y in
+                        thread.setRoomTop(y)
+                    }
 
                 if session.path.isEmpty {
                     // Outside any scroll view, so it centres in the space between the bar and the
@@ -91,7 +98,6 @@ struct ChatView: View {
                         .transition(.opacity)
                 }
             }
-            .background { topBarProbe }
             .overlay(alignment: .bottom) {
                 if !session.path.isEmpty {
                     ZStack { jumpPill }
@@ -177,8 +183,16 @@ struct ChatView: View {
     /// One UIKit collection view whose rows are the SwiftUI messages (`ChatThread`). It runs full
     /// height under the bar, the message box and the keyboard, with no GeometryReader around it
     /// that shrinks as the keyboard rises. Its insets come from two independent measurements: how
-    /// far the bar reaches at the top (`topBarProbe`, immune to the keyboard), and the message
-    /// box's own height combined inside UIKit with the live keyboard frame and home indicator.
+    /// far the bar reaches over it at the top, and the message box's own height combined inside
+    /// UIKit with the live keyboard frame and home indicator.
+    ///
+    /// How far the bar reaches is where the room below it starts (measured on the room's own
+    /// clear backdrop) less where the thread starts (measured here, inside the thread's reach
+    /// under the bar), both in the chat's own space, so the side menu moving the chat changes
+    /// neither, and neither moves with the keyboard or the box. Taken from the thread's own frame,
+    /// the inset holds however far up the thread really reaches. (1.9.1 took the top of the
+    /// screen from a separate probe instead, and on a phone the first message could sit under the
+    /// bar at the top of a chat.)
     private var threadView: some View {
         ChatThread(thread: thread,
                    path: session.path,
@@ -188,24 +202,11 @@ struct ChatView: View {
                    density: density,
                    reduceMotion: reduceMotion)
             .background(Color.qBase)
-    }
-
-    /// Measures how far the navigation bar reaches over the chat. Ignoring all bottom safe areas
-    /// (including the keyboard and composer) keeps this probe inert while typing or opening the
-    /// message box, so it only updates as the chat opens.
-    private var topBarProbe: some View {
-        GeometryReader { safe in
-            let safeTop = safe.frame(in: .named(ChatPanels.space)).minY
-            Color.clear
-                .ignoresSafeArea(.all, edges: .vertical)
-                .onGeometryChange(for: CGFloat.self) { whole in
-                    max(0, (safeTop - whole.frame(in: .named(ChatPanels.space)).minY).rounded())
-                } action: { new in
-                    thread.setTopInset(new)
-                }
-        }
-        .ignoresSafeArea(.all, edges: .bottom)
-        .allowsHitTesting(false)
+            .onGeometryChange(for: CGFloat.self) { whole in
+                whole.frame(in: .named(ChatPanels.space)).minY
+            } action: { y in
+                thread.setThreadTop(y)
+            }
     }
 
     // MARK: Pieces
