@@ -113,11 +113,20 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// when the keyboard moves the thread up (an animated change of offset, which UIKit lays out
     /// only for where it ends), the rows leaving at the top are still there to be drawn on the way.
     private let over: CGFloat = 600
-    /// The collection view's insets: the bar above (with `over`), the message box below.
+    /// The collection view's insets: the bar above (with `over`), the message box and keyboard below.
     private var insets = UIEdgeInsets.zero
-    /// The insets as SwiftUI gave them.
+    /// The insets without `over` (top bar, bottom composer + keyboard/home indicator).
     private var given = UIEdgeInsets.zero
     private var haveInsets = false
+    /// How far the keyboard currently overlaps the bottom of the thread view.
+    private var keyboardOverlap: CGFloat = 0
+    /// Last window bottom safe-area inset seen, to detect orientation changes.
+    private var lastHomeInset: CGFloat = -1
+    /// Whether the initial keyboard overlap has been synced once attached to a window.
+    private var syncedWindow = false
+    /// The on-screen contentOffset.y captured at the start of the current run-loop turn so
+    /// keyboard and composer updates arriving in the same frame merge into one continuous motion.
+    private var frameStartY: CGFloat? = nil
     private var style: ThreadStyle? = nil
     private var reduceMotion = false
 
@@ -238,8 +247,20 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)),
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide(_:)),
+                                               name: UIResponder.keyboardWillHideNotification, object: nil)
         root.addSubview(cv)
         view = root
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard loaded else { return }
+        let before = keyboardOverlap
+        syncInitialKeyboardOverlap()
+        if abs(keyboardOverlap - before) >= 0.5 {
+            applyCurrentInsets(source: .immediate)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -249,6 +270,16 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         if cv.frame != frame {
             withoutUnfollowing { cv.frame = frame }
         }
+        let home = view.window?.safeAreaInsets.bottom ?? HomeIndicator.inset
+        let homeChanged = lastHomeInset >= 0 && home != lastHomeInset
+        lastHomeInset = home
+        if view.window != nil, !syncedWindow {
+            syncedWindow = true
+            syncInitialKeyboardOverlap()
+            if loaded { applyCurrentInsets(source: .immediate) }
+        } else if loaded, homeChanged {
+            applyCurrentInsets(source: .immediate)
+        }
         if !loaded { loadIfReady() }
     }
 
@@ -257,7 +288,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     // MARK: From SwiftUI (ChatThread.updateUIViewController)
 
-    func update(insets new: UIEdgeInsets, style newStyle: ThreadStyle, reduceMotion: Bool, animation: Animation?) {
+    func update(style newStyle: ThreadStyle, reduceMotion: Bool) {
         loadViewIfNeeded()
         self.reduceMotion = reduceMotion
         if newStyle != style {
@@ -271,7 +302,6 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             }
             if !first, loaded { relayout(keeping: isFollowing ? nil : anchor()) }
         }
-        if !haveInsets || new != given { setInsets(new, animation: animation) }
         if loaded { applyPath(animated: !reduceMotion) } else { loadIfReady() }
     }
 
@@ -348,11 +378,24 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     // MARK: Opening
 
     private func loadIfReady() {
-        guard !loaded, haveInsets, style != nil, thread.actions != nil, cv.bounds.width > 0, screenHeight > 0 else { return }
+        guard !loaded, thread.hasTopInset, thread.hasComposerHeight,
+              style != nil, thread.actions != nil, cv.bounds.width > 0, screenHeight > 0 else { return }
         loaded = true
         loadedAt = CACurrentMediaTime()
         adjusting = true
         defer { adjusting = false }
+        if view.window != nil {
+            syncedWindow = true
+            syncInitialKeyboardOverlap()
+        }
+        let initial = currentTargetInsets
+        haveInsets = true
+        given = initial
+        insets = UIEdgeInsets(top: initial.top + over, left: 0, bottom: initial.bottom, right: 0)
+        withoutUnfollowing {
+            cv.contentInset = insets
+            cv.verticalScrollIndicatorInsets = insets
+        }
         // A search hit: its version of the conversation is brought up first, and the thread opens
         // on it rather than at the end.
         var hit: String? = nil
@@ -729,67 +772,246 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
 
     // MARK: Insets and keyboard
 
-    private func setInsets(_ new: UIEdgeInsets, animation: Animation?) {
+    enum InsetSource {
+        case topBar
+        case composer
+        case keyboard(duration: Double, curve: UIView.AnimationOptions)
+        case immediate
+    }
+
+    /// Called by `ThreadContext` when the top bar or message box changes height.
+    func layoutInsetsChanged(source: InsetSource) {
+        guard isViewLoaded else { return }
+        if !loaded {
+            loadIfReady()
+            return
+        }
+        applyCurrentInsets(source: source)
+    }
+
+    private var currentTargetInsets: UIEdgeInsets {
+        let home = view.window?.safeAreaInsets.bottom ?? HomeIndicator.inset
+        let top = max(0, thread.topInset.rounded())
+        let bottom = max(0, (max(home, keyboardOverlap) + thread.composerHeight).rounded())
+        return UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+    }
+
+    private var hasBoundsAnimation: Bool {
+        cv.layer.animationKeys()?.contains(where: { $0.hasPrefix("bounds") }) ?? false
+    }
+
+    private func removeBoundsAnimations() {
+        // Not while the thread itself is being moved or resized (a rotation): its size animates
+        // under the same keys as an offset does, and taking that away would draw the rows at the
+        // new size while the view is still turning. UIKit doesn't document the keys, so the frame
+        // change is told by the position animating, which an offset never does.
+        if cv.layer.animationKeys()?.contains(where: { $0.hasPrefix("position") }) == true { return }
+        for key in cv.layer.animationKeys() ?? [] where key.hasPrefix("bounds") {
+            cv.layer.removeAnimation(forKey: key)
+        }
+    }
+
+    private func overlap(forScreenFrame endScreen: CGRect, in window: UIWindow) -> CGFloat {
+        guard !endScreen.isEmpty else { return 0 }
+        let endInWindow = window.convert(endScreen, from: nil)
+        let endInView = view.convert(endInWindow, from: window)
+        guard endInView.height > 0, endInView.minY < view.bounds.maxY,
+              endInView.maxY >= view.bounds.maxY - 1 else { return 0 }
+        return max(0, (view.bounds.maxY - endInView.minY).rounded())
+    }
+
+    private func syncInitialKeyboardOverlap() {
+        guard let window = view.window else { return }
+        if ComposerUITextView.active?.chatId == session.chat.id {
+            keyboardOverlap = overlap(forScreenFrame: KeyboardFrame.shared.frame, in: window)
+        } else {
+            keyboardOverlap = 0
+        }
+    }
+
+    private func applyCurrentInsets(source: InsetSource) {
+        guard isViewLoaded else { return }
+        let new = currentTargetInsets
+        if haveInsets, new == given { return }
+
         let wasZero = !haveInsets || given == .zero
         haveInsets = true
         let barGrew = new.top - given.top
+        let bottomDelta = new.bottom - given.bottom
         given = new
         let inset = UIEdgeInsets(top: new.top + over, left: 0, bottom: new.bottom, right: 0)
-        let change = { [self] in
-            withoutUnfollowing {
-                let was = cv.contentOffset.y
-                insets = inset
-                cv.contentInset = inset
-                cv.verticalScrollIndicatorInsets = inset
-                guard loaded, !cv.isTracking else { return }
-                if isFollowing {
-                    // A glide under way is sent on to the new end below, rather than landing short.
-                    if !gliding { setOffset(bottomOffset) }
-                    return
-                }
-                if abs(barGrew) >= 0.5 {
-                    // The bar grew or shrank (a rotation): the same line stays at its edge, so what
-                    // you're reading is still under it when the width changes after. The end isn't
-                    // judged until then: the screen's height is still the old one.
-                    setOffset(was - barGrew)
-                    if cv.contentOffset.y < -inset.top - 0.5 { setOffset(-inset.top) }
-                    return
-                }
-                if cv.contentOffset.y > bottomOffset + 0.5 {
-                    setOffset(bottomOffset)
-                } else if cv.contentOffset.y < -inset.top - 0.5 {
-                    setOffset(-inset.top)
+
+        // Capture the live on-screen offset before touching `contentInset`. When the keyboard
+        // notification and the composer's height change arrive in the same run-loop turn, both
+        // share `frameStartY` so they merge into one continuous motion from where the view stands.
+        let liveY: CGFloat
+        if let pending = frameStartY {
+            liveY = pending
+        } else if hasBoundsAnimation, let pres = cv.layer.presentation() {
+            liveY = pres.bounds.origin.y
+        } else {
+            liveY = cv.contentOffset.y
+        }
+
+        let targetY: CGFloat?
+        if loaded, !cv.isTracking {
+            let newBottom = max(-inset.top, layout.height + inset.bottom - cv.bounds.height)
+            if isFollowing {
+                targetY = gliding ? nil : newBottom
+            } else if abs(barGrew) >= 0.5 {
+                // The bar grew or shrank (a rotation): the same line stays at its edge, so what
+                // you're reading is still under it when the width changes after.
+                let shifted = liveY - barGrew
+                targetY = shifted < -inset.top - 0.5 ? -inset.top : shifted
+            } else if liveY > newBottom + 0.5 {
+                targetY = newBottom
+            } else if liveY < -inset.top - 0.5 {
+                targetY = -inset.top
+            } else {
+                targetY = nil
+            }
+        } else {
+            targetY = nil
+        }
+
+        let now = CACurrentMediaTime()
+        let keyboardActive = (keyboard?.until ?? 0) > now
+        let settlingOpen = wasZero || (!keyboardActive && now - loadedAt < 0.12)
+        let needsOffsetMove = targetY.map { abs($0 - liveY) > 0.5 } ?? false
+
+        enum MoveCurve {
+            case none
+            case keyboard(duration: Double, curve: UIView.AnimationOptions)
+            case spring(duration: Double)
+        }
+
+        let curve: MoveCurve
+        if !loaded || settlingOpen || !needsOffsetMove {
+            curve = .none
+        } else {
+            // The keyboard slides whatever Reduce Motion says, and the box rides it, so the chat
+            // rides it too either way. Only the box's own changes move the chat at once with it on.
+            switch source {
+            case .immediate, .topBar:
+                curve = .none
+            case .keyboard(let duration, let options):
+                curve = duration > 0 ? .keyboard(duration: duration, curve: options) : .none
+            case .composer:
+                if let k = keyboard, k.until > now {
+                    // The composer changed height alongside an active keyboard transition: ride
+                    // the exact same keyboard curve as one unified motion.
+                    curve = .keyboard(duration: max(0.05, k.until - now), curve: k.curve)
+                } else if reduceMotion {
+                    curve = .none
+                } else if abs(bottomDelta) > 40 {
+                    // Opening out or folding the box without the keyboard (an attachment coming
+                    // into a folded box): the box's own springs, `Motion.morph` and `morphOut`.
+                    curve = .spring(duration: bottomDelta > 0 ? 0.34 : 0.26)
+                } else {
+                    // A line gained or lost while typing: the box's short spring, `Motion.quick`.
+                    curve = .spring(duration: 0.2)
                 }
             }
         }
-        let now = CACurrentMediaTime()
-        let keyboardMoving = (keyboard?.until ?? 0) > now
-        // Initial inset settlement right after opening (when SwiftUI may still carry the chat's
-        // arrival or drawer transaction animation) must land in place without sliding.
-        let settlingOpen = wasZero || (!keyboardMoving && now - loadedAt < 0.12)
-        if loaded, !settlingOpen, let animation {
-            UIView.animate(animation, changes: change)
-        } else if loaded, !wasZero, let k = keyboard, k.until > now {
-            // The keyboard is moving and SwiftUI didn't say how: move with it.
-            UIView.animate(withDuration: k.until - now, delay: 0,
-                           options: [k.curve, .beginFromCurrentState, .allowUserInteraction], animations: change)
-        } else {
-            change()
+
+        // `contentInset` is not layer-animatable, and shrinking it clamps `contentOffset` on the
+        // spot. Apply the new inset outside animation while holding `liveY`, then animate only
+        // `contentOffset` through native UIKit animations so it never collides with SwiftUI's
+        // bridged `UIView.animate(Animation)` on `bounds.origin`.
+        UIView.performWithoutAnimation {
+            withoutUnfollowing {
+                if targetY != nil { removeBoundsAnimations() }
+                insets = inset
+                cv.contentInset = inset
+                cv.verticalScrollIndicatorInsets = inset
+                if let dest = targetY {
+                    if case .none = curve {
+                        setOffset(dest)
+                    } else {
+                        setOffset(liveY)
+                    }
+                }
+            }
         }
+
+        if let dest = targetY {
+            if case .none = curve {
+                frameStartY = nil
+            } else {
+                if frameStartY == nil {
+                    frameStartY = liveY
+                    DispatchQueue.main.async { [weak self] in self?.frameStartY = nil }
+                }
+                let move = { [self] in
+                    withoutUnfollowing { setOffset(dest) }
+                }
+                switch curve {
+                case .none:
+                    break
+                case .keyboard(let duration, let options):
+                    UIView.animate(withDuration: duration, delay: 0,
+                                   options: [options, .allowUserInteraction],
+                                   animations: move)
+                case .spring(let duration):
+                    // The same spring as SwiftUI's `.spring(duration:bounce:)` with no bounce,
+                    // which the box's own animations are, so its edge and the chat's end keep step.
+                    UIView.animate(springDuration: duration, bounce: 0,
+                                   options: [.allowUserInteraction],
+                                   animations: move)
+                }
+            }
+        }
+
         if loaded, isFollowing, gliding, !cv.isTracking, abs(bottomOffset - cv.contentOffset.y) > 0.5 {
             // The glide goes on to the new end (the box opened, the keyboard came) instead of
             // landing where the end was and jumping the rest.
             glide(to: bottomOffset)
         }
-        if !loaded { loadIfReady() }
         updatePill()
     }
 
     @objc private func keyboardWillChange(_ note: Notification) {
+        guard let info = note.userInfo,
+              let endScreen = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? 7
+        let options = UIView.AnimationOptions(rawValue: UInt(curve) << 16)
+
+        guard isViewLoaded, let window = view.window else {
+            if keyboardOverlap != 0 {
+                keyboardOverlap = 0
+                keyboard = nil
+                syncedWindow = false
+            }
+            return
+        }
+
+        let newOverlap = overlap(forScreenFrame: endScreen, in: window)
+        // Ignore keyboards summoned by another surface (a sheet, search, another pushed chat).
+        // Dismissal (`newOverlap == 0`) is always honoured so a stale overlap can never linger.
+        if newOverlap > 0, ComposerUITextView.active?.chatId != session.chat.id { return }
+
+        let now = CACurrentMediaTime()
+        keyboard = duration > 0 ? (until: now + duration, curve: options) : nil
+        guard abs(newOverlap - keyboardOverlap) >= 0.5 else { return }
+        keyboardOverlap = newOverlap
+        if loaded {
+            applyCurrentInsets(source: .keyboard(duration: duration, curve: options))
+        }
+    }
+
+    @objc private func keyboardWillHide(_ note: Notification) {
         let info = note.userInfo ?? [:]
         let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? 7
-        keyboard = (CACurrentMediaTime() + duration, UIView.AnimationOptions(rawValue: UInt(curve) << 16))
+        let options = UIView.AnimationOptions(rawValue: UInt(curve) << 16)
+        let now = CACurrentMediaTime()
+        keyboard = duration > 0 ? (until: now + duration, curve: options) : nil
+        guard keyboardOverlap != 0 else { return }
+        keyboardOverlap = 0
+        if loaded {
+            applyCurrentInsets(source: .keyboard(duration: duration, curve: options))
+        }
     }
 
     @objc private func keyboardSwipe(_ pan: DownSwipeRecognizer) {
@@ -834,6 +1056,13 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ sv: UIScrollView) {
+        // Catching the thread mid-inset-animation holds it right where the finger landed.
+        if hasBoundsAnimation, let pres = cv.layer.presentation() {
+            let y = min(max(-insets.top, pres.bounds.origin.y), bottomOffset)
+            removeBoundsAnimations()
+            withoutUnfollowing { setOffset(y) }
+        }
+        frameStartY = nil
         // Taking hold of the thread stops following outright: a reply still being written never
         // pulls the page out from under you.
         isFollowing = false

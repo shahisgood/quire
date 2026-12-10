@@ -41,6 +41,9 @@ struct ComposerView: View {
     @State private var controlsShown = false
     /// The home indicator's inset, which the box sits down into while the keyboard is away.
     @State private var homeInset = HomeIndicator.inset
+    /// Synchronous access to the text view so tapping anywhere on the folded bar raises the
+    /// keyboard on the same frame the box starts to open.
+    @State private var textHandle = ComposerTextHandle()
     @Namespace private var bar
 
     private var trimmedEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -75,17 +78,16 @@ struct ComposerView: View {
             && panels.open != .model
     }
 
-    /// How the box opens out and folds, and rises and settles as the keyboard comes and goes.
-    /// Every change of focus is made inside it (here, and by the text view itself), not only left
-    /// to this view's own animations: those reach the box alone, and the chat above, whose end
-    /// moves with the box's top edge, would take the change in one frame while the box glided.
-    static func focusAnimation(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : Motion.morph
+    /// How the box opens out and folds, critically damped to match the keyboard's rise and
+    /// slightly quicker on the way back down.
+    static func focusAnimation(opening: Bool = true, reduceMotion: Bool) -> Animation {
+        if reduceMotion { return .easeOut(duration: 0.18) }
+        return opening ? Motion.morph : Motion.morphOut
     }
 
     private func focus(_ on: Bool) {
         guard focused != on else { return }
-        withAnimation(Self.focusAnimation(reduceMotion: reduceMotion)) { focused = on }
+        withAnimation(Self.focusAnimation(opening: on, reduceMotion: reduceMotion)) { focused = on }
     }
 
     var body: some View {
@@ -129,7 +131,7 @@ struct ComposerView: View {
                     // entrance. Folding, it all goes at once, and quickly.
                     controls
                         .transition(.asymmetric(insertion: .identity,
-                                                removal: .opacity.animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.quick)))
+                                                removal: .opacity.animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.14))))
                 }
             }
         }
@@ -153,12 +155,15 @@ struct ComposerView: View {
             let f = proxy.frame(in: .named(ChatPanels.space))
             return CGRect(x: f.minX.rounded(), y: 0, width: f.width.rounded(), height: 0)
         } action: { panels.composer = $0 }
-        .gesture(TapGesture().onEnded { focus(true) }, including: collapsed ? .all : .subviews)
+        .gesture(TapGesture().onEnded {
+            focus(true)
+            if !writing { textHandle.focus() }
+        }, including: collapsed ? .all : .subviews)
         .padding(.horizontal, collapsed ? Rest.side : Self.inset)
         .padding(.bottom, bottomSpace)
         .background { HomeIndicator.Probe(inset: $homeInset) }
-        .animation(Self.focusAnimation(reduceMotion: reduceMotion), value: collapsed)
-        .animation(Self.focusAnimation(reduceMotion: reduceMotion), value: focused)
+        .animation(Self.focusAnimation(opening: !collapsed, reduceMotion: reduceMotion), value: collapsed)
+        .animation(Self.focusAnimation(opening: focused, reduceMotion: reduceMotion), value: focused)
         .animation(reduceMotion ? nil : Motion.quick, value: attachments)
         .animation(reduceMotion ? nil : Motion.quick, value: noteText)
         .animation(reduceMotion ? nil : Motion.quick, value: session.quote)
@@ -168,13 +173,9 @@ struct ComposerView: View {
             onFocusChange(isFocused)
         }
         .onChange(of: collapsed) { _, folded in
-            // The box leads; the model follows it in a beat behind, once there's room for it.
-            // Folding, it's already on its way out with its row.
-            if folded {
-                controlsShown = false
-            } else {
-                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Motion.morph.delay(0.09)) { controlsShown = true }
-            }
+            // The Arrival modifier drives its own short enter/exit curve so interrupting a fold or
+            // open mid-way turns round immediately without a leftover delay.
+            controlsShown = !folded
         }
         .onAppear {
             text = session.draft
@@ -259,6 +260,8 @@ struct ComposerView: View {
             // A hardware keyboard's Return sends (Shift+Return for a new line), like the PWA's
             // "send on Enter". The on-screen keyboard always inserts a line.
             ComposerTextView(text: $text, focused: $focused,
+                             chatId: session.chat.id,
+                             handle: textHandle,
                              sendOnHardwareReturn: app.settings.ui.sendOnEnter,
                              hint: placeholder,
                              face: typedFace,
@@ -276,6 +279,8 @@ struct ComposerView: View {
                              indicatorTop: collapsed ? 0 : Self.expandGutter - Space.xs)
                 .padding(.trailing, collapsed ? 0 : -Self.reach)
         }
+        // Keeps the prompt and the text view moving as one piece while the box opens and folds.
+        .geometryGroup()
         .overlay(alignment: .topTrailing) {
             // Always here, and faded rather than added, so it's there to grow the space out of.
             expandButton
@@ -615,7 +620,7 @@ struct ComposerView: View {
 
     private func removeButton(_ a: Attachment, onGlass: Bool) -> some View {
         Button {
-            // In an animation the chat above can follow, as the box shrinks under it.
+            // In the box's short animation, as the strip goes.
             withAnimation(reduceMotion ? nil : Motion.quick) {
                 attachments.removeAll { $0.id == a.id }
                 attachNote = nil
@@ -647,9 +652,8 @@ struct ComposerView: View {
         .accessibilityLabel("Remove \(a.name)")
     }
 
-    /// Each change here changes the box's height, and the chat above moves with the box, so each is
-    /// made in an animation the chat can follow too, not left to this view's own (see
-    /// `focusAnimation`). The first, which may open out a folded box, in the box's own motion.
+    /// Each change here changes the box's height: the first, which may open out a folded box, in
+    /// the box's own motion, the rest in its short one.
     private func add(_ make: () async throws -> Attachment) async {
         let quick: Animation? = reduceMotion ? nil : Motion.quick
         withAnimation(Self.focusAnimation(reduceMotion: reduceMotion)) { loadingAttachments += 1 }
@@ -731,17 +735,24 @@ struct ComposerView: View {
     }
 }
 
-/// How the model comes into the opening box: up a few points out of a slight blur,
-/// so they read as settling into place rather than switching on. Reduce Motion keeps the fade.
+/// How the model comes into the opening box: a brief rise out of a slight blur, finishing right as
+/// the box and keyboard settle. Driven directly on `shown` so interrupting mid-open turns round at
+/// once with no delay. Reduce Motion keeps the fade alone.
 private struct Arrival: ViewModifier {
     let shown: Bool
     let reduceMotion: Bool
 
+    private var curve: Animation {
+        if reduceMotion { return .easeOut(duration: shown ? 0.16 : 0.12) }
+        return shown ? .smooth(duration: 0.22).delay(0.03) : .easeOut(duration: 0.12)
+    }
+
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 6)
-            .blur(radius: shown || reduceMotion ? 0 : 2)
+            .offset(y: shown || reduceMotion ? 0 : 4)
+            .blur(radius: shown || reduceMotion ? 0 : 1.5)
+            .animation(curve, value: shown)
     }
 }
 

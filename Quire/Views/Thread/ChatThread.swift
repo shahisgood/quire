@@ -1,6 +1,32 @@
 import SwiftUI
 import UIKit
 
+/// Tracks the keyboard's latest target frame in screen coordinates so a thread view created while
+/// the keyboard is already up (for example, sending the first message in a new chat) starts with
+/// the right overlap on its first frame.
+final class KeyboardFrame: NSObject {
+    static let shared = KeyboardFrame()
+    private(set) var frame: CGRect = .zero
+
+    private override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(willChange(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(willHide(_:)),
+                                               name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    @objc private func willChange(_ note: Notification) {
+        if let rect = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+            frame = rect
+        }
+    }
+
+    @objc private func willHide(_ note: Notification) {
+        frame = .zero
+    }
+}
+
 /// What the thread's rows read from the chat, and what the chat reads back from the thread.
 @Observable
 final class ThreadContext {
@@ -8,6 +34,12 @@ final class ThreadContext {
     /// Set before the first row is built (its closures write the chat screen's state).
     @ObservationIgnored var actions: MessageActions? = nil
     @ObservationIgnored weak var controller: ThreadViewController? = nil
+    /// How far the navigation bar reaches over the thread, measured from a keyboard-immune probe.
+    @ObservationIgnored var topInset: CGFloat = 0
+    @ObservationIgnored var hasTopInset = false
+    /// The message box's own layout height (including its bottom margin), measured on the box.
+    @ObservationIgnored var composerHeight: CGFloat = 0
+    @ObservationIgnored var hasComposerHeight = false
     var typeSize: DynamicTypeSize = .large
     var colorScheme: ColorScheme = .light
     var density: CGFloat = Space.xxxl
@@ -18,7 +50,24 @@ final class ThreadContext {
     /// The "Latest" pill: shown while you're reading away from the end.
     var showsPill = false
 
-    init(session: ChatSession) { self.session = session }
+    init(session: ChatSession) {
+        self.session = session
+        _ = KeyboardFrame.shared
+    }
+
+    func setTopInset(_ value: CGFloat) {
+        let changed = !hasTopInset || abs(topInset - value) >= 0.5
+        topInset = value
+        hasTopInset = true
+        if changed { controller?.layoutInsetsChanged(source: .topBar) }
+    }
+
+    func setComposerHeight(_ value: CGFloat) {
+        let changed = !hasComposerHeight || abs(composerHeight - value) >= 0.5
+        composerHeight = value
+        hasComposerHeight = true
+        if changed { controller?.layoutInsetsChanged(source: .composer) }
+    }
 }
 
 /// What row heights depend on besides the words. Any change forgets every measured height, so
@@ -87,7 +136,6 @@ struct ChatThread: UIViewControllerRepresentable {
     /// Read here so a change of path reaches the controller, which reads the session itself.
     let path: [String]
     let actions: MessageActions
-    let insets: UIEdgeInsets
     let style: ThreadStyle
     let colorScheme: ColorScheme
     let density: CGFloat
@@ -102,7 +150,7 @@ struct ChatThread: UIViewControllerRepresentable {
         if thread.typeSize != style.typeSize { thread.typeSize = style.typeSize }
         if thread.colorScheme != colorScheme { thread.colorScheme = colorScheme }
         if thread.density != density { thread.density = density }
-        vc.update(insets: insets, style: style, reduceMotion: reduceMotion, animation: context.transaction.animation)
+        vc.update(style: style, reduceMotion: reduceMotion)
     }
 }
 

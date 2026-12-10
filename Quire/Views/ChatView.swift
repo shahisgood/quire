@@ -60,32 +60,55 @@ struct ChatView: View {
     private var readingSize: DynamicTypeSize { ReadingSize(scale: app.settings.ui.fontScale).apply(to: typeSize) }
 
     var body: some View {
-        Group {
-            if session.path.isEmpty {
-                // Outside any scroll view, so it centres in the space between the bar and the
-                // message box rather than in the whole screen.
-                EmptyChatView(session: session, openSettings: { showSettings = true })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.qBase)
-                    // A swipe down or a tap over the chat (not the message box) puts the keyboard
-                    // away. The thread puts the same recognizers on its own UIKit view.
-                    .gesture(KeyboardSwipe())
-                    .gesture(KeyboardTap())
-                    .transition(.opacity)
-            } else {
+        ZStack {
+            Color.qBase
+                .ignoresSafeArea()
+
+            if !session.path.isEmpty {
+                // Lives outside `.safeAreaInset` so the keyboard and message box moving never
+                // resize or shift the collection view's host frame.
                 threadView
+                    .ignoresSafeArea(.all, edges: .vertical)
                     .transition(.opacity)
             }
+
+            // Everything that lives inside the safe room between the bar and the message box /
+            // keyboard: the empty-chat greeting, the Latest pill, Quire's windows, the box itself.
+            ZStack {
+                Color.clear
+                    .allowsHitTesting(false)
+
+                if session.path.isEmpty {
+                    // Outside any scroll view, so it centres in the space between the bar and the
+                    // message box rather than in the whole screen.
+                    EmptyChatView(session: session, openSettings: { showSettings = true })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(.rect)
+                        // A swipe down or a tap over the chat (not the message box) puts the
+                        // keyboard away. The thread puts the same recognizers on its own UIKit view.
+                        .gesture(KeyboardSwipe())
+                        .gesture(KeyboardTap())
+                        .transition(.opacity)
+                }
+            }
+            .background { topBarProbe }
+            .overlay(alignment: .bottom) {
+                if !session.path.isEmpty {
+                    ZStack { jumpPill }
+                        .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: thread.showsPill)
+                }
+            }
+            // Outside the keyboard's tap and swipe, so working a window never puts the keyboard away.
+            .overlay {
+                PanelLayer(panels: panels) { panel in
+                    panelContent(panel)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         }
         .animation(reduceMotion ? nil : Motion.standard, value: session.path.isEmpty)
         // Sources and links open in Safari inside Quire.
         .opensLinksInApp()
-        // Outside the keyboard's tap and swipe, so working a window never puts the keyboard away.
-        .overlay {
-            PanelLayer(panels: panels) { panel in
-                panelContent(panel)
-            }
-        }
         .background {
             BarTapCatcher(active: panels.open != nil,
                           spared: { [panels] in panels.origins[.context].map { [$0] } ?? [] },
@@ -108,7 +131,6 @@ struct ChatView: View {
                 ringFocused = true
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         // The box and its windows measure themselves against the chat, not the screen.
         .coordinateSpace(.named(ChatPanels.space))
         .navigationBarTitleDisplayMode(.inline)
@@ -152,38 +174,38 @@ struct ChatView: View {
 
     // MARK: Thread
 
-    /// One UIKit collection view whose rows are the SwiftUI messages (`ChatThread`). It runs under
-    /// the bar and the message box, and is told how far they reach, so it can scroll under both and
-    /// keep its first message just below the bar and its end just above the box.
-    ///
-    /// How far they reach is measured, not read: the outer reader is the space between the bar and
-    /// the box (or the keyboard), the inner one the whole height the thread runs under, and the
-    /// insets are the difference between the two frames. (A reader that ignores the safe area
-    /// isn't reliably told how far it reaches, so its own `safeAreaInsets` aren't used.) Both are
-    /// taken in the chat's own space, so the side menu moving or scaling the chat changes neither.
+    /// One UIKit collection view whose rows are the SwiftUI messages (`ChatThread`). It runs full
+    /// height under the bar, the message box and the keyboard, with no GeometryReader around it
+    /// that shrinks as the keyboard rises. Its insets come from two independent measurements: how
+    /// far the bar reaches at the top (`topBarProbe`, immune to the keyboard), and the message
+    /// box's own height combined inside UIKit with the live keyboard frame and home indicator.
     private var threadView: some View {
-        ZStack(alignment: .bottom) {
-            GeometryReader { safe in
-                let room = safe.frame(in: .named(ChatPanels.space))
-                GeometryReader { whole in
-                    let span = whole.frame(in: .named(ChatPanels.space))
-                    ChatThread(thread: thread,
-                               path: session.path,
-                               actions: actions,
-                               insets: UIEdgeInsets(top: max(0, (room.minY - span.minY).rounded()), left: 0,
-                                                    bottom: max(0, (span.maxY - room.maxY).rounded()), right: 0),
-                               style: ThreadStyle(ui: app.settings.ui, typeSize: readingSize),
-                               colorScheme: colorScheme,
-                               density: density,
-                               reduceMotion: reduceMotion)
-                }
-                .ignoresSafeArea(.all, edges: .vertical)
-            }
+        ChatThread(thread: thread,
+                   path: session.path,
+                   actions: actions,
+                   style: ThreadStyle(ui: app.settings.ui, typeSize: readingSize),
+                   colorScheme: colorScheme,
+                   density: density,
+                   reduceMotion: reduceMotion)
+            .background(Color.qBase)
+    }
 
-            ZStack { jumpPill }
-                .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: thread.showsPill)
+    /// Measures how far the navigation bar reaches over the chat. Ignoring all bottom safe areas
+    /// (including the keyboard and composer) keeps this probe inert while typing or opening the
+    /// message box, so it only updates on open and rotation.
+    private var topBarProbe: some View {
+        GeometryReader { safe in
+            let safeTop = safe.frame(in: .named(ChatPanels.space)).minY
+            Color.clear
+                .ignoresSafeArea(.all, edges: .vertical)
+                .onGeometryChange(for: CGFloat.self) { whole in
+                    max(0, (safeTop - whole.frame(in: .named(ChatPanels.space)).minY).rounded())
+                } action: { new in
+                    thread.setTopInset(new)
+                }
         }
-        .background(Color.qBase)
+        .ignoresSafeArea(.all, edges: .bottom)
+        .allowsHitTesting(false)
     }
 
     // MARK: Pieces
@@ -195,6 +217,9 @@ struct ChatView: View {
                      // The thread holds its end as the keyboard comes up, if it's following.
                      onFocus: {},
                      panels: panels)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { new in
+                thread.setComposerHeight(new)
+            }
     }
 
     /// Every image in the conversation, yours and the model's, in order, for the gallery to swipe
@@ -319,7 +344,7 @@ struct ChatView: View {
     // MARK: Behaviour
 
     /// Once the select sheet has closed, so the message box can take the keyboard. The quote opens
-    /// the box, so it's set in the box's own animation, which the chat above then follows.
+    /// the box, so it's set in the box's own animation.
     private func takeQuote() {
         guard let q = pendingQuote else { return }
         pendingQuote = nil

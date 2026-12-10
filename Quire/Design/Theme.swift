@@ -568,10 +568,12 @@ enum Motion {
     /// Something opening in place (an explanation, a group of settings): no bounce, so the rows
     /// around it glide rather than wobble.
     static let reveal = Animation.smooth(duration: 0.34)
-    /// A surface changing shape, like the message box opening out: unhurried enough to read as
-    /// one piece of glass stretching, in step with the keyboard's own rise, with only a breath of
-    /// overshoot at the end.
-    static let morph = Animation.spring(duration: 0.46, bounce: 0.1)
+    /// A surface changing shape, like the message box opening out: critically damped so it reads
+    /// as one piece of glass settling cleanly in step with the keyboard's rise, with no overshoot.
+    static let morph = Animation.spring(duration: 0.34, bounce: 0)
+    /// The same surface folding back down: slightly quicker, getting out of the way once you leave
+    /// the box.
+    static let morphOut = Animation.spring(duration: 0.26, bounce: 0)
     /// A selection sliding to its new place, with a touch of life at the end.
     static let select = Animation.spring(response: 0.34, dampingFraction: 0.86)
 }

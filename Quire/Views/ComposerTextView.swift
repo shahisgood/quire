@@ -14,6 +14,8 @@ import UIKit
 struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
+    var chatId: String = ""
+    var handle: ComposerTextHandle? = nil
     var maxLines = 8
     var sendOnHardwareReturn = false
     var hint: String = ""
@@ -57,12 +59,16 @@ struct ComposerTextView: UIViewRepresentable {
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
         tv.accessibilityLabel = "Message"
+        tv.chatId = chatId
         tv.text = text
+        handle?.view = tv
         return tv
     }
 
     func updateUIView(_ tv: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
+        tv.chatId = chatId
+        handle?.view = tv
         guard !paused else { return }
         tv.sendOnReturn = sendOnHardwareReturn
         tv.onReturn = onSend
@@ -161,9 +167,9 @@ struct ComposerTextView: UIViewRepresentable {
 
         func textViewDidChange(_ tv: UITextView) {
             // A line gained or lost as you type: the box grows or shrinks in a short animation,
-            // and the chat above moves with it (the same animation reaches the thread's insets),
-            // rather than both jumping a line in one frame. Not from an empty box (the prompt
-            // would fade out over what was pasted) and not with Reduce Motion.
+            // and the chat above follows on a matching ease of its own (see the thread's
+            // `applyCurrentInsets`), rather than both jumping a line in one frame. Not from an
+            // empty box (the prompt would fade out over what was pasted) and not with Reduce Motion.
             // Judged against the height it has on screen now, at the width it has now.
             let size = tv.bounds.size
             var resizes = false
@@ -193,21 +199,55 @@ struct ComposerTextView: UIViewRepresentable {
 
         /// The keyboard came or went from the text view's side (a tap on the words, a tap on the
         /// chat that puts the keyboard away): made in the box's own animation, as the box's own
-        /// changes of focus are, so the chat above moves with the box rather than a frame ahead.
+        /// changes of focus are.
         private func setFocused(_ on: Bool) {
-            withAnimation(ComposerView.focusAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
+            withAnimation(ComposerView.focusAnimation(opening: on, reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
                 parent.focused = on
             }
         }
     }
 }
 
+/// A light handle to the message box's text view so a tap on the collapsed bar can ask for the
+/// keyboard on the same frame the box starts to open, rather than a run-loop turn later.
+final class ComposerTextHandle {
+    weak var view: ComposerUITextView? = nil
+
+    func focus() {
+        guard let tv = view, tv.window != nil, !tv.isFirstResponder else { return }
+        tv.becomeFirstResponder()
+    }
+}
+
 final class ComposerUITextView: UITextView {
+    /// The message box text view currently taking or holding the keyboard, so the thread under a
+    /// chat knows whether a keyboard notification belongs to it rather than to a sheet, search or
+    /// another pushed chat.
+    static weak var active: ComposerUITextView? = nil
+    var chatId: String = ""
     var sendOnReturn = false
     var onReturn: (() -> Void)?
     var onPasteImage: ((UIImage) -> Void)?
     /// The text has just changed: the next layout brings the caret into view.
     var followCaret = false
+
+    // Discardable, as UIKit's own are: an override doesn't inherit the attribute, and the box and
+    // the writing space call these for their effect alone.
+    @discardableResult
+    override func becomeFirstResponder() -> Bool {
+        let previous = Self.active
+        Self.active = self
+        let accepted = super.becomeFirstResponder()
+        if !accepted, Self.active === self { Self.active = previous }
+        return accepted
+    }
+
+    @discardableResult
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned, Self.active === self { Self.active = nil }
+        return resigned
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
