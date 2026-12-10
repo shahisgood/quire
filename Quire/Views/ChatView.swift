@@ -192,7 +192,7 @@ struct ChatView: View {
 
     /// Measures how far the navigation bar reaches over the chat. Ignoring all bottom safe areas
     /// (including the keyboard and composer) keeps this probe inert while typing or opening the
-    /// message box, so it only updates on open and rotation.
+    /// message box, so it only updates as the chat opens.
     private var topBarProbe: some View {
         GeometryReader { safe in
             let safeTop = safe.frame(in: .named(ChatPanels.space)).minY

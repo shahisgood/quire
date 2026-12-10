@@ -120,7 +120,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private var haveInsets = false
     /// How far the keyboard currently overlaps the bottom of the thread view.
     private var keyboardOverlap: CGFloat = 0
-    /// Last window bottom safe-area inset seen, to detect orientation changes.
+    /// Last window bottom safe-area inset seen, so a change to it (none in portrait) is applied.
     private var lastHomeInset: CGFloat = -1
     /// Whether the initial keyboard overlap has been synced once attached to a window.
     private var syncedWindow = false
