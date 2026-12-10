@@ -220,7 +220,11 @@ private struct ReplyTextView: UIViewRepresentable {
             let quote = UIAction(title: "Quote in Reply", image: UIImage(systemName: "text.quote")) { [weak textView, weak session] _ in
                 textView?.resignFirstResponder()
                 Haptics.tap()
-                session?.quote = passage
+                // The quote opens the message box: in the box's own animation, which the chat
+                // above then follows rather than jumping.
+                withAnimation(ComposerView.focusAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
+                    session?.quote = passage
+                }
             }
             return UIMenu(children: [quote] + suggestedActions)
         }

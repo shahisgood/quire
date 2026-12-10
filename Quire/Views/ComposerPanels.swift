@@ -3,7 +3,7 @@ import SwiftUI
 
 // The message box's two windows, in place of system menus: attach (camera, photos, files, and the
 // project the chat lives in) and the model (what's answering, how hard it thinks, the last few
-// models, and the way into the full picker).
+// models if you've asked for them, and the way into the full picker).
 
 // MARK: - Attach
 
@@ -41,18 +41,24 @@ struct AttachPanel: View {
                     .padding(.horizontal, Space.xs)
             }
             RecentPhotos { id in panels.ask(.asset(id)) }
-            HStack(spacing: Space.s) {
-                if CameraPicker.isAvailable {
-                    PanelTile(title: "Camera", symbol: "camera") { panels.ask(.camera) }
-                }
-                PanelTile(title: "Photos", symbol: "photo.on.rectangle") { panels.ask(.photos) }
-                PanelTile(title: "Files", symbol: "folder") { panels.ask(.files) }
-                if UIPasteboard.general.hasImages {
-                    PanelTile(title: "Paste", symbol: "doc.on.clipboard") { panels.ask(.paste) }
-                }
-            }
+            PanelChoices(choices: sources)
             projectRow
         }
+    }
+
+    /// Where else a message's attachments come from, side by side in one band: the photos above
+    /// are the big, quick choice; these are the way to everything else.
+    private var sources: [PanelChoices.Choice] {
+        var list: [PanelChoices.Choice] = []
+        if CameraPicker.isAvailable {
+            list.append(.init(title: "Camera", symbol: "camera") { panels.ask(.camera) })
+        }
+        list.append(.init(title: "Photos", symbol: "photo.on.rectangle") { panels.ask(.photos) })
+        list.append(.init(title: "Files", symbol: "folder") { panels.ask(.files) })
+        if UIPasteboard.general.hasImages {
+            list.append(.init(title: "Paste", symbol: "doc.on.clipboard") { panels.ask(.paste) })
+        }
+        return list
     }
 
     /// The project this chat is in, or the way into one.
@@ -148,8 +154,11 @@ struct ModelPanel: View {
     let session: ChatSession
     let openModels: () -> Void
     let openSettings: () -> Void
-    let close: () -> Void
+    let panels: ChatPanels
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The close a picked level has asked for, a beat away (see `closeSoon`).
+    @State private var closing: Task<Void, Never>? = nil
 
     private var model: ORModel? { session.model }
 
@@ -178,6 +187,12 @@ struct ModelPanel: View {
             }
         }
         .padding(Space.m)
+        // A close asked for by a picked level belongs to this window alone: once it has closed
+        // or given way to another, it mustn't go on to close that one.
+        .onChange(of: panels.open) { _, open in
+            if open != .model { closing?.cancel() }
+        }
+        .onDisappear { closing?.cancel() }
     }
 
     /// What's answering in this chat, set out like a heading, with what it is underneath.
@@ -230,22 +245,38 @@ struct ModelPanel: View {
             SlidingSegments(options: options, selection: Binding(get: { selected }, set: { value in
                 if value == "off" { session.setThinking(nil) }
                 else if let e = ReasoningEffort(rawValue: value) { session.setThinking(e) }
-            }))
+            }), onPick: { _ in closeSoon() })
             .accessibilityLabel("Thinking")
         }
     }
 
+    /// The last three models used besides this one, when Recent models is on (Settings →
+    /// Appearance). Off by default, so the window is just the model and how hard it thinks.
     private var recents: [ORModel] {
-        Array(app.settings.recentModelIds
+        guard app.settings.ui.recentModels else { return [] }
+        return Array(app.settings.recentModelIds
             .filter { $0 != session.chat.modelId }
             .compactMap { app.model($0) }
-            .prefix(4))
+            .prefix(3))
+    }
+
+    /// A level picked (or the one already chosen, tapped again) closes the window, as a menu
+    /// closes once you've chosen: a beat after the selection starts to slide, so you see where it
+    /// lands before the window folds back into the button, which now shows that level.
+    private func closeSoon() {
+        let beat = reduceMotion ? 60 : 180
+        closing?.cancel()
+        closing = Task {
+            try? await Task.sleep(for: .milliseconds(beat))
+            guard !Task.isCancelled, panels.open == .model else { return }
+            panels.close()
+        }
     }
 
     private func use(_ id: String) {
         Haptics.selection()
         session.setModel(id)
-        close()
+        panels.close()
     }
 
     /// "Anthropic · 200k · $3 / $15".
@@ -343,10 +374,13 @@ struct RecentPhotos: View {
     }
 }
 
-/// A square of one photo, filled in once its thumbnail has been made.
+/// A square of one photo, filled in once its thumbnail has been made. Big enough to tell one
+/// photo from the next at a glance: three across a phone's window, with the fourth showing at the
+/// edge to say the row goes on.
 private struct AssetThumb: View {
     let asset: PHAsset
     @State private var image: UIImage? = nil
+    nonisolated static let side: CGFloat = 96
 
     var body: some View {
         Color.qInk.opacity(0.06)
@@ -358,7 +392,7 @@ private struct AssetThumb: View {
                         .transition(.opacity)
                 }
             }
-            .frame(width: 72, height: 72)
+            .frame(width: Self.side, height: Self.side)
             .clipShape(.rect(cornerRadius: Radius.panelInner, style: .continuous))
             .animation(.easeOut(duration: 0.2), value: image != nil)
             .task(id: asset.localIdentifier) { image = await Self.thumbnail(asset) }
@@ -370,7 +404,7 @@ private struct AssetThumb: View {
             options.deliveryMode = .highQualityFormat
             options.resizeMode = .fast
             options.isNetworkAccessAllowed = true
-            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 216, height: 216),
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: Self.side * 3, height: Self.side * 3),
                                                   contentMode: .aspectFill, options: options) { image, _ in
                 c.resume(returning: image)
             }

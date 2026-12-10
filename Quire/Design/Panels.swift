@@ -339,35 +339,89 @@ struct PanelHeading: View {
     }
 }
 
-/// A big square choice: a symbol over its name, on a quiet tile.
-struct PanelTile: View {
-    let title: String
-    let symbol: String
-    var dimmed = false
-    let action: () -> Void
+/// A few choices side by side in one quiet band, each a symbol beside its name, with a hairline
+/// between them: where else an attachment can come from, say. The band sits a window's padding in,
+/// so it takes the window's inner radius, and a choice under the finger lights up inside it with
+/// corners concentric with the band's. Where the names don't all fit (the largest text sizes), the
+/// whole band shows symbols alone, never a mix of the two.
+struct PanelChoices: View {
+    struct Choice {
+        let title: String
+        let symbol: String
+        let action: () -> Void
+    }
+
+    let choices: [Choice]
+
+    /// How far in from the band's edge a choice lights up.
+    private static let inset = Space.xs
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: Space.s) {
-                Image(systemName: symbol)
-                    .font(.system(size: 21, weight: .regular))
-                    .frame(height: 26)
-                Text(title)
-                    .font(.footnote.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(dimmed ? Color.qInk2 : Color.qInk)
-            .frame(maxWidth: .infinity, minHeight: 78)
-            .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: Radius.panelInner, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: Radius.panelInner, style: .continuous)
-                    .strokeBorder(Color.qInk.opacity(0.05), lineWidth: 1)
-            }
-            .contentShape(.rect(cornerRadius: Radius.panelInner, style: .continuous))
+        // Decided for the band as a whole: the named band is the first choice, taken only if every
+        // name fits at its own width.
+        ViewThatFits(in: .horizontal) {
+            band(named: true)
+            band(named: false)
         }
-        .buttonStyle(PressableStyle(scale: 0.96))
-        .accessibilityLabel(title)
+    }
+
+    private func band(named: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.panelInner, style: .continuous)
+        return HStack(spacing: 0) {
+            ForEach(choices.indices, id: \.self) { index in
+                if index > 0 {
+                    Capsule()
+                        .fill(Color.qInk.opacity(0.1))
+                        .frame(width: 1, height: 18)
+                        .accessibilityHidden(true)
+                }
+                Button(action: choices[index].action) {
+                    label(choices[index], named: named)
+                        .foregroundStyle(Color.qInk)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(PanelChoiceStyle(radius: Radius.panelInner - Self.inset))
+                .accessibilityLabel(choices[index].title)
+            }
+        }
+        .padding(Self.inset)
+        .background(Color.qInk.opacity(0.06), in: shape)
+        .overlay {
+            shape.strokeBorder(Color.qInk.opacity(0.05), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func label(_ choice: Choice, named: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: choice.symbol)
+                .font(.system(size: 15, weight: .medium))
+            if named {
+                Text(choice.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, Space.xs)
+        .fixedSize()
+    }
+}
+
+/// A choice in a band lights up the moment the finger lands and gives a little under it, as a key
+/// does; letting go, the light fades.
+private struct PanelChoiceStyle: ButtonStyle {
+    let radius: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.qInk.opacity(configuration.isPressed ? 0.09 : 0))
+                    .animation(configuration.isPressed ? nil : .easeOut(duration: 0.2), value: configuration.isPressed)
+            }
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
     }
 }
 

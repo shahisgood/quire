@@ -32,6 +32,9 @@ nonisolated enum ProviderStyle {
 struct SlidingSegments<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
+    /// Told of every tap on an option, the one already chosen included, once the selection has
+    /// started to move: for a control in a window that closes when something is picked.
+    var onPick: ((Value) -> Void)? = nil
     @Namespace private var ns
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -49,9 +52,11 @@ struct SlidingSegments<Value: Hashable>: View {
     private func segment(_ value: Value, _ label: String) -> some View {
         let on = value == selection
         return Button {
-            guard !on else { return }
-            Haptics.selection()
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.bouncy) { selection = value }
+            if !on {
+                Haptics.selection()
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.bouncy) { selection = value }
+            }
+            onPick?(value)
         } label: {
             Text(label)
                 .font(.footnote.weight(on ? .semibold : .medium))

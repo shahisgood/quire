@@ -184,11 +184,20 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ tv: UITextView) {
-            if !parent.focused { parent.focused = true }
+            if !parent.focused { setFocused(true) }
         }
 
         func textViewDidEndEditing(_ tv: UITextView) {
-            if parent.focused { parent.focused = false }
+            if parent.focused { setFocused(false) }
+        }
+
+        /// The keyboard came or went from the text view's side (a tap on the words, a tap on the
+        /// chat that puts the keyboard away): made in the box's own animation, as the box's own
+        /// changes of focus are, so the chat above moves with the box rather than a frame ahead.
+        private func setFocused(_ on: Bool) {
+            withAnimation(ComposerView.focusAnimation(reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
+                parent.focused = on
+            }
         }
     }
 }
@@ -226,13 +235,37 @@ final class ComposerUITextView: UITextView {
     // While you type, any scroll the text view makes for itself (keeping the caret in view) is
     // made at once rather than glided, for the reason above. A finger's own scrolling and its
     // momentum don't come through here and are left as they are.
+    //
+    // Until it scrolls, though, it makes none. While the box still grows with the text, a new line
+    // is laid out before the box has grown to show it, and UITextView would scroll that line into
+    // view at once: the words would jump up a line, then back down as the box caught up. So while
+    // scrolling is off the text stays at its first line, and the new line is uncovered as the box
+    // grows (see `Coordinator.textViewDidChange`).
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set { super.contentOffset = isScrollEnabled ? newValue : CGPoint(x: newValue.x, y: top) }
+    }
+
     override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
-        super.setContentOffset(contentOffset, animated: animated && !isFirstResponder)
+        let offset = isScrollEnabled ? contentOffset : CGPoint(x: contentOffset.x, y: top)
+        super.setContentOffset(offset, animated: animated && !isFirstResponder)
     }
 
     override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        guard isScrollEnabled else { return }
         super.scrollRectToVisible(rect, animated: animated && !isFirstResponder)
     }
+
+    /// Lines taken out until the text fits again: it stops scrolling and is shown from its first
+    /// line, as it was before it began to scroll.
+    override var isScrollEnabled: Bool {
+        didSet {
+            if oldValue, !isScrollEnabled { super.contentOffset = CGPoint(x: super.contentOffset.x, y: top) }
+        }
+    }
+
+    /// Where the text rests when it isn't scrolled: its first line at the top.
+    private var top: CGFloat { -adjustedContentInset.top }
 
     /// Return on a hardware keyboard sends. Key commands only come from hardware keyboards, so the
     /// on-screen Return still makes a new line; and while an input method is composing, Return is

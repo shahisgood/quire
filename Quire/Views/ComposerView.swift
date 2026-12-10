@@ -73,6 +73,19 @@ struct ComposerView: View {
             && panels.open != .model
     }
 
+    /// How the box opens out and folds, and rises and settles as the keyboard comes and goes.
+    /// Every change of focus is made inside it (here, and by the text view itself), not only left
+    /// to this view's own animations: those reach the box alone, and the chat above, whose end
+    /// moves with the box's top edge, would take the change in one frame while the box glided.
+    static func focusAnimation(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : Motion.morph
+    }
+
+    private func focus(_ on: Bool) {
+        guard focused != on else { return }
+        withAnimation(Self.focusAnimation(reduceMotion: reduceMotion)) { focused = on }
+    }
+
     var body: some View {
         let layout = collapsed
             ? AnyLayout(HStackLayout(alignment: .center, spacing: Space.s))
@@ -138,12 +151,12 @@ struct ComposerView: View {
             let f = proxy.frame(in: .named(ChatPanels.space))
             return CGRect(x: f.minX.rounded(), y: 0, width: f.width.rounded(), height: 0)
         } action: { panels.composer = $0 }
-        .gesture(TapGesture().onEnded { focused = true }, including: collapsed ? .all : .subviews)
+        .gesture(TapGesture().onEnded { focus(true) }, including: collapsed ? .all : .subviews)
         .padding(.horizontal, collapsed ? Rest.side : Self.inset)
         .padding(.bottom, bottomSpace)
         .background { HomeIndicator.Probe(inset: $homeInset) }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.morph, value: collapsed)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.morph, value: focused)
+        .animation(Self.focusAnimation(reduceMotion: reduceMotion), value: collapsed)
+        .animation(Self.focusAnimation(reduceMotion: reduceMotion), value: focused)
         .animation(reduceMotion ? nil : Motion.quick, value: attachments)
         .animation(reduceMotion ? nil : Motion.quick, value: noteText)
         .animation(reduceMotion ? nil : Motion.quick, value: session.quote)
@@ -167,7 +180,7 @@ struct ComposerView: View {
         }
         // A passage quoted from a message: the box opens on it, ready for the question.
         .onChange(of: session.quote) { _, quote in
-            if quote != nil { focused = true }
+            if quote != nil { focus(true) }
         }
         // What the attach window asked for, once it has closed.
         .onChange(of: panels.request) { _, request in
@@ -197,7 +210,7 @@ struct ComposerView: View {
         // Room to write at length, grown from the expand button.
         .fullScreenCover(isPresented: $writing, onDismiss: {
             // Back in the box, with the keyboard, at the end of what was written.
-            focused = true
+            focus(true)
         }) {
             WritingSpace(text: $text, placeholder: placeholder, face: typedFace, theme: app.settings.ui.colorTheme,
                          attachments: attachments.count, canSend: canSend,
@@ -279,7 +292,7 @@ struct ComposerView: View {
         Button {
             Haptics.selection()
             panels.close()
-            focused = false
+            focus(false)
             writing = true
         } label: {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -384,7 +397,7 @@ struct ComposerView: View {
     // MARK: Model and thinking
 
     /// "DeepSeek V4 Flash · High". Opens the model window: the thinking levels, the last few
-    /// models you've used, and the way into the full picker.
+    /// models you've used if Recent models is on, and the way into the full picker.
     private var modelMenu: some View {
         Button {
             Haptics.selection()
@@ -396,11 +409,13 @@ struct ComposerView: View {
         // Where the model window grows out of.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.model] = $0 }
         .accessibilityLabel(modelAccessibilityLabel)
-        .accessibilityHint("Thinking level, recent models, or another model")
+        .accessibilityHint(app.settings.ui.recentModels ? "Thinking level, recent models, or another model" : "Thinking level, or another model")
     }
 
-    /// The model by name, then how hard it thinks in a small capsule of its own, set into the
-    /// pill's end the same few points in all round, so the two curves run parallel.
+    /// The model by name, then how hard it thinks in a small capsule of its own. The capsule is set
+    /// into the pill's end the same few points in all round (`Space.xs`), so its radius is the
+    /// pill's less that inset and the two curves run parallel. It's in the box's own ink: the
+    /// accent is for what's alive (send, the streaming cursor, a selection), not for a setting.
     private var modelPill: some View {
         let open = panels.open == .model
         let thinking = session.thinkingLabel
@@ -417,20 +432,16 @@ struct ComposerView: View {
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
             if let thinking {
-                HStack(spacing: 3) {
-                    Image(systemName: "sparkle")
-                        .font(.system(size: 9, weight: .bold))
-                    Text(thinking)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .contentTransition(.opacity)
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.qAccent)
-                .padding(.horizontal, Space.s)
-                .frame(height: Size.control - 2 * Space.xs)
-                .background(Color.qAccent.opacity(0.13), in: .capsule)
-                .transition(.scale(scale: 0.8, anchor: .trailing).combined(with: .opacity))
+                Text(thinking)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.qInk2)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .contentTransition(.opacity)
+                    .padding(.horizontal, Space.s)
+                    .frame(height: Size.control - 2 * Space.xs)
+                    .background(Color.qInk.opacity(open ? 0.12 : 0.08), in: .capsule)
+                    .transition(.scale(scale: 0.8, anchor: .trailing).combined(with: .opacity))
             }
         }
         .padding(.leading, Space.m)
@@ -589,8 +600,11 @@ struct ComposerView: View {
 
     private func removeButton(_ a: Attachment, onGlass: Bool) -> some View {
         Button {
-            attachments.removeAll { $0.id == a.id }
-            attachNote = nil
+            // In an animation the chat above can follow, as the box shrinks under it.
+            withAnimation(reduceMotion ? nil : Motion.quick) {
+                attachments.removeAll { $0.id == a.id }
+                attachNote = nil
+            }
             Haptics.tap()
         } label: {
             let mark = Image(systemName: "xmark")
@@ -618,16 +632,22 @@ struct ComposerView: View {
         .accessibilityLabel("Remove \(a.name)")
     }
 
+    /// Each change here changes the box's height, and the chat above moves with the box, so each is
+    /// made in an animation the chat can follow too, not left to this view's own (see
+    /// `focusAnimation`). The first, which may open out a folded box, in the box's own motion.
     private func add(_ make: () async throws -> Attachment) async {
-        loadingAttachments += 1
-        defer { loadingAttachments -= 1 }
+        let quick: Animation? = reduceMotion ? nil : Motion.quick
+        withAnimation(Self.focusAnimation(reduceMotion: reduceMotion)) { loadingAttachments += 1 }
+        defer { withAnimation(quick) { loadingAttachments -= 1 } }
         do {
             let a = try await make()
-            attachments.append(a)
-            attachNote = nil
+            withAnimation(quick) {
+                attachments.append(a)
+                attachNote = nil
+            }
             Haptics.selection()
         } catch {
-            attachNote = error.localizedDescription
+            withAnimation(quick) { attachNote = error.localizedDescription }
         }
     }
 

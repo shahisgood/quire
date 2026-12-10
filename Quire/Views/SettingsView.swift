@@ -1241,6 +1241,8 @@ private struct AppearanceSettings: View {
                           footer: Text("Reasoning traces stay open while the model is still thinking either way. With a hardware keyboard, Shift-Return adds a line.")) {
                 toggleRow("Context window", isOn: $app.settings.ui.showContext,
                           help: "Once a chat has begun, a ring in the top corner shows how much of the model's context it fills. Tap it to see what fills it, square by square: instructions, memory, your messages, replies, images and files.")
+                toggleRow("Recent models", isOn: $app.settings.ui.recentModels,
+                          help: "The model window above the message box also lists the last three models you've used, each a tap away. Off, it shows the model, its thinking levels and the way into every model.")
                 toggleRow("Site icons", isOn: $app.settings.ui.siteIcons,
                           help: "Each source a reply cites shows its site's icon beside its name. Icons come from DuckDuckGo's icon service, which is told the site's address and nothing else. Off, none are fetched.")
                 SettingRow("Tell me when a reply is done",

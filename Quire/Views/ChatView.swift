@@ -298,17 +298,18 @@ struct ChatView: View {
                            panels.close()
                            showSettings = true
                        },
-                       close: panels.close)
+                       panels: panels)
         }
     }
 
     // MARK: Behaviour
 
-    /// Once the select sheet has closed, so the message box can take the keyboard.
+    /// Once the select sheet has closed, so the message box can take the keyboard. The quote opens
+    /// the box, so it's set in the box's own animation, which the chat above then follows.
     private func takeQuote() {
         guard let q = pendingQuote else { return }
         pendingQuote = nil
-        session.quote = q
+        withAnimation(ComposerView.focusAnimation(reduceMotion: reduceMotion)) { session.quote = q }
     }
 
     private func shareMarkdown() {

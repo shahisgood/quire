@@ -471,6 +471,8 @@ nonisolated struct UISettings: Codable, Hashable, Sendable {
     var siteIcons: Bool
     /// iOS only: a notification when a reply finishes while Quire is in the background.
     var notifyReplies: Bool
+    /// iOS only: the last few models you've used, listed in the model window above the message box.
+    var recentModels: Bool
 
     static let defaultTextStrength = 0.86
 
@@ -482,6 +484,7 @@ nonisolated struct UISettings: Codable, Hashable, Sendable {
         geistStyle = .serif
         siteIcons = true
         notifyReplies = false
+        recentModels = false
     }
 
     init(from decoder: Decoder) throws {
@@ -501,6 +504,7 @@ nonisolated struct UISettings: Codable, Hashable, Sendable {
         geistStyle = c.lenient(.geistStyle, .serif)
         siteIcons = c.lenient(.siteIcons, true)
         notifyReplies = c.lenient(.notifyReplies, false)
+        recentModels = c.lenient(.recentModels, false)
     }
 }
 
