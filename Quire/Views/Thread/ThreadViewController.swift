@@ -801,11 +801,6 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     }
 
     private func removeBoundsAnimations() {
-        // Not while the thread itself is being moved or resized (a rotation): its size animates
-        // under the same keys as an offset does, and taking that away would draw the rows at the
-        // new size while the view is still turning. UIKit doesn't document the keys, so the frame
-        // change is told by the position animating, which an offset never does.
-        if cv.layer.animationKeys()?.contains(where: { $0.hasPrefix("position") }) == true { return }
         for key in cv.layer.animationKeys() ?? [] where key.hasPrefix("bounds") {
             cv.layer.removeAnimation(forKey: key)
         }

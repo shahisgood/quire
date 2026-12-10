@@ -2,7 +2,7 @@
 
 A native SwiftUI version of [Quire](https://github.com/shahisgood/quire), the single-user OpenRouter chat client, with everything the web app does. No backend, no accounts, no analytics. Your chats are stored only on the phone and the key lives in the Keychain. Network traffic goes to `openrouter.ai` (or the API base URL you set yourself), and, unless you turn Site icons off, to DuckDuckGo's icon service, which is told only the domain of a site a reply cites. Links you tap open in Safari inside Quire.
 
-Requires **iOS 26**. Built on GitHub's macOS runners, so you don't need a Mac.
+Requires **iOS 26**, and runs in portrait. Built on GitHub's macOS runners, so you don't need a Mac.
 
 ## What's in it
 
