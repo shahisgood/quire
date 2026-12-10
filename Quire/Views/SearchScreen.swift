@@ -53,7 +53,8 @@ struct SearchScreen: View {
                 if app.searchOpen && !focused { focused = true }
             }
         }
-        .accessibilityAddTraits(.isModal)
+        // Modal while it's open; fading out, VoiceOver can already reach the menu beneath.
+        .accessibilityAddTraits(app.searchOpen ? .isModal : [])
         .accessibilityAction(.escape) { close() }
     }
 

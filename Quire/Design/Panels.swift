@@ -84,97 +84,130 @@ final class ChatPanels {
 // MARK: - Layer
 
 /// The chat-wide layer the windows live in: a light veil over the conversation (tap it to close),
-/// and the window itself, in the corner its control is in. Sits inside the chat's safe area, so a
-/// window from the message box rests just above it and one from the bar just below that.
+/// and the windows themselves, each in the corner its control is in. Sits inside the chat's safe
+/// area, so a window from the message box rests just above it and one from the bar just below that.
 ///
 /// A window doesn't fade in over the chat: it grows out of the button that opened it. The glass
 /// starts the button's own size, where the button is, and unfurls to the window on a spring with a
 /// breath of give at the end, its contents rising out of that corner as it goes, so the button
 /// reads as having opened into it. Closing, it folds straight back into the button, quicker and
-/// without the give. One value, `progress`, drives the glass, the contents and the veil, so they
-/// can never drift apart, and a close caught mid-open turns round from wherever it is.
+/// without the give. Each window has one value, its `progress`, which drives its glass and its
+/// contents, so the two can never drift apart, and a window caught on its way turns round from
+/// wherever it is. Opened while another is up, the new window grows out of its button as the old
+/// one folds back into its own, both at once; the veil has a value of its own, so it stays up
+/// between them rather than dipping.
 struct PanelLayer<Content: View>: View {
     let panels: ChatPanels
     @ViewBuilder let content: (ChatPanel) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The window on screen: kept through its closing, after `panels.open` has let it go.
-    @State private var shown: ChatPanel? = nil
-    /// 0 folded into its button, 1 open.
-    @State private var progress: CGFloat = 0
-    /// Counts openings and closings, so a close that finishes late can't remove a newer window.
-    @State private var turn = 0
+    /// The windows on screen, oldest first: the open one, and any still folding back into their
+    /// buttons after `panels.open` has let them go.
+    @State private var shown: [ChatPanel] = []
+    /// How open each window on screen is: 0 folded into its button, 1 open.
+    @State private var progress: [ChatPanel: CGFloat] = [:]
+    /// The veil, 0 clear to 1 at its full strength.
+    @State private var veil: CGFloat = 0
+    /// Counts each window's openings and closings, so a fold that finishes late can't take away a
+    /// window that has opened again since.
+    @State private var turns: [ChatPanel: Int] = [:]
 
     private var opening: Animation { reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.34, bounce: 0.12) }
     private var closing: Animation { reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.24, bounce: 0) }
 
     var body: some View {
         GeometryReader { geo in
-            let alignment: Alignment = shown?.fromTop == true ? .topTrailing : .bottomLeading
-            let span = windowSpan(for: shown, in: geo)
-            ZStack(alignment: alignment) {
-                Color.black.opacity(0.16 * min(1, max(0, progress)))
+            ZStack {
+                Color.black.opacity(0.16 * min(1, max(0, veil)))
                     .ignoresSafeArea()
                     .contentShape(.rect)
                     .onTapGesture { panels.close() }
                     .allowsHitTesting(panels.open != nil)
                     .accessibilityHidden(true)
-                if let shown {
-                    // Always leaves a band of veil to tap, even with the keyboard up.
-                    PanelCard(panel: shown,
-                              width: span.width,
-                              maxHeight: max(160, geo.size.height - 56),
-                              progress: progress,
-                              seed: seed(for: shown, in: geo.frame(in: .global), lead: span.lead),
-                              onClose: panels.close,
-                              onReady: {
-                                  guard panels.open == shown else { return }
-                                  withAnimation(opening) { progress = 1 }
-                              }) {
-                        content(shown)
-                    }
-                    .padding(shown.fromTop ? .trailing : .leading, span.lead)
-                    .padding(shown.fromTop ? .top : .bottom, Space.s)
-                    .id(shown)
+                ForEach(shown, id: \.self) { panel in
+                    card(panel, in: geo)
+                        // The open window in front of any folding away beneath it.
+                        .zIndex(panels.open == panel ? 1 : 0)
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: alignment)
+            .frame(width: geo.size.width, height: geo.size.height)
             // The box folding or opening under a window takes the window with it, in step.
             .animation(reduceMotion ? nil : Motion.morph, value: panels.composer)
         }
-        .allowsHitTesting(shown != nil)
-        .onChange(of: panels.open) { _, open in present(open) }
+        .allowsHitTesting(!shown.isEmpty)
+        .onChange(of: panels.open) { old, open in present(open, after: old) }
     }
 
-    private func present(_ open: ChatPanel?) {
-        turn += 1
-        let mine = turn
-        if let open {
-            guard open != shown else {
-                withAnimation(opening) { progress = 1 }
-                return
-            }
-            // A new window (or one in place of another) starts folded; it unfurls once its
-            // contents have been measured (see `PanelCard.onReady`).
+    /// One window, in its own corner of the layer: the message box's windows rest at the bottom
+    /// left, the bar's at the top right, and while one gives way to another both can be up.
+    private func card(_ panel: ChatPanel, in geo: GeometryProxy) -> some View {
+        let span = windowSpan(for: panel, in: geo)
+        // Always leaves a band of veil to tap, even with the keyboard up.
+        return PanelCard(panel: panel,
+                         width: span.width,
+                         maxHeight: max(160, geo.size.height - 56),
+                         progress: progress[panel] ?? 0,
+                         seed: seed(for: panel, in: geo.frame(in: .global), lead: span.lead),
+                         isOpen: panels.open == panel,
+                         onClose: panels.close,
+                         onReady: { unfurl(panel) }) {
+            content(panel)
+        }
+        .padding(panel.fromTop ? .trailing : .leading, span.lead)
+        .padding(panel.fromTop ? .top : .bottom, Space.s)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: panel.fromTop ? .topTrailing : .bottomLeading)
+    }
+
+    private func present(_ open: ChatPanel?, after old: ChatPanel?) {
+        // Only the window that has just given way folds: one already folding carries on as it was.
+        if let old, old != open { fold(old) }
+        guard let open else {
+            withAnimation(closing) { veil = 0 }
+            return
+        }
+        if shown.contains(open) {
+            // Caught on its way back into its button, it turns round from where it is.
+            unfurl(open)
+        } else {
+            // A new window starts folded, and unfurls once its contents have been measured (see
+            // `PanelCard.onReady`).
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) {
-                progress = 0
-                shown = open
+                progress[open] = 0
+                shown.append(open)
             }
-        } else {
-            withAnimation(closing) { progress = 0 } completion: {
-                if turn == mine { shown = nil }
-            }
+        }
+    }
+
+    private func unfurl(_ panel: ChatPanel) {
+        guard panels.open == panel else { return }
+        // A newer turn, so a fold of this window still under way doesn't take it away as it ends.
+        turns[panel, default: 0] += 1
+        withAnimation(opening) {
+            progress[panel] = 1
+            veil = 1
+        }
+    }
+
+    private func fold(_ panel: ChatPanel) {
+        guard shown.contains(panel) else { return }
+        turns[panel, default: 0] += 1
+        let mine = turns[panel]
+        // With nothing left to fold (a window closed before it unfurled), this ends at once.
+        withAnimation(closing) { progress[panel] = 0 } completion: {
+            guard turns[panel] == mine else { return }
+            shown.removeAll { $0 == panel }
+            progress[panel] = nil
         }
     }
 
     /// How wide the window is and how far it stands in from its side. The message box's windows
     /// take the box's own span, so they line up with its edges whether it's folded or open; the
     /// bar's keeps a standard margin. Never wider than a phone's, on a big screen.
-    private func windowSpan(for panel: ChatPanel?, in geo: GeometryProxy) -> (width: CGFloat, lead: CGFloat) {
+    private func windowSpan(for panel: ChatPanel, in geo: GeometryProxy) -> (width: CGFloat, lead: CGFloat) {
         let full = geo.size.width
         let standard = (width: min(440, full - 2 * Space.m), lead: Space.m)
-        guard let panel, !panel.fromTop else { return standard }
+        guard !panel.fromTop else { return standard }
         let box = panels.composer
         let lead = box.minX - geo.frame(in: .named(ChatPanels.space)).minX
         guard box.width > 0, lead >= 0, lead + box.width <= full + 0.5 else { return standard }
@@ -207,13 +240,17 @@ struct PanelSeed: Equatable {
 /// The window: glass with a hairline, as tall as what's in it up to the room there is, scrolling
 /// past that. Its contents are laid out at their full size from the start and the glass opens
 /// over them, so nothing reflows as it grows. While a finger drags it back toward where it came
-/// from, it follows; let go far or fast enough and it closes, otherwise it springs home.
+/// from, it follows; let go far or fast enough and it closes, otherwise it springs home, either way
+/// at the speed the finger was going.
 struct PanelCard<Content: View>: View {
     let panel: ChatPanel
     let width: CGFloat
     let maxHeight: CGFloat
     let progress: CGFloat
     let seed: PanelSeed?
+    /// Open, or opening. Once it starts to close it takes no touches and VoiceOver passes it by:
+    /// a tap meant for what's underneath lands there, and focus can go back to the button.
+    let isOpen: Bool
     let onClose: () -> Void
     /// Called once the contents have been measured, which is when the window can unfurl to them.
     let onReady: () -> Void
@@ -277,12 +314,17 @@ struct PanelCard<Content: View>: View {
         .offset(x: (seed?.dx ?? 0) * (1 - p), y: (seed?.dy ?? 0) * (1 - p) + dragOffset)
         .frame(width: width, height: fullHeight, alignment: corner)
         .gesture(swipe)
+        .allowsHitTesting(isOpen)
         .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
+        .accessibilityAddTraits(isOpen ? .isModal : [])
+        .accessibilityHidden(!isOpen)
         .accessibilityLabel(panel.title)
         .accessibilityFocused($focused)
         .accessibilityAction(.escape, onClose)
         .onAppear { focused = true }
+        .onChange(of: isOpen) { _, open in
+            if open { reopened() }
+        }
     }
 
     /// Toward home it follows the finger; the other way it gives a little and resists.
@@ -306,12 +348,37 @@ struct PanelCard<Content: View>: View {
                 guard vertical == true else { return }
                 let toward = v.translation.height * direction
                 let fling = v.predictedEndTranslation.height * direction
-                if toward > 64 || fling > 170 {
-                    onClose()
-                } else {
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.3, bounce: 0.15)) { drag = 0 }
-                }
+                let closes = toward > 64 || fling > 170
+                if closes { onClose() }
+                // With Reduce Motion a closing window only fades, so it fades where it was left
+                // rather than sliding back against the flick.
+                if closes && reduceMotion { return }
+                // Closing, it folds into its button from where the finger left it, not from where
+                // it rests; staying, it goes home. Both carry on from the finger's own speed.
+                withAnimation(release(closes: closes, velocity: v.velocity.height)) { drag = 0 }
             }
+    }
+
+    /// Caught while folding and opened again: VoiceOver comes back into it, anything a drag left
+    /// behind goes home, and it unfurls once more. A window already measured never measures again,
+    /// so this is the unfurl's cue, even when its fold had ended in the very moment it reopened.
+    private func reopened() {
+        focused = true
+        if drag != 0 {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.3, bounce: 0.15)) { drag = 0 }
+        }
+        if height > 0 { onReady() }
+    }
+
+    /// Picks up the finger's speed, as the menu does when it's let go: in step with the fold when
+    /// the window closes, with a breath of give when it springs home.
+    private func release(closes: Bool, velocity: CGFloat) -> Animation {
+        if reduceMotion { return .easeOut(duration: 0.15) }
+        let duration = closes ? 0.24 : 0.3
+        let bounce = closes ? 0 : 0.15
+        guard abs(drag) > 1 else { return .spring(duration: duration, bounce: bounce) }
+        let relative = max(-12, min(12, Double(velocity / -drag)))
+        return .interpolatingSpring(duration: duration, bounce: bounce, initialVelocity: relative)
     }
 }
 

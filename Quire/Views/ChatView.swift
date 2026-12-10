@@ -48,6 +48,8 @@ struct ChatView: View {
     @State private var pendingQuote: String? = nil
     /// Quire's own windows over the chat: attach, the model, the context.
     @State private var panels = ChatPanels()
+    /// Where VoiceOver goes once the context window closes: the ring it came from.
+    @AccessibilityFocusState private var ringFocused: Bool
 
     init(session: ChatSession) {
         self.session = session
@@ -94,6 +96,17 @@ struct ChatView: View {
         .onDisappear { panels.close() }
         .onChange(of: menu.moving || app.menuOpen) { _, aside in
             if aside { panels.close() }
+        }
+        // The context window, closing, hands VoiceOver back to its ring, as the box's windows do
+        // to their buttons.
+        .onChange(of: panels.open) { old, open in
+            guard open == nil, old == .context, UIAccessibility.isVoiceOverRunning else { return }
+            Task {
+                // A beat, so VoiceOver has let go of the window before focus moves.
+                try? await Task.sleep(for: .milliseconds(120))
+                guard panels.open == nil else { return }
+                ringFocused = true
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         // The box and its windows measure themselves against the chat, not the screen.
@@ -264,6 +277,7 @@ struct ChatView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     ContextRingButton(session: session) { panels.toggle(.context) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.context] = $0 }
+                        .accessibilityFocused($ringFocused)
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }

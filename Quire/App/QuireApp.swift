@@ -140,11 +140,15 @@ struct RootView: View {
         .animation(menuAnimation, value: app.menuOpen)
         // Search, from the menu: a screen of its own over the menu and the page beside it. Outside
         // everything that slides, with a plain fade, so nothing of it is left behind as it goes.
+        // Fading out, it's already gone as far as touch goes: what's under it takes the next tap.
         .overlay {
-            if app.searchOpen {
-                SearchScreen()
-                    .transition(.opacity)
+            ZStack {
+                if app.searchOpen {
+                    SearchScreen()
+                        .transition(.opacity)
+                }
             }
+            .allowsHitTesting(app.searchOpen)
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: app.searchOpen)
         // Settings rises from the foot of the menu, where its gear is, as a sheet: swipe it down,

@@ -30,6 +30,8 @@ struct ComposerView: View {
     @State private var attachNote: String? = nil
     @State private var loadingAttachments = 0
     @State private var focused = false
+    /// Where VoiceOver goes once one of the box's windows closes: the button it came from.
+    @AccessibilityFocusState private var windowButton: ChatPanel?
     /// The writing space is open: the box's own text field stands aside meanwhile.
     @State private var writing = false
     /// How many lines the text runs to, for the expand button.
@@ -193,6 +195,17 @@ struct ComposerView: View {
             case .paste: pasteImage()
             case .asset(let id):
                 Task { await add { try await RecentPhotos.data(for: id) } }
+            }
+        }
+        // A window that closes hands VoiceOver back to the button that opened it, as a menu does.
+        // One that gives way to another hands it on to that one instead (see `PanelCard`).
+        .onChange(of: panels.open) { old, open in
+            guard open == nil, let old, old != .context, UIAccessibility.isVoiceOverRunning else { return }
+            Task {
+                // A beat, so VoiceOver has let go of the window before focus moves.
+                try? await Task.sleep(for: .milliseconds(120))
+                guard panels.open == nil else { return }
+                windowButton = old
             }
         }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 6, matching: .images)
@@ -360,6 +373,7 @@ struct ComposerView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.attach] = $0 }
         .accessibilityLabel(open ? "Close attach" : "Attach")
         .accessibilityHint(open ? "" : "Photos, camera, files and projects")
+        .accessibilityFocused($windowButton, equals: .attach)
     }
 
     /// What's going with the message, along the top of the box. The row runs the box's whole
@@ -410,6 +424,7 @@ struct ComposerView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.model] = $0 }
         .accessibilityLabel(modelAccessibilityLabel)
         .accessibilityHint(app.settings.ui.recentModels ? "Thinking level, recent models, or another model" : "Thinking level, or another model")
+        .accessibilityFocused($windowButton, equals: .model)
     }
 
     /// The model by name, then how hard it thinks in a small capsule of its own. The capsule is set
