@@ -124,6 +124,8 @@ struct RootView: View {
                             .accessibilityAction { app.closeMenu() }
                     }
                 }
+                // Closing, the strip is gone as far as touch goes, so the page takes the next tap.
+                .allowsHitTesting(app.menuOpen)
             }
             .overlay {
                 // Aside, the page becomes a sheet laid over the menu: its corners round as it
@@ -137,7 +139,12 @@ struct RootView: View {
             .accessibilityHidden(app.menuOpen)
         }
         .environment(menu)
-        .animation(menuAnimation, value: app.menuOpen)
+        // The menu's own slide, for when it opens or closes without a motion of its own: a tap, ☰,
+        // a place picked in it. A swipe let go of brings one that starts at the finger's speed,
+        // which this leaves alone.
+        .transaction(value: app.menuOpen) { t in
+            if t.animation == nil, !t.disablesAnimations { t.animation = menuAnimation }
+        }
         // Search, from the menu: a screen of its own over the menu and the page beside it. Outside
         // everything that slides, with a plain fade, so nothing of it is left behind as it goes.
         // Fading out, it's already gone as far as touch goes: what's under it takes the next tap.

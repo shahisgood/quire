@@ -8,6 +8,10 @@ import ObjectiveC
 /// Where the menu is while a finger moves it: pulled in from the leading edge over a home screen,
 /// or pushed back off it. Kept out of `AppModel` because it changes on every frame of a swipe;
 /// only `RootView`, the menu and the chat read it.
+///
+/// A swipe decides the moment the finger lets go: the menu is open (or not) from then on, and the
+/// slide that follows only shows it getting there, so a tap or another swipe during the slide acts
+/// on the menu as it now is.
 @Observable
 final class MenuDrawer {
     /// How far the menu reaches across the screen when open.
@@ -17,11 +21,10 @@ final class MenuDrawer {
     /// How far the open menu has been pushed back toward the leading edge (≤ 0), or a little
     /// further open (> 0) when it's pushed the other way.
     private(set) var closing: CGFloat = 0
-    /// Counts swipes, so the settle of one can't tidy up after the next, even one caught mid-way.
-    private var swipe = 0
     private var pulling = false
     private var pushing = false
-    /// Where a swipe started from: where the one before it was headed, if it was still settling.
+    /// Where a swipe started from: where the menu rests, or where the slide before it was headed
+    /// if that's still under way.
     private var base: CGFloat = 0
 
     /// The menu is on its way in or out under a finger.
@@ -31,10 +34,7 @@ final class MenuDrawer {
 
     func pullChanged(_ x: CGFloat, app: AppModel) {
         if !pulling {
-            // A new swipe every time, settling or not, so a pull that catches the menu on its
-            // way can't have the last one's ending land under the finger.
             pulling = true
-            swipe += 1
             base = opening ?? 0
             Haptics.prepare()
             // The keyboard goes as the menu starts to come in, not once it's there.
@@ -47,21 +47,14 @@ final class MenuDrawer {
     func pullEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
         pulling = false
         guard let from = opening else { return }
-        let id = swipe
         let reached = base + x
         let opens = v > 500 || (reached > width * 0.33 && v > -200)
-        let to: CGFloat = opens ? width : 0
         // Felt as the finger lets go, the moment the swipe commits; nothing for one that falls short.
         if opens { Haptics.tap() }
-        withAnimation(Self.settle(from: from, to: to, velocity: v, snapBack: !opens)) {
-            opening = to
-        } completion: { [self] in
-            guard swipe == id else { return }
-            // Already where it belongs, so hand over without a second slide.
-            Self.instantly {
-                if opens { app.menuOpen = true }
-                opening = nil
-            }
+        withAnimation(Self.settle(from: from, to: opens ? width : 0, velocity: v, snapBack: !opens)) {
+            if opens { app.menuOpen = true }
+            opening = nil
+            closing = 0
         }
     }
 
@@ -70,7 +63,6 @@ final class MenuDrawer {
     func pushChanged(_ x: CGFloat) {
         if !pushing {
             pushing = true
-            swipe += 1
             base = closing
             Haptics.prepare()
         }
@@ -80,19 +72,13 @@ final class MenuDrawer {
 
     func pushEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
         pushing = false
-        let id = swipe
         let reached = base + x
         let closes = v < -500 || (-reached > width * 0.33 && v < 200)
-        let to: CGFloat = closes ? -width : 0
         if closes { Haptics.tap() }
-        withAnimation(Self.settle(from: closing, to: to, velocity: v, snapBack: !closes)) {
-            closing = to
-        } completion: { [self] in
-            guard swipe == id, closes else { return }
-            Self.instantly {
-                app.menuOpen = false
-                closing = 0
-            }
+        withAnimation(Self.settle(from: closing, to: closes ? -width : 0, velocity: v, snapBack: !closes)) {
+            if closes { app.menuOpen = false }
+            opening = nil
+            closing = 0
         }
     }
 
@@ -112,12 +98,6 @@ final class MenuDrawer {
         guard abs(distance) > 1 else { return Motion.quick }
         let relative = max(-12, min(12, Double(velocity / distance)))
         return .interpolatingSpring(duration: snapBack ? 0.26 : 0.34, bounce: 0, initialVelocity: relative)
-    }
-
-    private static func instantly(_ body: () -> Void) {
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t, body)
     }
 }
 
