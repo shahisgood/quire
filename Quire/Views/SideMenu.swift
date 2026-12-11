@@ -377,16 +377,21 @@ private struct MenuRow: View {
     var trailing: String? = nil
     let action: () -> Void
     @ScaledMetric(relativeTo: .body) private var mark: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var column: CGFloat = MenuMetrics.markColumn
+    @ScaledMetric(relativeTo: .body) private var lift: CGFloat = MenuMetrics.markLift
 
     var body: some View {
         Button {
             Haptics.selection()
             action()
         } label: {
-            HStack(spacing: MenuMetrics.gap) {
+            // The mark is set from the words' baseline rather than centred on their line, and the
+            // count beside Projects shares that baseline.
+            HStack(alignment: .firstTextBaseline, spacing: MenuMetrics.gap) {
                 GlyphView(glyph, size: mark)
                     .foregroundStyle(Color.qInk)
-                    .frame(width: MenuMetrics.markColumn)
+                    .frame(width: column)
+                    .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + lift }
                 Text(title)
                     .font(.body)
                     .foregroundStyle(Color.qInk)
@@ -409,10 +414,16 @@ private struct MenuRow: View {
 }
 
 /// The menu's rows share one column for their marks and one gap to their words, so places and
-/// recent chats line up down the page.
+/// recent chats line up down the page. The column grows with the text, as the places' marks do,
+/// so a larger mark never reaches toward its word.
 private enum MenuMetrics {
     static let markColumn: CGFloat = 24
     static let gap: CGFloat = 14
+    /// How far above the words' baseline a place's mark has its middle, at the body size: halfway
+    /// between the middle of SF Pro's capitals and the middle of its lowercase. Centred on the
+    /// capitals, as it was until 1.9.4, the mark rode high beside words that are mostly lowercase
+    /// and hang a j or a g below the line.
+    static let markLift: CGFloat = 5.25
 }
 
 /// A recent chat: a mark for what kind it is (a chat, a project's, an incognito one), its title,
@@ -423,6 +434,7 @@ private struct RecentRow: View {
     let current: Bool
     let sheets: ListSheets
     @Environment(AppModel.self) private var app
+    @ScaledMetric(relativeTo: .body) private var column: CGFloat = MenuMetrics.markColumn
 
     var body: some View {
         let project = app.project(of: chat)
@@ -443,7 +455,7 @@ private struct RecentRow: View {
                             .foregroundStyle(Color.qInk2)
                     }
                 }
-                .frame(width: MenuMetrics.markColumn)
+                .frame(width: column)
                 .accessibilityHidden(true)
                 Text(chat.title)
                     .font(.body.weight(current ? .semibold : .regular))
