@@ -427,7 +427,7 @@ nonisolated enum Typeface: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 /// Which cut of Geist titles are set in, when the typeface is Geist. iOS only.
-nonisolated enum GeistStyle: String, Codable, CaseIterable, Hashable, Sendable { case serif, sans, mono, pixel }
+nonisolated enum GeistStyle: String, Codable, CaseIterable, Hashable, Sendable { case sans, serif, mono, pixel }
 /// The app's colours. iOS only; backups from the web app leave it at Quire.
 nonisolated enum AppTheme: String, Codable, CaseIterable, Hashable, Sendable { case quire, velvet, amethyst, pitch }
 
@@ -477,11 +477,11 @@ nonisolated struct UISettings: Codable, Hashable, Sendable {
     static let defaultTextStrength = 0.86
 
     init() {
-        theme = .dark; fontScale = 1; density = "comfortable"; readingFace = .serif; typeface = .geist; colorTheme = .quire
+        theme = .dark; fontScale = 1; density = "comfortable"; readingFace = .sans; typeface = .geist; colorTheme = .quire
         showReasoningByDefault = false; showCosts = true; sendOnEnter = true; hapticsEnabled = true
         textStrength = Self.defaultTextStrength
         showContext = false
-        geistStyle = .serif
+        geistStyle = .sans
         siteIcons = true
         notifyReplies = false
         recentModels = false
@@ -492,7 +492,7 @@ nonisolated struct UISettings: Codable, Hashable, Sendable {
         theme = c.lenient(.theme, .dark)
         fontScale = c.lenient(.fontScale, 1)
         density = c.lenient(.density, "comfortable")
-        readingFace = c.lenient(.readingFace, .serif)
+        readingFace = c.lenient(.readingFace, .sans)
         typeface = c.lenient(.typeface, .geist)
         colorTheme = c.lenient(.colorTheme, .quire)
         showReasoningByDefault = c.lenient(.showReasoningByDefault, false)
@@ -501,7 +501,7 @@ nonisolated struct UISettings: Codable, Hashable, Sendable {
         hapticsEnabled = c.lenient(.hapticsEnabled, true)
         textStrength = min(1, max(0.6, c.lenient(.textStrength, Self.defaultTextStrength)))
         showContext = c.lenient(.showContext, false)
-        geistStyle = c.lenient(.geistStyle, .serif)
+        geistStyle = c.lenient(.geistStyle, .sans)
         siteIcons = c.lenient(.siteIcons, true)
         notifyReplies = c.lenient(.notifyReplies, false)
         recentModels = c.lenient(.recentModels, false)

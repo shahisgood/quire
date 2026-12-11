@@ -403,7 +403,7 @@ extension GeistStyle {
 
     var blurb: String {
         switch self {
-        case .serif: "Geist's new serif: sharp, calm and modern. It comes in one weight for now, so bold shows by its ink."
+        case .serif: "Geist's new display serif: sharp and high in contrast, at its best in titles. It comes in one weight for now, so its bold and italic are the regular, thickened and slanted."
         case .sans: "The original: a geometric grotesque, clean at every size, with weights from light to black."
         case .mono: "Built for code and the terminal. Every letter on the same width, titles and replies too, if you like."
         case .pixel: "A bitmap face drawn on a square grid, for titles only. Replies are set in Geist Sans beside it."
@@ -437,7 +437,7 @@ extension UISettings {
 }
 
 nonisolated private struct DisplayFaceKey: EnvironmentKey {
-    static let defaultValue: Face = .geistSerif
+    static let defaultValue: Face = .geistSans
 }
 
 extension EnvironmentValues {

@@ -266,10 +266,11 @@ struct ChatListView: View {
 
 // MARK: - Row
 
-/// One chat in a list: its title in the serif and the time, a line of what was said last, and
-/// under it, in one quiet line, only the details that set it apart (a project where chats from
-/// several are mixed, a persona, a model other than the one a new chat would get, incognito) with
-/// the cost at the end. A dot before the time means a reply arrived that you haven't opened yet.
+/// One chat in a list: its title in the chosen typeface and the time, a line of what was said
+/// last, and under it, in one quiet line, only the details that set it apart (a project where
+/// chats from several are mixed, a persona, a model other than the one a new chat would get,
+/// incognito) with the cost at the end. A dot before the time means a reply arrived that you
+/// haven't opened yet.
 struct ChatRow: View {
     let chat: Chat
     var showsProject = false

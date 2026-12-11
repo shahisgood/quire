@@ -1127,8 +1127,8 @@ private struct AppearanceSettings: View {
     @State private var theme: AppTheme = .quire
     @State private var mode: ThemeChoice = .dark
     @State private var face: Typeface = .geist
-    @State private var geist: GeistStyle = .serif
-    @State private var replyFace: ReadingFace = .serif
+    @State private var geist: GeistStyle = .sans
+    @State private var replyFace: ReadingFace = .sans
     @State private var size: ReadingSize = .standard
     @State private var density = "comfortable"
     @State private var strength = UISettings.defaultTextStrength
@@ -1175,12 +1175,18 @@ private struct AppearanceSettings: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 SectionLabel(text: "Typeface").padding(.horizontal, Space.l)
                 TypefacePicker(selection: face, geist: geist) { picked in
+                    // Coming to Geist from another typeface starts at its Sans cut. Builds before
+                    // 1.9.3 saved Serif as the cut whatever the typeface, so the cut on file was
+                    // rarely one anybody chose.
+                    let cut: GeistStyle = picked == .geist && face != .geist ? .sans : geist
                     // Replies follow the typeface; they can be set apart again below.
-                    let reading: ReadingFace = picked == .geist ? geist.readingFace : (picked == .newYork ? .serif : .sans)
+                    let reading: ReadingFace = picked == .geist ? cut.readingFace : (picked == .newYork ? .serif : .sans)
                     AppearanceChange.apply {
                         face = picked
+                        geist = cut
                         replyFace = reading
                         app.settings.ui.typeface = picked
+                        app.settings.ui.geistStyle = cut
                         app.settings.ui.readingFace = reading
                     }
                 }
@@ -1271,15 +1277,21 @@ private struct AppearanceSettings: View {
         .onAppear {
             guard !loaded else { return }
             let ui = app.settings.ui
-            theme = ui.colorTheme
-            mode = ui.theme
-            face = ui.typeface
-            geist = ui.geistStyle
-            replyFace = ui.readingFace
-            size = ReadingSize(scale: ui.fontScale)
-            density = ui.density
-            strength = ui.textStrength
-            loaded = true
+            // The saved look goes in as the page is first drawn, so no control animates its way
+            // from the starting values above to it.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                theme = ui.colorTheme
+                mode = ui.theme
+                face = ui.typeface
+                geist = ui.geistStyle
+                replyFace = ui.readingFace
+                size = ReadingSize(scale: ui.fontScale)
+                density = ui.density
+                strength = ui.textStrength
+                loaded = true
+            }
         }
         // Dragging only moves the preview; the replies everywhere else catch up once you let go.
         .onChange(of: strength) { _, value in
@@ -1496,7 +1508,7 @@ private struct GeistCutPicker: View {
                         pick(s)
                     })) {
                         ForEach(GeistStyle.allCases, id: \.self) { s in
-                            Text(s == .serif ? "\(s.name) (default)" : s.name).tag(s)
+                            Text(s == .sans ? "\(s.name) (default)" : s.name).tag(s)
                         }
                     }
                 } label: {
