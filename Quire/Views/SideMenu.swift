@@ -162,7 +162,8 @@ struct SideMenu: View {
                 app.push(.section(.data))
             } label: {
                 // The reminder's mark takes the rows' column and gap, so its words start where
-                // the places' and recent chats' do at every text size.
+                // the places' and recent chats' do at every text size. The words then have the rest
+                // of the line, so they wrap no sooner than they must.
                 HStack(spacing: MenuMetrics.gap) {
                     Image(systemName: "externaldrive.badge.timemachine")
                         .font(.body)
@@ -176,7 +177,7 @@ struct SideMenu: View {
                             .font(.caption)
                             .foregroundStyle(Color.qInk2)
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(.rect)
             }
