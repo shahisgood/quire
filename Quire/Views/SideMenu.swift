@@ -14,6 +14,7 @@ struct SideMenu: View {
     @State private var pull = SearchPull()
     /// VoiceOver goes to the top of the menu when it opens, as it does into a window.
     @AccessibilityFocusState private var headFocused: Bool
+    @ScaledMetric(relativeTo: .body) private var markColumn: CGFloat = MenuMetrics.markColumn
 
     private static let recentCount = 12
 
@@ -160,11 +161,13 @@ struct SideMenu: View {
                 app.openSettings()
                 app.push(.section(.data))
             } label: {
-                HStack(spacing: Space.m) {
+                // The reminder's mark takes the rows' column and gap, so its words start where
+                // the places' and recent chats' do at every text size.
+                HStack(spacing: MenuMetrics.gap) {
                     Image(systemName: "externaldrive.badge.timemachine")
-                        .font(.system(size: 17))
+                        .font(.body)
                         .foregroundStyle(Color.qAccent)
-                        .frame(width: 26)
+                        .frame(width: markColumn)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Time for a backup")
                             .font(.subheadline.weight(.semibold))
@@ -391,7 +394,9 @@ private struct MenuRow: View {
                 GlyphView(glyph, size: mark)
                     .foregroundStyle(Color.qInk)
                     .frame(width: column)
-                    .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + lift }
+                    // The guide is a Sendable closure, so it takes the lift as a value rather
+                    // than reading it from the row.
+                    .alignmentGuide(.firstTextBaseline) { [lift] d in d[VerticalAlignment.center] + lift }
                 Text(title)
                     .font(.body)
                     .foregroundStyle(Color.qInk)
@@ -413,9 +418,10 @@ private struct MenuRow: View {
     }
 }
 
-/// The menu's rows share one column for their marks and one gap to their words, so places and
-/// recent chats line up down the page. The column grows with the text, as the places' marks do,
-/// so a larger mark never reaches toward its word.
+/// The menu's rows, and the backup reminder, share one column for their marks and one gap to their
+/// words, so places, the reminder and recent chats line up down the page. The column and every mark
+/// in it grow with the text, so a larger mark never reaches toward its word and a small one never
+/// sits adrift in a wide column.
 private enum MenuMetrics {
     static let markColumn: CGFloat = 24
     static let gap: CGFloat = 14
@@ -435,6 +441,8 @@ private struct RecentRow: View {
     let sheets: ListSheets
     @Environment(AppModel.self) private var app
     @ScaledMetric(relativeTo: .body) private var column: CGFloat = MenuMetrics.markColumn
+    @ScaledMetric(relativeTo: .body) private var symbol: CGFloat = 16
+    @ScaledMetric(relativeTo: .body) private var mark: CGFloat = 20
 
     var body: some View {
         let project = app.project(of: chat)
@@ -448,10 +456,10 @@ private struct RecentRow: View {
                     if let project {
                         // A project's chat wears the project's own symbol, in its colour.
                         Image(systemName: project.symbolName)
-                            .font(.system(size: 16, weight: .regular))
+                            .font(.system(size: symbol, weight: .regular))
                             .foregroundStyle(project.tintColor)
                     } else {
-                        GlyphView(.chat, size: 20, line: 1.4)
+                        GlyphView(.chat, size: mark, line: 1.4)
                             .foregroundStyle(Color.qInk2)
                     }
                 }
