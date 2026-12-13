@@ -243,7 +243,9 @@ final class ChatStage {
             slideIn(new)
         } else if shown != new {
             // Another chat while one's in front, or on its way: it takes that one's place, rising
-            // as it does, as a chat opened from a list always has.
+            // as it does, as a chat opened from a list always has. Its box is the island's, even if
+            // the one going rode away with its chat.
+            boxRides = false
             withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Motion.arrival) { shown = new }
             settle(to: 1)
         } else {
