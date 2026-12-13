@@ -76,7 +76,7 @@ struct ContextPanel: View {
                     .foregroundStyle(Color.qInk2)
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                     Text(Fmt.tokens(use.total))
-                        .displayFont { .system(.title2, design: $0).weight(.semibold).monospacedDigit() }
+                        .displayFont { .system(.title2, weight: .semibold, design: $0).monospacedDigit() }
                         .foregroundStyle(Color.qInk)
                         .contentTransition(.numericText(value: Double(use.total)))
                     Text(limit > 0 ? "of \(Fmt.context(limit)) tokens" : "tokens")

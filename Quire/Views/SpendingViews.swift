@@ -154,7 +154,7 @@ struct SpendingView: View {
     private func figure(_ value: String, _ caption: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value)
-                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
+                .displayFont { .system(.body, weight: .semibold, design: $0).monospacedDigit() }
                 .foregroundStyle(Color.qInk)
                 .contentTransition(.numericText())
             Text(caption)
@@ -422,7 +422,7 @@ struct SpendingView: View {
                                     .foregroundStyle(Color.qInk2)
                             }
                             Text(Fmt.tokens(p.count))
-                                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
+                                .displayFont { .system(.body, weight: .semibold, design: $0).monospacedDigit() }
                                 .foregroundStyle(Color.qInk)
                             Text("\(Int((Double(p.count) / Double(total) * 100).rounded()))%")
                                 .font(.caption2.monospacedDigit())
@@ -458,7 +458,7 @@ struct SpendingView: View {
                     } label: {
                         HStack(spacing: Space.m) {
                             Text("\(i + 1)")
-                                .displayFont { .system(.subheadline, design: $0).weight(.semibold).monospacedDigit() }
+                                .displayFont { .system(.subheadline, weight: .semibold, design: $0).monospacedDigit() }
                                 .foregroundStyle(Color.qInk2)
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: Space.xxs) {

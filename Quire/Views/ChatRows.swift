@@ -231,7 +231,7 @@ struct HistoryRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     Text(chat.title)
-                        .displayFont { .system(.callout, design: $0).weight(unread ? .bold : .semibold) }
+                        .displayFont { .system(.callout, weight: unread ? .bold : .semibold, design: $0) }
                         .foregroundStyle(Color.qInk)
                         .lineLimit(1)
                         .contentTransition(.opacity)

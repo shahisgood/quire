@@ -281,7 +281,7 @@ private struct ConnectionSettings: View {
                     .textCase(.uppercase)
                     .foregroundStyle(app.apiKey == nil ? Color.qInk2 : Color.qAccent)
                 Text(app.apiKey == nil ? "OpenRouter" : (app.settings.keyMeta?.label ?? "OpenRouter key"))
-                    .displayFont { .system(.title, design: $0).weight(.semibold) }
+                    .displayFont { .system(.title, weight: .semibold, design: $0) }
                     .foregroundStyle(Color.qInk)
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
@@ -369,7 +369,7 @@ private struct ConnectionSettings: View {
     private func figure(_ value: String, _ caption: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value)
-                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
+                .displayFont { .system(.body, weight: .semibold, design: $0).monospacedDigit() }
                 .foregroundStyle(Color.qInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -599,7 +599,7 @@ private struct GenerationSettingsView: View {
                         .foregroundStyle(Color.qAccent)
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                         Text(shortName(id))
-                            .displayFont { .system(.title, design: $0).weight(.semibold) }
+                            .displayFont { .system(.title, weight: .semibold, design: $0) }
                             .foregroundStyle(Color.qInk)
                             .lineLimit(2)
                             .minimumScaleFactor(0.75)
@@ -650,7 +650,7 @@ private struct GenerationSettingsView: View {
     private func figure(_ value: String, _ caption: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value)
-                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
+                .displayFont { .system(.body, weight: .semibold, design: $0).monospacedDigit() }
                 .foregroundStyle(Color.qInk)
             Text(caption)
                 .font(.caption)
@@ -820,7 +820,7 @@ private struct PersonaRow: View {
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(spacing: Space.s) {
                     Text(preset.name.isEmpty ? "Untitled" : preset.name)
-                        .displayFont { .system(.body, design: $0).weight(.semibold) }
+                        .displayFont { .system(.body, weight: .semibold, design: $0) }
                         .foregroundStyle(Color.qInk)
                         .lineLimit(1)
                     if let m = preset.modelId {
@@ -877,7 +877,7 @@ struct PersonaEditor: View {
                         .background(Color.qAccentSoft, in: .rect(cornerRadius: Radius.l, style: .continuous))
                         .accessibilityLabel("Icon, one emoji")
                     TextField("Name", text: $draft.name)
-                        .displayFont { .system(.title2, design: $0).weight(.semibold) }
+                        .displayFont { .system(.title2, weight: .semibold, design: $0) }
                         .foregroundStyle(Color.qInk)
                 }
                 .padding(Space.l)
@@ -1600,7 +1600,7 @@ private struct ReadingPreview: View {
                     .textCase(.uppercase)
                     .foregroundStyle(Color.qAccent)
                 Text("A gathering of sheets")
-                    .displayFont { .system(.title3, design: $0).weight(.semibold) }
+                    .displayFont { .system(.title3, weight: .semibold, design: $0) }
                     .foregroundStyle(Color.qInk)
             }
             Text(Inline.attributed("A quire is **a gathering of sheets** folded and bound together, the unit a book is sewn from. Replies here are set like pages: one column, *generous leading*, and a single accent for what's alive."))
@@ -1787,7 +1787,7 @@ private struct DataSettings: View {
     private func figure(_ value: Int, _ caption: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value.formatted())
-                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
+                .displayFont { .system(.body, weight: .semibold, design: $0).monospacedDigit() }
                 .foregroundStyle(Color.qInk)
                 .contentTransition(.numericText(value: Double(value)))
             Text(caption)
@@ -2015,7 +2015,7 @@ private struct AboutView: View {
     private func figure(_ value: Int, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value.formatted())
-                .displayFont { .system(.title, design: $0).weight(.semibold).monospacedDigit() }
+                .displayFont { .system(.title, weight: .semibold, design: $0).monospacedDigit() }
                 .foregroundStyle(Color.qInk)
                 .contentTransition(.numericText(value: Double(value)))
             Text(label)
@@ -2157,7 +2157,7 @@ private struct AboutView: View {
                 HStack(spacing: Space.s) {
                     VStack(alignment: .leading, spacing: Space.xxs) {
                         Text("Hasan")
-                            .displayFont { .system(.body, design: $0).weight(.semibold) }
+                            .displayFont { .system(.body, weight: .semibold, design: $0) }
                             .foregroundStyle(Color.qInk)
                         Text("byhasan.ink")
                             .font(.footnote.weight(.medium))

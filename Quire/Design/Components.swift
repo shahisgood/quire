@@ -198,7 +198,7 @@ struct EmptyState<Actions: View>: View {
         VStack(spacing: Space.l) {
             if showMark { QuireMark(width: 56, breathing: true).padding(.bottom, Space.s) }
             Text(title)
-                .displayFont { .system(.title3, design: $0).weight(.semibold) }
+                .displayFont { .system(.title3, weight: .semibold, design: $0) }
                 .foregroundStyle(Color.qInk)
                 .multilineTextAlignment(.center)
             Text(message)

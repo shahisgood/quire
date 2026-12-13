@@ -232,7 +232,7 @@ struct ModelPickerView: View {
                             .textCase(.uppercase)
                             .foregroundStyle(Color.qAccent)
                         Text(m?.shortName ?? app.modelName(id))
-                            .displayFont { .system(.title3, design: $0).weight(.semibold) }
+                            .displayFont { .system(.title3, weight: .semibold, design: $0) }
                             .foregroundStyle(Color.qInk)
                             .lineLimit(2)
                             .minimumScaleFactor(0.8)
@@ -272,7 +272,7 @@ struct ModelPickerView: View {
     private func figure(_ value: String, _ caption: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value)
-                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
+                .displayFont { .system(.body, weight: .semibold, design: $0).monospacedDigit() }
                 .foregroundStyle(Color.qInk)
             Text(caption)
                 .font(.caption)

@@ -1,10 +1,11 @@
 import SwiftUI
 
 /// Chats, the first of the island's places: every chat, quietly, under small glass pills that say
-/// when (pinned ones first, then today, yesterday, this week and earlier). The gear at the top opens
-/// Settings and the magnifier searches, as does pulling the list down past its top. A row opens its
-/// chat; it swipes left for archive, pin and delete, and holds for everything else, Select among
-/// it. The archive is a page of its own, from the foot of the list, and lists the same way.
+/// when (pinned ones first, then today, yesterday, this week and earlier), below the place's name.
+/// The gear at the top opens Settings and the magnifier searches, as does pulling the list down
+/// past its top. A row opens its chat; it swipes left for archive, pin and delete, and holds for
+/// everything else, Select among it. The archive is a page of its own, from the foot of the list,
+/// and lists the same way under the system's bar, which has its way back.
 struct ChatListView: View {
     /// The archive's own page rather than Chats.
     var archived = false
@@ -49,7 +50,77 @@ struct ChatListView: View {
 
     var body: some View {
         let chats = listed
+        page(chats)
+            .animation(reduceMotion ? nil : Motion.standard, value: selecting)
+            .animation(reduceMotion ? nil : Motion.standard, value: app.exportNudgeDue)
+            .onChange(of: selecting) { _, on in app.selectingChats = on }
+            // Something else came in front while selecting (a notification, a quick action): selecting ends.
+            .onChange(of: app.selectingChats) { _, on in if !on && selecting { endSelecting() } }
+            .onDisappear {
+                if selecting { endSelecting() }
+                app.selectingChats = false
+            }
+            .listSheets(sheets)
+            // Deleting a selection ends selecting in the same update, so the list changes once.
+            .confirmationDialog(bulkDeleteTitle, isPresented: $confirmBulkDelete, titleVisibility: .visible) {
+                Button("Delete", role: .danger) {
+                    let ids = selection
+                    withAnimation(Motion.standard) {
+                        app.deleteChats(ids)
+                        selection = []
+                        selecting = false
+                    }
+                    Haptics.warning()
+                }
+            } message: {
+                Text("Every message and branch is removed from this iPhone. This can't be undone.")
+            }
+    }
+
+    /// Chats under its own header, its name at the top of the list; the archive under the system's
+    /// bar, for its way back.
+    @ViewBuilder
+    private func page(_ chats: [Chat]) -> some View {
+        if archived {
+            list(chats)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.large)
+                .navigationBarBackButtonHidden(selecting)
+                .toolbar { archiveBars }
+                // Selecting, the island steps down and the bar of actions takes its place.
+                .clearsIsland(!selecting)
+                .tracksPlaceScroll()
+                .overlay {
+                    if chats.isEmpty { archiveEmpty }
+                }
+        } else {
+            Group {
+                if chats.isEmpty && !selecting {
+                    PlaceEmpty(title: "Chats") { empty }
+                } else {
+                    list(chats)
+                        .pullsToSearch(pull, enabled: !selecting) { app.openSearch() }
+                }
+            }
+            .background(Color.qBase.ignoresSafeArea())
+            // Named for the archive's way back, though its own bar is hidden.
+            .navigationTitle("Chats")
+            .placeHeader { header }
+            .toolbar {
+                if selecting { selectionBar }
+            }
+            .clearsIsland(!selecting)
+        }
+    }
+
+    private func list(_ chats: [Chat]) -> some View {
         List {
+            if !archived {
+                PlaceTitle(text: "Chats")
+                    .listRowInsets(EdgeInsets(top: 0, leading: PlaceTitle.inset, bottom: 0, trailing: Space.l))
+                    .listRowBackground(Color.qBase)
+                    .listRowSeparator(.hidden)
+            }
             if !archived && !selecting && app.exportNudgeDue {
                 BackupNudge()
                     .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.l, bottom: Space.s, trailing: Space.l))
@@ -79,40 +150,6 @@ struct ChatListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.qBase)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
-        .navigationBarBackButtonHidden(selecting)
-        .toolbar { toolbarContent }
-        // Selecting, the island steps down and the bar of actions takes its place.
-        .clearsIsland(!selecting)
-        .pullsToSearch(pull, enabled: !archived && !selecting) { app.openSearch() }
-        .overlay {
-            if chats.isEmpty { emptyState }
-        }
-        .animation(reduceMotion ? nil : Motion.standard, value: selecting)
-        .animation(reduceMotion ? nil : Motion.standard, value: app.exportNudgeDue)
-        .onChange(of: selecting) { _, on in app.selectingChats = on }
-        // Something else came in front while selecting (a notification, a quick action): selecting ends.
-        .onChange(of: app.selectingChats) { _, on in if !on && selecting { endSelecting() } }
-        .onDisappear {
-            if selecting { endSelecting() }
-            app.selectingChats = false
-        }
-        .listSheets(sheets)
-        // Deleting a selection ends selecting in the same update, so the list changes once.
-        .confirmationDialog(bulkDeleteTitle, isPresented: $confirmBulkDelete, titleVisibility: .visible) {
-            Button("Delete", role: .danger) {
-                let ids = selection
-                withAnimation(Motion.standard) {
-                    app.deleteChats(ids)
-                    selection = []
-                    selecting = false
-                }
-                Haptics.warning()
-            }
-        } message: {
-            Text("Every message and branch is removed from this iPhone. This can't be undone.")
-        }
     }
 
     private var bulkDeleteTitle: String {
@@ -121,63 +158,89 @@ struct ChatListView: View {
 
     // MARK: Bars
 
+    /// Chats' header: the gear and the magnifier, or while chats are being picked, a way to pick
+    /// them all and a way out, with how many are picked between them.
+    @ViewBuilder
+    private var header: some View {
+        if selecting {
+            PlaceHeader(title: title, alwaysTitled: true) {
+                HeaderPill(label: allSelected ? "Deselect All" : "Select All", action: selectAll)
+            } trailing: {
+                HeaderPill(label: "Done", prominent: true, action: endSelecting)
+            }
+        } else {
+            PlaceHeader(title: "Chats")
+        }
+    }
+
+    private var allSelected: Bool {
+        let all = Set(listed.map(\.id))
+        return !all.isEmpty && all.isSubset(of: selection)
+    }
+
+    private func selectAll() {
+        let all = Set(listed.map(\.id))
+        Haptics.selection()
+        withAnimation(Motion.quick) {
+            selection = all.isSubset(of: selection) ? [] : all
+        }
+    }
+
     @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
+    private var archiveBars: some ToolbarContent {
         if selecting {
             ToolbarItem(placement: .topBarLeading) {
-                let all = Set(listed.map(\.id))
-                Button(!all.isEmpty && all.isSubset(of: selection) ? "Deselect All" : "Select All") {
-                    Haptics.selection()
-                    withAnimation(Motion.quick) {
-                        selection = all.isSubset(of: selection) ? [] : all
-                    }
-                }
+                Button(allSelected ? "Deselect All" : "Select All", action: selectAll)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Done") { endSelecting() }
                     .fontWeight(.semibold)
             }
-            ToolbarItemGroup(placement: .bottomBar) {
-                ProjectMoveMenu(app, ids: selection, title: "Move", onMoved: endSelecting) {
-                    let ids = selection
-                    endSelecting()
-                    sheets.editor = ProjectEditorRequest(moving: ids)
-                }
-                .disabled(selection.isEmpty)
-                Spacer()
-                Button {
-                    ChatOps.archive(app, selection, to: !archived)
-                    endSelecting()
-                } label: {
-                    Label(archived ? "Unarchive" : "Archive", systemImage: "archivebox")
-                }
-                .disabled(selection.isEmpty)
-                Spacer()
-                Button {
-                    ChatOps.export(app, selection, sheets: sheets)
-                } label: {
-                    Label("Export", systemImage: "square.and.arrow.up")
-                }
-                .disabled(selection.isEmpty)
-                Spacer()
-                Menu {
-                    Button {
-                        withAnimation(Motion.standard) { app.patchChats(selection) { $0.pinned = true } }
-                        endSelecting()
-                    } label: { Label("Pin", systemImage: "pin") }
-                    Button {
-                        withAnimation(Motion.standard) { app.patchChats(selection) { $0.pinned = false } }
-                        endSelecting()
-                    } label: { Label("Unpin", systemImage: "pin.slash") }
-                    Divider()
-                    Button(role: .danger) { confirmBulkDelete = true } label: { Label("Delete", systemImage: "trash") }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
-                }
-                .disabled(selection.isEmpty)
+            selectionBar
+        }
+    }
+
+    /// What can be done to the chats picked, along the foot of the screen.
+    @ToolbarContentBuilder
+    private var selectionBar: some ToolbarContent {
+        ToolbarItemGroup(placement: .bottomBar) {
+            ProjectMoveMenu(app, ids: selection, title: "Move", onMoved: endSelecting) {
+                let ids = selection
+                endSelecting()
+                sheets.editor = ProjectEditorRequest(moving: ids)
             }
-        } else if !archived {
-            PlaceTopRow(app: app, pull: pull)
+            .disabled(selection.isEmpty)
+            Spacer()
+            Button {
+                ChatOps.archive(app, selection, to: !archived)
+                endSelecting()
+            } label: {
+                Label(archived ? "Unarchive" : "Archive", systemImage: "archivebox")
+            }
+            .disabled(selection.isEmpty)
+            Spacer()
+            Button {
+                ChatOps.export(app, selection, sheets: sheets)
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+            }
+            .disabled(selection.isEmpty)
+            Spacer()
+            Menu {
+                Button {
+                    withAnimation(Motion.standard) { app.patchChats(selection) { $0.pinned = true } }
+                    endSelecting()
+                } label: { Label("Pin", systemImage: "pin") }
+                Button {
+                    withAnimation(Motion.standard) { app.patchChats(selection) { $0.pinned = false } }
+                    endSelecting()
+                } label: { Label("Unpin", systemImage: "pin.slash") }
+                Divider()
+                Button(role: .danger) { confirmBulkDelete = true } label: { Label("Delete", systemImage: "trash") }
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+            }
+            .disabled(selection.isEmpty)
         }
     }
 
@@ -209,10 +272,32 @@ struct ChatListView: View {
         .accessibilityValue("\(archivedCount) chats")
     }
 
-    /// Sits at the optical centre of the space, and drifts in when the list empties.
-    private var emptyState: some View {
-        EmptyState(title: archived ? "Nothing archived" : "No chats yet",
-                   message: archived ? "Swipe a chat to archive it. Search still finds it." : "Your chats are kept only on this iPhone, until you export them.",
+    /// No chats: what Chats is for, in the middle of the page, and the way to the archive if
+    /// anything is in it. Drifts in as the list empties.
+    private var empty: some View {
+        EmptyState(title: "No chats yet",
+                   message: "Your chats are kept only on this iPhone, until you export them.",
+                   showMark: false) {
+            if archivedCount > 0 {
+                Button {
+                    Haptics.selection()
+                    app.push(.archived)
+                } label: {
+                    Label("Archived", systemImage: "archivebox")
+                }
+                .buttonStyle(.glass)
+                .accessibilityValue("\(archivedCount) chats")
+            }
+        }
+        .entrance(emptyShown, role: .lead)
+        .onAppear { emptyShown = true }
+        .onDisappear { emptyShown = false }
+    }
+
+    /// Sits at the optical centre of the space, and drifts in when the archive empties.
+    private var archiveEmpty: some View {
+        EmptyState(title: "Nothing archived",
+                   message: "Swipe a chat to archive it. Search still finds it.",
                    showMark: false) {
             EmptyView()
         }
@@ -345,7 +430,7 @@ struct ChatRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 Text(chat.title)
-                    .displayFont { .system(.body, design: $0).weight(.semibold) }
+                    .displayFont { .system(.body, weight: .semibold, design: $0) }
                     .foregroundStyle(Color.qInk)
                     .lineLimit(1)
                     .contentTransition(.opacity)

@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-// The island's other places, each with the gear and the magnifier at its top: Projects, as a shelf
-// of cards two across, and Images, everything the models have drawn, as a gallery. (Chats is
-// `ChatListView`.)
+// The island's other places, each under its own header with the gear and the magnifier (see
+// `PlaceHeader`) and its name large at the top of its page: Projects, as a shelf of cards two
+// across, and Images, everything the models have drawn, as a gallery. (Chats is `ChatListView`.)
 
 // MARK: - Projects
 
@@ -17,33 +17,38 @@ struct ProjectsHomeView: View {
     var body: some View {
         Group {
             if app.projects.isEmpty {
-                EmptyState(title: "No projects yet",
-                           message: "A project keeps chats that belong together, with instructions every chat in it follows.",
-                           showMark: false) {
-                    Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true) } label: {
-                        Label("New project", systemImage: "folder.badge.plus")
+                PlaceEmpty(title: "Projects") {
+                    EmptyState(title: "No projects yet",
+                               message: "A project keeps chats that belong together, with instructions every chat in it follows.",
+                               showMark: false) {
+                        Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true) } label: {
+                            Label("New project", systemImage: "folder.badge.plus")
+                        }
+                        .buttonStyle(.glassProminent)
                     }
-                    .buttonStyle(.glassProminent)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: .center, vertical: .opticalCenter))
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: Space.m) {
-                        ForEach(app.projects) { p in card(p) }
-                        newCard
+                    VStack(alignment: .leading, spacing: 0) {
+                        PlaceTitle(text: "Projects")
+                            .padding(.horizontal, PlaceTitle.inset)
+                        LazyVGrid(columns: columns, spacing: Space.m) {
+                            ForEach(app.projects) { p in card(p) }
+                            newCard
+                        }
+                        .padding(.horizontal, Space.l)
+                        .padding(.top, Space.s)
+                        .padding(.bottom, Space.l)
                     }
-                    .padding(.horizontal, Space.l)
-                    .padding(.top, Space.s)
-                    .padding(.bottom, Space.l)
                 }
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .pullsToSearch(pull) { app.openSearch() }
             }
         }
         .background(Color.qBase.ignoresSafeArea())
+        // Named for a project's way back, though its own bar is hidden.
         .navigationTitle("Projects")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar { PlaceTopRow(app: app, pull: pull) }
+        .placeHeader { PlaceHeader(title: "Projects") }
         .clearsIsland()
         .listSheets(sheets)
         // Asked for from the island (holding Projects): a new project, as the last card makes one.
@@ -144,7 +149,7 @@ struct ProjectGridCard: View {
             }
             Spacer(minLength: Space.l)
             Text(project.name)
-                .displayFont { .system(.subheadline, design: $0).weight(.semibold) }
+                .displayFont { .system(.subheadline, weight: .semibold, design: $0) }
                 .foregroundStyle(Color.qInk)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -243,27 +248,35 @@ struct ImagesView: View {
 
     var body: some View {
         Group {
-            if !loaded {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if items.isEmpty {
-                EmptyState(title: "No images yet",
-                           message: "When a model draws something in one of your chats, it's kept here as well as in the chat.",
-                           showMark: false) { EmptyView() }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: .center, vertical: .opticalCenter))
+            if !loaded || items.isEmpty {
+                // One page for the wait and for nothing found, so the title holds still between them.
+                PlaceEmpty(title: "Images") {
+                    if !loaded {
+                        ProgressView()
+                    } else {
+                        EmptyState(title: "No images yet",
+                                   message: "When a model draws something in one of your chats, it's kept here as well as in the chat.",
+                                   showMark: false) { EmptyView() }
+                    }
+                }
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Space.m) {
-                        Text("\(items.count.formatted()) \(items.count == 1 ? "image" : "images") from \(Set(items.map(\.chatId)).count.formatted()) \(Set(items.map(\.chatId)).count == 1 ? "chat" : "chats")")
-                            .font(.footnote)
-                            .foregroundStyle(Color.qInk2)
-                        LazyVGrid(columns: columns, spacing: Self.gap) {
-                            ForEach(items) { item in tile(item) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        PlaceTitle(text: "Images")
+                            .padding(.horizontal, PlaceTitle.inset)
+                        VStack(alignment: .leading, spacing: Space.m) {
+                            Text("\(items.count.formatted()) \(items.count == 1 ? "image" : "images") from \(Set(items.map(\.chatId)).count.formatted()) \(Set(items.map(\.chatId)).count == 1 ? "chat" : "chats")")
+                                .font(.footnote)
+                                .foregroundStyle(Color.qInk2)
+                                .padding(.horizontal, PlaceTitle.inset - Space.l)
+                            LazyVGrid(columns: columns, spacing: Self.gap) {
+                                ForEach(items) { item in tile(item) }
+                            }
                         }
+                        .padding(.horizontal, Space.l)
+                        .padding(.top, Space.xs)
+                        .padding(.bottom, Space.l)
                     }
-                    .padding(.horizontal, Space.l)
-                    .padding(.top, Space.xs)
-                    .padding(.bottom, Space.l)
                 }
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .pullsToSearch(pull) { app.openSearch() }
@@ -271,8 +284,7 @@ struct ImagesView: View {
         }
         .background(Color.qBase.ignoresSafeArea())
         .navigationTitle("Images")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar { PlaceTopRow(app: app, pull: pull) }
+        .placeHeader { PlaceHeader(title: "Images") }
         .clearsIsland()
         .task { await load() }
         .fullScreenCover(item: $viewing) { r in ImageGallery(images: r.images, startId: r.start) }

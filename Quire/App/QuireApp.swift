@@ -61,6 +61,7 @@ struct RootView: View {
     @State private var stage = ChatStage()
     @State private var pull = SearchPull()
     @State private var chrome = ChromeState()
+    @State private var places = PlaceScroll()
 
     var body: some View {
         @Bindable var app = app
@@ -103,7 +104,7 @@ struct RootView: View {
             .onAppear { stage.width = width }
             .onChange(of: width) { _, w in stage.width = w }
         }
-        .overlay { Island(progress: stage.progress) }
+        .overlay { IslandLayer() }
         .overlay { SearchRingLayer(pull: pull) }
         // Search: a screen of its own over everything, its field grown out of the magnifier.
         .overlay {
@@ -122,6 +123,7 @@ struct RootView: View {
         .environment(stage)
         .environment(chrome)
         .environment(pull)
+        .environment(places)
         // Settings rises from the gear, as a sheet: swipe it down, or tap its ✕, and it goes.
         .sheet(isPresented: $app.settingsOpen) {
             SettingsSheet()
@@ -138,8 +140,13 @@ struct RootView: View {
             chrome.photoGrid = false
             // The chat coming in says for itself whether its box is raised, as it appears.
             chrome.boxFocused = false
+            // Back from a chat, the island opens out whole, whatever the list under it last did.
+            if new == nil { places.expand() }
             if landed { stage.follow(from: old, to: new) }
         }
+        // Somewhere else, the island stands whole again: another place, or a page on or off it.
+        .onChange(of: app.place) { places.expand() }
+        .onChange(of: app.path.count) { places.expand() }
         // Nor at DuckDuckGo's icon service or in the icon cache: the sites it cites aren't looked up.
         .onChange(of: app.incognitoInFront, initial: true) { _, incognito in Favicons.shared.quiet = incognito }
         // (In the app switcher, a plain page stands in for it: see the toast window, which is above
@@ -366,6 +373,19 @@ private struct PlacesLayer: View {
             }
         }
         .background(Color.qBase.ignoresSafeArea())
+    }
+}
+
+/// The island, given how far the chat has come and how far the place under it has tucked the
+/// island away. Its own view, so the tucking redraws this and not the root.
+private struct IslandLayer: View {
+    @Environment(ChatStage.self) private var stage
+    @Environment(PlaceScroll.self) private var places
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Island(progress: stage.progress, collapse: places.collapsed ? 1 : 0)
+            .animation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.44, bounce: 0.14), value: places.collapsed)
     }
 }
 

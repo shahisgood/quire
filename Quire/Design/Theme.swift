@@ -278,6 +278,37 @@ nonisolated enum Face: String, Hashable, Sendable {
     /// Geist Serif and Geist Pixel come in one weight, with no italics: bold shows by its ink.
     var hasWeights: Bool { self != .geistSerif && self != .geistPixel }
 
+    /// The bundled cut nearest a weight, by PostScript name. Each weight is a file of its own, so
+    /// asking the regular cut for bold doesn't reach the bold one. Nil for the system's faces.
+    func cutName(_ weight: Font.Weight) -> String? {
+        guard let family = cutFamily else { return postScript }
+        switch weight {
+        case .black, .heavy, .bold: return "\(family)-Bold"
+        case .semibold: return "\(family)-SemiBold"
+        case .medium: return "\(family)-Medium"
+        default: return "\(family)-Regular"
+        }
+    }
+
+    /// The same, for UIKit's weights.
+    func cutName(_ weight: UIFont.Weight) -> String? {
+        guard let family = cutFamily else { return postScript }
+        if weight.rawValue >= UIFont.Weight.bold.rawValue { return "\(family)-Bold" }
+        if weight.rawValue >= UIFont.Weight.semibold.rawValue { return "\(family)-SemiBold" }
+        if weight.rawValue >= UIFont.Weight.medium.rawValue { return "\(family)-Medium" }
+        return "\(family)-Regular"
+    }
+
+    /// How a face's cuts are named, for one that comes in weights.
+    private var cutFamily: String? {
+        switch self {
+        case .geistSans: "Geist"
+        case .geistMono: "GeistMono"
+        case .allo: "Allo"
+        default: nil
+        }
+    }
+
     /// A text style's size at the default Dynamic Type size, for bundled faces that follow it.
     static func size(of style: Font.TextStyle) -> CGFloat {
         switch style {
@@ -300,12 +331,8 @@ nonisolated enum Face: String, Hashable, Sendable {
         let base = UIFont.preferredFont(forTextStyle: style)
         let metrics = UIFontMetrics(forTextStyle: style)
         let size = UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
-        if let name = postScript, let custom = UIFont(name: name, size: size) {
-            var d = custom.fontDescriptor
-            if hasWeights {
-                d = d.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
-            }
-            return metrics.scaledFont(for: UIFont(descriptor: d, size: size))
+        if let name = cutName(weight), let custom = UIFont(name: name, size: size) {
+            return metrics.scaledFont(for: custom)
         }
         let systemDesign: UIFontDescriptor.SystemDesign
         switch design {
@@ -323,16 +350,19 @@ extension Font {
     /// `.system(_:design:)` for a `Face`: the system's own design, or the bundled cut at the
     /// style's size, following Dynamic Type. Lets every `displayFont` call stay as it was.
     static func system(_ style: Font.TextStyle, design face: Face) -> Font {
-        guard let name = face.postScript else { return .system(style, design: face.design) }
-        let font = Font.custom(name, size: Face.size(of: style), relativeTo: style)
-        return style == .headline && face.hasWeights ? font.weight(.semibold) : font
+        .system(style, weight: style == .headline ? .semibold : .regular, design: face)
+    }
+
+    /// The same at a weight: for a bundled face, the cut of that weight, following Dynamic Type.
+    static func system(_ style: Font.TextStyle, weight: Font.Weight, design face: Face) -> Font {
+        guard let name = face.cutName(weight) else { return .system(style, design: face.design).weight(weight) }
+        return .custom(name, size: Face.size(of: style), relativeTo: style)
     }
 
     /// `.system(size:weight:design:)` for a `Face`, at a size already scaled by the caller.
     static func system(size: CGFloat, weight: Font.Weight = .regular, design face: Face) -> Font {
-        guard let name = face.postScript else { return .system(size: size, weight: weight, design: face.design) }
-        let font = Font.custom(name, fixedSize: size)
-        return face.hasWeights ? font.weight(weight) : font
+        guard let name = face.cutName(weight) else { return .system(size: size, weight: weight, design: face.design) }
+        return .custom(name, fixedSize: size)
     }
 }
 
@@ -515,21 +545,24 @@ nonisolated enum ReadingSize: Int, CaseIterable, Identifiable, Hashable, Sendabl
 enum NavigationTypography {
     static func apply(_ face: Face = .newYork) {
         let large = face.uiFont(.largeTitle, weight: .bold)
-        let inline = face.uiFont(.headline, weight: .semibold)
+        let inline = face.uiFont(.headline, weight: .bold)
+        // Drawn a little tight at the large size, as the places' own titles are (see `PlaceTitle`).
+        let largeAttributes: [NSAttributedString.Key: Any] = [.font: large, .kern: large.pointSize * PlaceTitle.tracking]
+        let inlineAttributes: [NSAttributedString.Key: Any] = [.font: inline]
         let appearance = UINavigationBar.appearance()
-        appearance.largeTitleTextAttributes = [.font: large]
-        appearance.titleTextAttributes = [.font: inline]
+        appearance.largeTitleTextAttributes = largeAttributes
+        appearance.titleTextAttributes = inlineAttributes
         for scene in UIApplication.shared.connectedScenes {
             for window in (scene as? UIWindowScene)?.windows ?? [] {
-                restyle(window, large: large, inline: inline)
+                restyle(window, large: largeAttributes, inline: inlineAttributes)
             }
         }
     }
 
-    private static func restyle(_ view: UIView, large: UIFont, inline: UIFont) {
+    private static func restyle(_ view: UIView, large: [NSAttributedString.Key: Any], inline: [NSAttributedString.Key: Any]) {
         if let bar = view as? UINavigationBar {
-            bar.largeTitleTextAttributes = (bar.largeTitleTextAttributes ?? [:]).merging([.font: large]) { $1 }
-            bar.titleTextAttributes = (bar.titleTextAttributes ?? [:]).merging([.font: inline]) { $1 }
+            bar.largeTitleTextAttributes = (bar.largeTitleTextAttributes ?? [:]).merging(large) { $1 }
+            bar.titleTextAttributes = (bar.titleTextAttributes ?? [:]).merging(inline) { $1 }
         }
         for sub in view.subviews { restyle(sub, large: large, inline: inline) }
     }

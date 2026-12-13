@@ -121,7 +121,7 @@ struct MemoryView: View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack(alignment: .firstTextBaseline) {
                 Text("\(app.memory.count) \(app.memory.count == 1 ? "fact" : "facts")")
-                    .displayFont { .system(.title3, design: $0).weight(.semibold) }
+                    .displayFont { .system(.title3, weight: .semibold, design: $0) }
                     .foregroundStyle(Color.qInk)
                     .contentTransition(.numericText())
                 Spacer()

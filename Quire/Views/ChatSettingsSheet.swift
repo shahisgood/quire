@@ -104,7 +104,7 @@ struct ChatSettingsSheet: View {
                     .font(.footnote)
                     .foregroundStyle(Color.qInk2)
                 Text(session.model?.shortName ?? app.modelName(session.chat.modelId))
-                    .displayFont { .system(.title3, design: $0).weight(.semibold) }
+                    .displayFont { .system(.title3, weight: .semibold, design: $0) }
                     .foregroundStyle(Color.qInk)
                     .lineLimit(1)
                 Text(session.chat.modelId)

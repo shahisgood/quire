@@ -147,7 +147,7 @@ struct ProjectCard: View {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 HStack(spacing: Space.xs) {
                     Text(project.name)
-                        .displayFont { .system(.subheadline, design: $0).weight(.semibold) }
+                        .displayFont { .system(.subheadline, weight: .semibold, design: $0) }
                         .foregroundStyle(Color.qInk)
                         .lineLimit(1)
                     if writing {
@@ -354,7 +354,7 @@ struct ProjectEditor: View {
                 .shadow(color: draft.tintColor.opacity(0.3), radius: 10, y: 5)
                 .accessibilityHidden(true)
             TextField("Project name", text: $draft.name)
-                .displayFont { .system(.title2, design: $0).weight(.semibold) }
+                .displayFont { .system(.title2, weight: .semibold, design: $0) }
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.qInk)
                 .focused($nameFocused)
@@ -608,6 +608,8 @@ struct ProjectView: View {
         }
         .toolbar { toolbar(p) }
         .clearsIsland()
+        // Read on down a long project and the island tucks away here too.
+        .tracksPlaceScroll()
         .modifier(ProjectSearch(query: $query, shown: all.count > 6))
         .listSheets(sheets)
     }
@@ -626,7 +628,7 @@ struct ProjectView: View {
                         .textCase(.uppercase)
                         .foregroundStyle(p.tintColor)
                     Text(p.name)
-                        .displayFont { .system(.title2, design: $0).weight(.bold) }
+                        .displayFont { .system(.title2, weight: .bold, design: $0) }
                         .foregroundStyle(Color.qInk)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
@@ -683,7 +685,7 @@ struct ProjectView: View {
     private func figure(_ value: String, _ caption: String) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value)
-                .displayFont { .system(.body, design: $0).weight(.semibold).monospacedDigit() }
+                .displayFont { .system(.body, weight: .semibold, design: $0).monospacedDigit() }
                 .foregroundStyle(Color.qInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

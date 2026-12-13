@@ -112,7 +112,9 @@ struct SearchRingLayer: View {
 /// on the scroll view itself rather than SwiftUI's scroll geometry, which a `List` doesn't always
 /// report.
 struct PullToSearchProbe: UIViewRepresentable {
-    let pull: SearchPull
+    let pull: SearchPull?
+    /// How far down the page is, for its header and the island.
+    let places: PlaceScroll?
     let enabled: Bool
     let onSearch: () -> Void
 
@@ -126,6 +128,7 @@ struct PullToSearchProbe: UIViewRepresentable {
 
     func updateUIView(_ view: ProbeView, context: Context) {
         context.coordinator.pull = pull
+        context.coordinator.places = places
         context.coordinator.enabled = enabled
         context.coordinator.onSearch = onSearch
     }
@@ -204,6 +207,7 @@ struct PullToSearchProbe: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var pull: SearchPull?
+        var places: PlaceScroll?
         var enabled = true
         var onSearch: () -> Void = {}
         private weak var scroll: UIScrollView?
@@ -213,6 +217,7 @@ struct PullToSearchProbe: UIViewRepresentable {
             guard let s, s !== scroll else { return }
             detach()
             scroll = s
+            places?.view = s
             // From the start, so a list that has just appeared says at once that it isn't pulled.
             watching = s.observe(\.contentOffset, options: [.initial, .new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.moved(view) }
@@ -226,13 +231,22 @@ struct PullToSearchProbe: UIViewRepresentable {
             if let scroll {
                 scroll.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
                 pull?.reset()
+                if places?.view === scroll { places?.view = nil }
             }
             scroll = nil
         }
 
         private func moved(_ s: UIScrollView) {
+            let inset = s.adjustedContentInset
+            let y = s.contentOffset.y + inset.top
+            // Only the page in front tells the header and the island: one on its way out, still
+            // gliding, would otherwise speak for the page that replaced it.
+            if let places, places.view === s {
+                let end = max(0, s.contentSize.height + inset.top + inset.bottom - s.bounds.height)
+                places.moved(to: y, end: end, byUser: s.isTracking || s.isDecelerating)
+            }
             guard enabled else { return }
-            pull?.moved(-(s.contentOffset.y + s.adjustedContentInset.top))
+            pull?.moved(-y)
         }
 
         @objc private func panned(_ pan: UIPanGestureRecognizer) {
@@ -252,60 +266,26 @@ struct PullToSearchProbe: UIViewRepresentable {
 }
 
 extension View {
-    /// Pull this place's scroll view down past its top to search.
+    /// Pull this place's scroll view down past its top to search. Its scrolling also tells the
+    /// header and the island how far down the place is (see `PlaceScroll`).
     func pullsToSearch(_ pull: SearchPull, enabled: Bool = true, onSearch: @escaping () -> Void) -> some View {
-        background { PullToSearchProbe(pull: pull, enabled: enabled, onSearch: onSearch) }
+        modifier(PlaceScrollProbe(pull: pull, enabled: enabled, onSearch: onSearch))
+    }
+
+    /// Only the scrolling, for a page over a place with no pull of its own (a project's, the
+    /// archive), so the island tucks away there too.
+    func tracksPlaceScroll() -> some View {
+        modifier(PlaceScrollProbe(pull: nil, enabled: false, onSearch: {}))
     }
 }
 
-// MARK: - The top of a place
+private struct PlaceScrollProbe: ViewModifier {
+    let pull: SearchPull?
+    let enabled: Bool
+    let onSearch: () -> Void
+    @Environment(PlaceScroll.self) private var places: PlaceScroll?
 
-/// The top of each place: the gear at the left, for Settings, and at the right the magnifier the
-/// pull works through, which is a button as well for anyone who doesn't know the pull.
-struct PlaceTopRow: ToolbarContent {
-    let app: AppModel
-    let pull: SearchPull
-
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button {
-                Haptics.selection()
-                app.openSettings()
-            } label: {
-                Image(systemName: "gearshape")
-            }
-            .barGlyph()
-            .accessibilityLabel("Settings")
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                Haptics.selection()
-                app.openSearch()
-            } label: {
-                MagnifierGlyph(pull: pull)
-            }
-            .barGlyph()
-            .accessibilityLabel("Search")
-            .accessibilityHint("Or pull the list down past its top")
-        }
-    }
-}
-
-/// The magnifier, which turns to the accent as the ring round it closes, and says where it is for
-/// the ring to be drawn round it and the search field to grow out of it. Its own view, so the ring
-/// closing redraws this alone.
-private struct MagnifierGlyph: View {
-    let pull: SearchPull
-
-    var body: some View {
-        Image(systemName: "magnifyingglass")
-            .foregroundStyle(pull.armed ? Color.qAccent : Color.qInk)
-            .animation(Motion.quick, value: pull.armed)
-            .onGeometryChange(for: CGPoint.self) { proxy in
-                let f = proxy.frame(in: .global)
-                return CGPoint(x: f.midX.rounded(), y: f.midY.rounded())
-            } action: { centre in
-                pull.magnifier = centre
-            }
+    func body(content: Content) -> some View {
+        content.background { PullToSearchProbe(pull: pull, places: places, enabled: enabled, onSearch: onSearch) }
     }
 }

@@ -448,7 +448,7 @@ struct SourcesSheet: View {
                         .foregroundStyle(Color.qInk2)
                         .lineLimit(1)
                     Text(s.title ?? s.url.absoluteString)
-                        .displayFont { .system(.subheadline, design: $0).weight(.semibold) }
+                        .displayFont { .system(.subheadline, weight: .semibold, design: $0) }
                         .foregroundStyle(Color.qInk)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
