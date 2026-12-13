@@ -1,15 +1,19 @@
 import Photos
 import SwiftUI
 
-// The message box's two windows, in place of system menus: attach (camera, photos, files, and the
-// project the chat lives in) and the model (what's answering, how hard it thinks, the last few
-// models if you've asked for them, and the way into the full picker).
+// The message box's windows, in place of system menus: the + list (what can go with the message,
+// the chat's project, and this chat's own switches) and the model's favourites. The thinking
+// menu is in Thinking.swift.
 
 // MARK: - Attach
 
+/// The + list: glass rising from +, a menu's width. What can go with the message first (the
+/// camera, photos, files, and a picture on the clipboard), then the project the chat is in, then
+/// this chat's own switches: web search, memory, and the rest of its settings.
 struct AttachPanel: View {
     let session: ChatSession
     let panels: ChatPanels
+    let openSettings: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = Page.main
@@ -28,60 +32,86 @@ struct AttachPanel: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .padding(Space.m)
+        .padding(6)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.32, bounce: 0), value: page)
     }
 
     private var main: some View {
-        VStack(alignment: .leading, spacing: Space.m) {
+        VStack(alignment: .leading, spacing: 2) {
             if let m = session.model, !m.acceptsImages {
                 Label("\(m.shortName) doesn't list image input", systemImage: "info.circle")
                     .font(.caption)
                     .foregroundStyle(Color.qInk2)
-                    .padding(.horizontal, Space.xs)
+                    .lineLimit(2)
+                    .padding(.horizontal, Space.m)
+                    .padding(.top, Space.xs)
+                    .padding(.bottom, Space.xxs)
             }
-            RecentPhotos { id in panels.ask(.asset(id)) }
-            PanelChoices(choices: sources)
+            if CameraPicker.isAvailable {
+                ListItem("Camera", symbol: "camera") { panels.ask(.camera) }
+            }
+            ListItem("Photos", symbol: "photo.on.rectangle") { panels.ask(.photos) }
+            ListItem("Files", symbol: "doc") { panels.ask(.files) }
+            if UIPasteboard.general.hasImages {
+                ListItem("Paste", symbol: "doc.on.clipboard") { panels.ask(.paste) }
+            }
             projectRow
+            Rectangle()
+                .fill(Color.qRule)
+                .frame(height: 0.5)
+                .padding(.horizontal, Space.m)
+                .padding(.vertical, Space.xs)
+            webSearch
+            memory
+            ListItem("More", symbol: "ellipsis.circle", action: {
+                panels.close()
+                openSettings()
+            }) {
+                Text("Chat settings")
+                    .font(.footnote)
+                    .foregroundStyle(Color.qInk2)
+            }
+            .accessibilityHint("Opens this chat's settings")
         }
     }
 
-    /// Where else a message's attachments come from, side by side in one band: the photos above
-    /// are the big, quick choice; these are the way to everything else.
-    private var sources: [PanelChoices.Choice] {
-        var list: [PanelChoices.Choice] = []
-        if CameraPicker.isAvailable {
-            list.append(.init(title: "Camera", symbol: "camera") { panels.ask(.camera) })
-        }
-        list.append(.init(title: "Photos", symbol: "photo.on.rectangle") { panels.ask(.photos) })
-        list.append(.init(title: "Files", symbol: "folder") { panels.ask(.files) })
-        if UIPasteboard.general.hasImages {
-            list.append(.init(title: "Paste", symbol: "doc.on.clipboard") { panels.ask(.paste) })
-        }
-        return list
-    }
-
-    /// The project this chat is in, or the way into one.
+    /// The project this chat is in, in its colour, or the way into one.
     private var projectRow: some View {
         let project = session.project
-        return PanelRow(title: project?.name ?? "Add to project",
-                        detail: project == nil ? "Its instructions apply from the next reply" : "This chat's project · change",
-                        action: { page = .projects }) {
-            if let project {
-                ProjectTile(project: project, size: 28)
-            } else {
-                PanelSymbol(name: "folder.badge.plus")
-            }
-        } trailing: {
+        return ListItem(project?.name ?? "Add to project", symbol: project?.symbolName ?? "folder.badge.plus",
+                        tint: project?.tintColor, action: { page = .projects }) {
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.qInk2)
         }
+        .accessibilityValue(project == nil ? "" : "This chat's project")
         .accessibilityHint("Shows your projects")
     }
 
+    /// Web search for this chat, kept as its own setting, so other chats go on as they were.
+    private var webSearch: some View {
+        let on = session.effectiveSettings.webSearch?.enabled == true
+        return ListSwitch("Web search", symbol: "globe", isOn: on) { now in
+            var o = session.chat.settingsOverride ?? GenerationSettings()
+            o.webSearch = WebSearchSettings(enabled: now, maxResults: session.effectiveSettings.webSearch?.maxResults ?? 5)
+            session.setOverrides(o)
+        }
+    }
+
+    /// Memory for this chat. An incognito chat never uses it, and with memory off in Settings no
+    /// chat does: the switch says so and stays off.
+    private var memory: some View {
+        let incognito = session.chat.isIncognito
+        let everywhere = app.settings.memory.enabled
+        let title = incognito ? "Memory, off here" : (everywhere ? "Memory" : "Memory, off in Settings")
+        return ListSwitch(title, symbol: "brain", isOn: !incognito && everywhere && session.chat.memoryEnabled) { now in
+            session.setMemoryEnabled(now)
+        }
+        .disabled(incognito || !everywhere)
+    }
+
     private var projects: some View {
-        VStack(alignment: .leading, spacing: Space.s) {
+        VStack(alignment: .leading, spacing: 2) {
             Button { page = .main } label: {
                 HStack(spacing: Space.s) {
                     Image(systemName: "chevron.left")
@@ -91,45 +121,37 @@ struct AttachPanel: View {
                         .displayFont { .system(.headline, design: $0) }
                         .foregroundStyle(Color.qInk)
                 }
-                .padding(.horizontal, Space.xs)
-                .frame(minHeight: 36)
+                .padding(.horizontal, Space.m)
+                .frame(minHeight: 40)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back")
 
             if app.projects.isEmpty {
-                Text("No projects yet. Make one from the chat list, then put chats in it from here.")
+                Text("No projects yet. Make one in Projects, then put chats in it from here.")
                     .font(.footnote)
                     .foregroundStyle(Color.qInk2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Space.xs)
-                    .padding(.bottom, Space.xs)
+                    .padding(.horizontal, Space.m)
+                    .padding(.bottom, Space.s)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(app.projects) { p in
-                        let on = p.id == session.chat.folderId
-                        PanelRow(title: p.name, detail: chatCount(p), selected: on, action: { choose(p.id) }) {
-                            ProjectTile(project: p, size: 28)
-                        } trailing: {
-                            if on {
-                                Image(systemName: "checkmark")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.qAccent)
-                            }
+                ForEach(app.projects) { p in
+                    let on = p.id == session.chat.folderId
+                    ListItem(p.name, symbol: p.symbolName, tint: p.tintColor, action: { choose(p.id) }) {
+                        if on {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.qAccent)
                         }
                     }
-                    if session.chat.folderId != nil {
-                        PanelRow("Take out of the project", symbol: "tray.and.arrow.up") { choose(nil) }
-                    }
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+                if session.chat.folderId != nil {
+                    ListItem("Take out of the project", symbol: "tray.and.arrow.up", tint: Color.qInk2) { choose(nil) }
                 }
             }
         }
-    }
-
-    private func chatCount(_ p: Project) -> String {
-        let n = app.chats.filter { $0.folderId == p.id && !$0.archived }.count
-        return n == 1 ? "1 chat" : "\(n) chats"
     }
 
     private func choose(_ id: String?) {
@@ -148,153 +170,188 @@ struct AttachPanel: View {
     }
 }
 
+/// A row of a menu-like window: a symbol, its name, and anything at its end. It lights up under
+/// the finger with corners concentric with the window's.
+struct ListItem<Trailing: View>: View {
+    let title: String
+    let symbol: String
+    var tint: Color? = nil
+    let action: () -> Void
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, symbol: String, tint: Color? = nil, action: @escaping () -> Void,
+         @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.symbol = symbol
+        self.tint = tint
+        self.action = action
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 13) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18))
+                    .foregroundStyle(tint ?? Color.qInk)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
+                Spacer(minLength: Space.s)
+                trailing
+            }
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PanelRowStyle())
+    }
+}
+
+extension ListItem where Trailing == EmptyView {
+    init(_ title: String, symbol: String, tint: Color? = nil, action: @escaping () -> Void) {
+        self.init(title, symbol: symbol, tint: tint, action: action) { EmptyView() }
+    }
+}
+
+/// A switch in a menu-like window, the whole row its own to tap.
+struct ListSwitch: View {
+    let title: String
+    let symbol: String
+    let isOn: Bool
+    let set: (Bool) -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: String, symbol: String, isOn: Bool, set: @escaping (Bool) -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.isOn = isOn
+        self.set = set
+    }
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { isOn }, set: { now in
+            Haptics.selection()
+            withAnimation(Motion.quick) { set(now) }
+        })) {
+            HStack(spacing: 13) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color.qInk)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .toggleStyle(.switch)
+        .tint(Color.qAccent)
+        .opacity(enabled ? 1 : 0.55)
+        .padding(.horizontal, 11)
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}
+
 // MARK: - Model
 
+/// The model's window, from its name in the message box: your favourite models two across, the one
+/// answering this chat lit, then every model and this chat's settings. A model you haven't starred
+/// is still here while it's in use, at the front.
 struct ModelPanel: View {
     let session: ChatSession
     let openModels: () -> Void
     let openSettings: () -> Void
     let panels: ChatPanels
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The close a picked level has asked for, a beat away (see `closeSoon`).
-    @State private var closing: Task<Void, Never>? = nil
 
-    private var model: ORModel? { session.model }
+    /// The current model first if it isn't a favourite, then the favourites, then (with Recent
+    /// models on) the last few used.
+    private var cards: [ORModel] {
+        var ids: [String] = []
+        let favourites = app.settings.favouriteModelIds
+        if !favourites.contains(session.chat.modelId) { ids.append(session.chat.modelId) }
+        ids += favourites
+        if app.settings.ui.recentModels { ids += app.settings.recentModelIds.prefix(3) }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }.compactMap { app.model($0) }.prefix(8).map { $0 }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.l) {
-            current
-            if model?.supportsReasoning == true { thinking }
-            if !recents.isEmpty {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    PanelHeading(text: "Recent")
-                    VStack(spacing: 0) {
-                        ForEach(recents, id: \.id) { m in
-                            PanelRow(title: m.shortName, detail: Self.line(m), action: { use(m.id) }) {
-                                EmptyView()
-                            } trailing: {
-                                EmptyView()
-                            }
-                        }
+        let cards = self.cards
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(app.settings.favouriteModelIds.isEmpty ? "Models" : "Favourites")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.qInk2)
+                .padding(.horizontal, Space.s)
+                .padding(.top, Space.xs)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.s), GridItem(.flexible(), spacing: Space.s)], spacing: Space.s) {
+                ForEach(cards, id: \.id) { m in card(m) }
+            }
+            if app.settings.favouriteModelIds.isEmpty {
+                Text("Star the models you use most in All models, and they'll wait here.")
+                    .font(.caption)
+                    .foregroundStyle(Color.qInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Space.s)
+                    .padding(.top, Space.xxs)
+            }
+            VStack(spacing: 2) {
+                ListItem("All models", symbol: "square.grid.2x2", action: openModels) {
+                    if !app.models.isEmpty {
+                        Text("\(app.models.count.formatted()) on OpenRouter")
+                            .font(.footnote)
+                            .foregroundStyle(Color.qInk2)
                     }
                 }
-            }
-            VStack(spacing: 0) {
-                PanelRow("All models", symbol: "square.grid.2x2",
-                         detail: app.models.isEmpty ? nil : "\(app.models.count.formatted()) on OpenRouter", action: openModels)
-                PanelRow("Chat settings", symbol: "slider.horizontal.3", detail: "Prompt, persona, sampling", action: openSettings)
-            }
-        }
-        .padding(Space.m)
-        // A close asked for by a picked level belongs to this window alone: once it has closed
-        // or given way to another, it mustn't go on to close that one.
-        .onChange(of: panels.open) { _, open in
-            if open != .model { closing?.cancel() }
-        }
-        .onDisappear { closing?.cancel() }
-    }
-
-    /// What's answering in this chat, set out like a heading, with what it is underneath.
-    private var current: some View {
-        HStack(alignment: .center, spacing: Space.m) {
-            VStack(alignment: .leading, spacing: Space.xxs) {
-                Text(app.modelName(session.chat.modelId))
-                    .displayFont { .system(.title3, design: $0).weight(.semibold) }
-                    .foregroundStyle(Color.qInk)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                if let model {
-                    Text(Self.line(model))
-                        .font(.caption.monospacedDigit())
+                ListItem("Chat settings", symbol: "slider.horizontal.3", action: openSettings) {
+                    Text("Prompt, persona")
+                        .font(.footnote)
                         .foregroundStyle(Color.qInk2)
-                        .lineLimit(1)
                 }
             }
-            Spacer(minLength: 0)
+            .padding(.top, Space.xs)
         }
-        .padding(.horizontal, Space.xs)
-        .padding(.top, Space.xs)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("In this chat: \(app.modelName(session.chat.modelId))")
+        .padding(Space.s)
     }
 
-    /// The levels this model thinks at, in a track the selection slides along.
-    private var thinking: some View {
-        let style = ReasoningStyle.detect(model)
-        let r = session.effectiveSettings.reasoning
-        var options: [(value: String, label: String)] = []
-        if style.canDisable { options.append((value: "off", label: "Off")) }
-        for e in style.efforts where e != ReasoningEffort.none {
-            options.append((value: e.rawValue, label: Self.short(e)))
-        }
-        let selected: String
-        if let level = style.alwaysOnLevel(r ?? ReasoningSettings()) {
-            // A model that always thinks shows the level it's sent (Off as its lowest).
-            selected = level.rawValue
-        } else {
-            switch r?.mode {
-            case .effort?: selected = (r?.effort ?? .medium).rawValue
-            case .budget?: selected = "budget"
-            default: selected = "off"
-            }
-        }
-        if selected == "budget" { options.append((value: "budget", label: "Budget")) }
-        return VStack(alignment: .leading, spacing: Space.s) {
-            PanelHeading(text: "Thinking", detail: session.thinkingLabel ?? "Off")
-            SlidingSegments(options: options, selection: Binding(get: { selected }, set: { value in
-                if value == "off" { session.setThinking(nil) }
-                else if let e = ReasoningEffort(rawValue: value) { session.setThinking(e) }
-            }), onPick: { _ in closeSoon() })
-            .accessibilityLabel("Thinking")
-        }
-    }
-
-    /// The last three models used besides this one, when Recent models is on (Settings →
-    /// Appearance). Off by default, so the window is just the model and how hard it thinks.
-    private var recents: [ORModel] {
-        guard app.settings.ui.recentModels else { return [] }
-        return Array(app.settings.recentModelIds
-            .filter { $0 != session.chat.modelId }
-            .compactMap { app.model($0) }
-            .prefix(3))
-    }
-
-    /// A level picked (or the one already chosen, tapped again) closes the window, as a menu
-    /// closes once you've chosen: a beat after the selection starts to slide, so you see where it
-    /// lands before the window folds back into the button, which now shows that level.
-    private func closeSoon() {
-        let beat = reduceMotion ? 60 : 180
-        closing?.cancel()
-        closing = Task {
-            try? await Task.sleep(for: .milliseconds(beat))
-            guard !Task.isCancelled, panels.open == .model else { return }
+    private func card(_ m: ORModel) -> some View {
+        let on = m.id == session.chat.modelId
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return Button {
+            Haptics.selection()
+            if !on { session.setModel(m.id) }
             panels.close()
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(m.shortName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text("\(ProviderStyle.displayName(m.provider)) · \(Fmt.context(m.contextLength))")
+                    .font(.caption)
+                    .foregroundStyle(Color.qInk2)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Space.m)
+            .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
+            .background(on ? Color.qAccent.opacity(0.12) : Color.qInk.opacity(0.05), in: shape)
+            .overlay { if on { shape.strokeBorder(Color.qAccent, lineWidth: 1.5) } }
+            .contentShape(shape)
         }
+        .buttonStyle(PressableStyle(scale: 0.97))
+        .accessibilityLabel(m.shortName)
+        .accessibilityValue(on ? "In this chat" : "")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func use(_ id: String) {
-        Haptics.selection()
-        session.setModel(id)
-        panels.close()
-    }
-
-    /// "Anthropic · 200k · $3 / $15".
-    static func line(_ m: ORModel) -> String {
-        let price = m.isFree ? "Free" : "\(Pricing.perMillion(m.pricing.prompt)) / \(Pricing.perMillion(m.pricing.completion))"
-        return "\(ProviderStyle.displayName(m.provider)) · \(Fmt.context(m.contextLength)) · \(price)"
-    }
-
-    private static func short(_ e: ReasoningEffort) -> String {
-        switch e {
-        case .none: "None"
-        case .minimal: "Minimal"
-        case .low: "Low"
-        case .medium: "Medium"
-        case .high: "High"
-        case .xhigh: "Max"
-        }
-    }
 }
 
 // MARK: - Recent photos

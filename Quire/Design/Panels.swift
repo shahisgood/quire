@@ -11,7 +11,7 @@ import UIKit
 
 /// The windows a chat can open.
 nonisolated enum ChatPanel: Hashable, Sendable {
-    case attach, model, context
+    case attach, model, levels, context
 
     /// Where it opens from: the message box's corner, or the bar's.
     var fromTop: Bool { self == .context }
@@ -23,7 +23,18 @@ nonisolated enum ChatPanel: Hashable, Sendable {
         switch self {
         case .attach: "Attach"
         case .model: "Model"
+        case .levels: "Thinking"
         case .context: "Context"
+        }
+    }
+
+    /// A window that's a menu rather than a page is narrower than the box: this wide, over the
+    /// button that opened it.
+    var menuWidth: CGFloat? {
+        switch self {
+        case .attach: 254
+        case .levels: 252
+        case .model, .context: nil
         }
     }
 }
@@ -211,6 +222,15 @@ struct PanelLayer<Content: View>: View {
         let box = panels.composer
         let lead = box.minX - geo.frame(in: .named(ChatPanels.space)).minX
         guard box.width > 0, lead >= 0, lead + box.width <= full + 0.5 else { return standard }
+        // A menu centres over its button, kept within the box's span.
+        if let menu = panel.menuWidth {
+            let width = min(menu, box.width)
+            var x = lead
+            if let button = panels.origins[panel], !button.isEmpty {
+                x = button.midX - geo.frame(in: .global).minX - width / 2
+            }
+            return (width, min(max(x, lead), lead + box.width - width))
+        }
         return (min(box.width, 560), lead)
     }
 
@@ -383,114 +403,6 @@ struct PanelCard<Content: View>: View {
 }
 
 // MARK: - Pieces
-
-/// A small heading inside a window.
-struct PanelHeading: View {
-    let text: String
-    var detail: String? = nil
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(Color.qInk2)
-            Spacer(minLength: 8)
-            if let detail {
-                Text(detail)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(Color.qInk2)
-            }
-        }
-        .padding(.horizontal, Space.xs)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// A few choices side by side in one quiet band, each a symbol beside its name, with a hairline
-/// between them: where else an attachment can come from, say. The band sits a window's padding in,
-/// so it takes the window's inner radius, and a choice under the finger lights up inside it with
-/// corners concentric with the band's. Where the names don't all fit (the largest text sizes), the
-/// whole band shows symbols alone, never a mix of the two.
-struct PanelChoices: View {
-    struct Choice {
-        let title: String
-        let symbol: String
-        let action: () -> Void
-    }
-
-    let choices: [Choice]
-
-    /// How far in from the band's edge a choice lights up.
-    private static let inset = Space.xs
-
-    var body: some View {
-        // Decided for the band as a whole: the named band is the first choice, taken only if every
-        // name fits at its own width.
-        ViewThatFits(in: .horizontal) {
-            band(named: true)
-            band(named: false)
-        }
-    }
-
-    private func band(named: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.panelInner, style: .continuous)
-        return HStack(spacing: 0) {
-            ForEach(choices.indices, id: \.self) { index in
-                if index > 0 {
-                    Capsule()
-                        .fill(Color.qInk.opacity(0.1))
-                        .frame(width: 1, height: 18)
-                        .accessibilityHidden(true)
-                }
-                Button(action: choices[index].action) {
-                    label(choices[index], named: named)
-                        .foregroundStyle(Color.qInk)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(PanelChoiceStyle(radius: Radius.panelInner - Self.inset))
-                .accessibilityLabel(choices[index].title)
-            }
-        }
-        .padding(Self.inset)
-        .background(Color.qInk.opacity(0.06), in: shape)
-        .overlay {
-            shape.strokeBorder(Color.qInk.opacity(0.05), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-    }
-
-    private func label(_ choice: Choice, named: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: choice.symbol)
-                .font(.system(size: 15, weight: .medium))
-            if named {
-                Text(choice.title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-            }
-        }
-        .padding(.horizontal, Space.xs)
-        .fixedSize()
-    }
-}
-
-/// A choice in a band lights up the moment the finger lands and gives a little under it, as a key
-/// does; letting go, the light fades.
-private struct PanelChoiceStyle: ButtonStyle {
-    let radius: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.qInk.opacity(configuration.isPressed ? 0.09 : 0))
-                    .animation(configuration.isPressed ? nil : .easeOut(duration: 0.2), value: configuration.isPressed)
-            }
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(Motion.press, value: configuration.isPressed)
-    }
-}
 
 /// A row in a window: a symbol, a name with an optional line under it, and something at the end
 /// (a tick, a chevron, a value). Highlights under the finger like a menu row.

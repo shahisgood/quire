@@ -74,7 +74,7 @@ struct ComposerView: View {
     /// Folded to one line: nothing typed, attached or quoted, nothing to say, and the keyboard away.
     private var collapsed: Bool {
         !focused && text.isEmpty && attachments.isEmpty && loadingAttachments == 0 && noteText == nil && session.quote == nil
-            && panels.open != .model
+            && panels.open != .model && panels.open != .levels
     }
 
     /// How the box opens out and folds, critically damped to match the keyboard's rise and
@@ -355,8 +355,11 @@ struct ComposerView: View {
         HStack(spacing: Space.s) {
             attachMenu
                 .matchedGeometryEffect(id: "attach", in: bar)
-            modelMenu
-                .modifier(Arrival(shown: controlsShown, reduceMotion: reduceMotion))
+            HStack(spacing: 6) {
+                modelMenu
+                levelsMenu
+            }
+            .modifier(Arrival(shown: controlsShown, reduceMotion: reduceMotion))
             Spacer(minLength: 4)
             if showsAction {
                 actionButton
@@ -428,31 +431,14 @@ struct ComposerView: View {
 
     // MARK: Model and thinking
 
-    /// "DeepSeek V4 Flash · High". Opens the model window: the thinking levels, the last few
-    /// models you've used if Recent models is on, and the way into the full picker.
+    /// The model by name. Opens your favourite models, with every model and the chat's settings
+    /// beneath them.
     private var modelMenu: some View {
-        Button {
+        let open = panels.open == .model
+        return Button {
             Haptics.selection()
             panels.toggle(.model)
         } label: {
-            modelPill
-        }
-        .buttonStyle(.pressable)
-        // Where the model window grows out of.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.model] = $0 }
-        .accessibilityLabel(modelAccessibilityLabel)
-        .accessibilityHint(app.settings.ui.recentModels ? "Thinking level, recent models, or another model" : "Thinking level, or another model")
-        .accessibilityFocused($windowButton, equals: .model)
-    }
-
-    /// The model by name, then how hard it thinks in a small capsule of its own. The capsule is set
-    /// into the pill's end the same few points in all round (`Space.xs`), so its radius is the
-    /// pill's less that inset and the two curves run parallel. It's in the box's own ink: the
-    /// accent is for what's alive (send, the streaming cursor, a selection), not for a setting.
-    private var modelPill: some View {
-        let open = panels.open == .model
-        let thinking = session.thinkingLabel
-        return HStack(spacing: Space.s) {
             HStack(spacing: Space.xs + 1) {
                 Text(app.modelName(session.chat.modelId))
                     .font(.subheadline.weight(.semibold))
@@ -464,32 +450,55 @@ struct ComposerView: View {
                     .foregroundStyle(Color.qInk2)
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
-            if let thinking {
-                Text(thinking)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.qInk2)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentTransition(.opacity)
-                    .padding(.horizontal, Space.s)
-                    .frame(height: Size.control - 2 * Space.xs)
-                    .background(Color.qInk.opacity(open ? 0.12 : 0.08), in: .capsule)
-                    .transition(.scale(scale: 0.8, anchor: .trailing).combined(with: .opacity))
-            }
+            .padding(.horizontal, Space.m)
+            .frame(height: Size.control)
+            .modifier(PillSurface(open: open))
+            .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
+            .animation(Motion.quick, value: session.chat.modelId)
         }
-        .padding(.leading, Space.m)
-        .padding(.trailing, thinking == nil ? Space.m : Space.xs)
-        .frame(height: Size.control)
-        .background(Color.qInk.opacity(open ? 0.13 : 0.07), in: .capsule)
-        .overlay { Capsule().strokeBorder(Color.qInk.opacity(open ? 0.1 : 0.05), lineWidth: 1) }
-        .contentShape(.capsule)
-        .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
-        .animation(Motion.quick, value: session.chat.modelId)
-        .animation(Motion.quick, value: thinking)
+        .buttonStyle(.pressable)
+        // Where the model's window grows out of.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.model] = $0 }
+        .accessibilityLabel("Model: \(app.modelName(session.chat.modelId))")
+        .accessibilityHint("Your favourite models, every model, and this chat's settings")
+        .accessibilityFocused($windowButton, equals: .model)
     }
 
-    private var modelAccessibilityLabel: String {
-        "Model: \(app.modelName(session.chat.modelId))\(session.thinkingLabel.map { ", thinking \($0)" } ?? "")"
+    /// How hard the model thinks: a dial and the level's name (or the token budget it thinks to),
+    /// for a model that thinks at all. Opens the thinking menu; a new level sweeps the dial round.
+    @ViewBuilder
+    private var levelsMenu: some View {
+        if let t = ThinkingLevels(session: session) {
+            let open = panels.open == .levels
+            Button {
+                Haptics.selection()
+                panels.toggle(.levels)
+            } label: {
+                HStack(spacing: 5) {
+                    if t.budget == nil {
+                        ThinkingDial(fraction: t.fraction(of: t.selected), size: 18)
+                    }
+                    Text(t.word)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .contentTransition(.opacity)
+                }
+                .foregroundStyle(Color.qInk2)
+                .padding(.horizontal, 10)
+                .frame(height: Size.control)
+                .modifier(PillSurface(open: open))
+                .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
+            }
+            .buttonStyle(.pressable)
+            // Where the thinking menu grows out of.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.levels] = $0 }
+            .transition(.scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
+            .accessibilityLabel("Thinking")
+            .accessibilityValue(t.budget.map { "\(Fmt.tokens($0)) token budget" } ?? t.selected?.name ?? "The model's own level")
+            .accessibilityHint("Choose how hard it thinks")
+            .accessibilityFocused($windowButton, equals: .levels)
+        }
     }
 
     // MARK: Notes
@@ -817,5 +826,18 @@ enum HomeIndicator {
             last = value
             DispatchQueue.main.async { [weak self] in self?.report(value) }
         }
+    }
+}
+
+/// The quiet capsule the model's name and its thinking sit in, a shade deeper while its window is
+/// open.
+private struct PillSurface: ViewModifier {
+    let open: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(Color.qInk.opacity(open ? 0.13 : 0.07), in: .capsule)
+            .overlay { Capsule().strokeBorder(Color.qInk.opacity(open ? 0.1 : 0.05), lineWidth: 1) }
+            .contentShape(.capsule)
     }
 }

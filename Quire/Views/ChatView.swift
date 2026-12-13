@@ -348,7 +348,9 @@ struct ChatView: View {
                              app.startNewChat(persona: session.persona, projectId: session.chat.folderId)
                          })
         case .attach:
-            AttachPanel(session: session, panels: panels)
+            AttachPanel(session: session, panels: panels, openSettings: { showSettings = true })
+        case .levels:
+            ThinkingMenu(session: session, panels: panels, openSettings: { showSettings = true })
         case .model:
             ModelPanel(session: session,
                        openModels: {
