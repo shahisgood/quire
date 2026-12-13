@@ -89,6 +89,7 @@ struct Island: View, Animatable {
 
     @Environment(AppModel.self) private var app
     @Environment(ChromeState.self) private var chrome
+    @Environment(ChatStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var touch = IslandTouch()
     @State private var homeInset = HomeIndicator.inset
@@ -112,6 +113,8 @@ struct Island: View, Animatable {
     }
 
     var body: some View {
+        // Drawn once a frame while the chat moves, so this is where it is now (see `ChatStage.drawn`).
+        let _ = { stage.drawn = progress }()
         GeometryReader { geo in
             let w = geo.size.width
             let top = geo.size.height - M.bottom(homeInset: homeInset) - M.height

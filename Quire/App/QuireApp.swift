@@ -205,6 +205,10 @@ struct RootView: View {
 final class ChatStage {
     private(set) var shown: String? = nil
     var progress: CGFloat = 0
+    /// Where the chat is drawn right now, which mid-slide is short of `progress` (where the slide
+    /// is headed). Noted by the island on each frame it draws, so a swipe that catches the chat on
+    /// its way starts from where it is rather than jumping to where it was going.
+    @ObservationIgnored var drawn: CGFloat = 0
     /// How wide the screen is, for a swipe to measure its way across.
     @ObservationIgnored var width: CGFloat = 400
     /// The finger's speed as a swipe back let go, in screens a second, for the move that follows.
@@ -290,7 +294,7 @@ final class ChatStage {
         if !dragging {
             dragging = true
             turn += 1
-            dragBase = progress
+            dragBase = min(1, max(0, drawn))
             Haptics.prepare()
             // The keyboard goes as the chat starts to move, not once it's gone.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

@@ -31,6 +31,8 @@ struct ComposerView: View {
     /// those go into the message as the strip goes, so the box doesn't grow under your finger.
     @State private var photoRow = false
     @State private var rowItems: [PhotosPickerItem] = []
+    /// + has just been held: the tap it ends in is the hold's, not a tap to open the list.
+    @State private var plusHeld = false
     /// The photo grid under the box, in the keyboard's place, and what's ticked in it: each photo
     /// goes into the message as it's ticked and comes out as it's unticked, so each picker id
     /// keeps the attachment it became ("" while it loads).
@@ -421,6 +423,10 @@ struct ComposerView: View {
     private var attachMenu: some View {
         let open = panels.open == .attach
         return Button {
+            if plusHeld {
+                plusHeld = false
+                return
+            }
             Haptics.selection()
             panels.toggle(.attach)
         } label: {
@@ -434,8 +440,12 @@ struct ComposerView: View {
                 .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
         }
         .buttonStyle(PressableStyle(scale: 0.92))
-        // Held, your latest photos rise above the box in a strip.
-        .onLongPressGesture(minimumDuration: 0.35) { holdPlus() }
+        // Held, your latest photos rise above the box in a strip. Alongside the button's own tap
+        // rather than in place of it, so a quick tap is always the button's.
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in
+            plusHeld = true
+            holdPlus()
+        })
         // Where the attach window grows out of.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.attach] = $0 }
         .accessibilityLabel(open ? "Close attach" : "Attach")
@@ -573,6 +583,7 @@ struct ComposerView: View {
 
     /// The strip goes, and what was ticked in it goes into the message, in the order ticked.
     private func closeRow() {
+        plusHeld = false
         guard photoRow else { return }
         let items = rowItems
         rowItems = []
