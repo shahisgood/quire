@@ -1,4 +1,6 @@
+import QuartzCore
 import SwiftUI
+import UIKit
 
 @main
 struct QuireApp: App {
@@ -102,13 +104,9 @@ struct RootView: View {
                 }
             }
             // The island, from the very reading of the move that places the chat, so the island
-            // folds exactly as far as the chat has come and the two can never disagree. (In a view
-            // of its own, watching the stage for itself, it was left open over every chat.) The
-            // tucking's spring is the whole island's animation in the moment it's asked for, so
-            // it's never asked for in the same moment as a chat's move.
+            // folds exactly as far as the chat has come and the two can never disagree.
             .overlay {
                 Island(progress: p, collapse: places.collapsed ? 1 : 0)
-                    .animation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.44, bounce: 0.14), value: places.collapsed)
             }
             .onAppear { stage.width = width }
             .onChange(of: width) { _, w in stage.width = w }
@@ -126,8 +124,8 @@ struct RootView: View {
             }
             // Fading out, it's already gone as far as touch goes: what's under it takes the next tap.
             .allowsHitTesting(app.searchOpen)
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: app.searchOpen)
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: app.searchOpen)
         .environment(stage)
         .environment(chrome)
         .environment(pull)
@@ -148,8 +146,7 @@ struct RootView: View {
             chrome.photoGrid = false
             // The chat coming in says for itself whether its box is raised, as it appears.
             chrome.boxFocused = false
-            // Back from a chat, the island stays as the list under it left it: opening out then
-            // would take over the island's own move back with the chat (see the island, above).
+            // Back from a chat, the island stays as the list under it left it.
             if landed { stage.follow(from: old, to: new) }
         }
         // Another place starts at its top, with its header and the island whole; a page on or off
@@ -160,7 +157,10 @@ struct RootView: View {
         .onChange(of: app.incognitoInFront, initial: true) { _, incognito in Favicons.shared.quiet = incognito }
         // (In the app switcher, a plain page stands in for it: see the toast window, which is above
         // everything and so covers sheets too.) Back in front, the toast window is checked.
-        .onChange(of: phase) { _, now in if now == .active { ToastWindow.install(app: app) } }
+        .onChange(of: phase) { _, now in
+            if now == .active { ToastWindow.install(app: app) }
+            if now == .background { stage.finishIfMoving() }
+        }
         // Toasts live in a window of their own above everything, so their buttons get the tap
         // rather than whatever is underneath (the island, a sheet).
         .onAppear { ToastWindow.install(app: app) }
@@ -214,19 +214,16 @@ struct RootView: View {
 // MARK: - The chat stage
 
 /// Where the chat layer is: which chat it shows (kept while it slides away), and how far in it has
-/// come, 0 with the place showing and 1 with the chat in front. This one value slides the chat in
-/// over the place, steps the place back under it, and folds the island into its circle, so the
-/// three never disagree. A tap moves it with a spring; a swipe back moves it under the finger and,
-/// let go, carries on at the finger's speed. Asked to go the other way mid-move, it turns round
-/// from where it is.
+/// come, 0 with the place showing and 1 with the chat in front. This one live value slides the
+/// chat in over the place, steps the place back under it, hands over the message box, and folds
+/// the island into its circle, so all four always read the exact same frame without relying on
+/// SwiftUI's `Animatable` view machinery. A tap steps it with a critically damped spring on a
+/// display link; a swipe back moves it under the finger and, let go, carries on at the finger's
+/// speed. Asked to go the other way mid-move, it turns round from its current position and speed.
 @Observable
 final class ChatStage {
     private(set) var shown: String? = nil
-    var progress: CGFloat = 0
-    /// Where the chat is drawn right now, which mid-slide is short of `progress` (where the slide
-    /// is headed). Noted by the island on each frame it draws, so a swipe that catches the chat on
-    /// its way starts from where it is rather than jumping to where it was going.
-    @ObservationIgnored var drawn: CGFloat = 0
+    private(set) var progress: CGFloat = 0
     /// A swipe back found the message box raised, over the keyboard or the photo grid: the box goes
     /// with its chat rather than New chat stretching back out of it, which would wait at the foot
     /// of the screen while the box was still on its way down. Until the move ends.
@@ -235,18 +232,34 @@ final class ChatStage {
     @ObservationIgnored var width: CGFloat = 400
     /// The finger's speed as a swipe back let go, in screens a second, for the move that follows.
     @ObservationIgnored private var releaseSpeed: CGFloat? = nil
-    /// Counts the moves, so one that ends late can't take away a chat that has come back since.
-    @ObservationIgnored private var turn = 0
     @ObservationIgnored private var dragging = false
     @ObservationIgnored private var dragBase: CGFloat = 1
+    /// Live spring state in progress units (0...1) and progress units per second.
+    @ObservationIgnored private var simValue: Double = 0
+    @ObservationIgnored private var velocity: Double = 0
+    @ObservationIgnored private var target: Double = 0
+    @ObservationIgnored private var spring = Spring(duration: 0.46, bounce: 0)
+    /// With Reduce Motion, a short fade, eased at both ends, takes the spring's place.
+    @ObservationIgnored private var usingFade = false
+    @ObservationIgnored private var fadeFrom: Double = 0
+    @ObservationIgnored private var motionElapsed: TimeInterval = 0
+    @ObservationIgnored private var lastTimestamp: CFTimeInterval = 0
+    @ObservationIgnored private var displayLink: CADisplayLink? = nil
 
+    private static let fadeDuration: TimeInterval = 0.22
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
     /// Where launch puts it, with no move.
     func place(_ chat: String?) {
-        turn += 1
+        stopMotion()
+        dragging = false
+        releaseSpeed = nil
+        let end: CGFloat = chat == nil ? 0 : 1
         shown = chat
-        progress = chat == nil ? 0 : 1
+        progress = end
+        simValue = Double(end)
+        target = Double(end)
+        velocity = 0
         boxRides = false
     }
 
@@ -271,9 +284,12 @@ final class ChatStage {
         }
     }
 
-    /// In from the screen's edge: placed there first, then moved, so it never starts where it ends.
+    /// In from the screen's edge: placed there first on this frame, then stepped in on the display
+    /// link from the next vsync so it never starts where it ends.
     private func slideIn(_ id: String) {
-        turn += 1
+        stopMotion()
+        dragging = false
+        releaseSpeed = nil
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
@@ -281,40 +297,116 @@ final class ChatStage {
             progress = 0
             boxRides = false
         }
-        let mine = turn
-        Task { @MainActor [weak self] in
-            guard let self, self.turn == mine, self.shown == id else { return }
-            self.settle(to: 1)
+        simValue = 0
+        velocity = 0
+        target = 0
+        settle(to: 1)
+    }
+
+    func settle(to end: CGFloat) {
+        let goal = Double(end)
+        let speed = releaseSpeed
+        releaseSpeed = nil
+        // Already heading to this exact target with no new release velocity: let it carry on.
+        if displayLink != nil && target == goal && speed == nil { return }
+        if displayLink == nil && abs(simValue - goal) < 0.0001 && abs(speed ?? 0) < 0.008 {
+            finishMotion(at: goal)
+            return
+        }
+        target = goal
+        if let speed {
+            velocity = Double(speed)
+            spring = Spring(duration: 0.42, bounce: 0)
+        } else {
+            spring = Spring(duration: 0.46, bounce: 0)
+        }
+        usingFade = reduceMotion
+        fadeFrom = simValue
+        motionElapsed = 0
+        lastTimestamp = 0
+        startDisplayLink()
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        let link = CADisplayLink(target: StageTicker(self), selector: #selector(StageTicker.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    /// Finishes any in-flight slide immediately when the app goes to the background.
+    func finishIfMoving() {
+        guard displayLink != nil else { return }
+        finishMotion()
+    }
+
+    private func stopMotion() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastTimestamp = 0
+        motionElapsed = 0
+    }
+
+    private func finishMotion(at goal: Double? = nil) {
+        let end = goal ?? target
+        stopMotion()
+        simValue = end
+        target = end
+        velocity = 0
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            let clamped = min(1, max(0, CGFloat(end)))
+            if progress != clamped { progress = clamped }
+            // The move is over, so a box that went with its chat is the island's again.
+            if boxRides { boxRides = false }
+            if end <= 0, shown != nil { shown = nil }
         }
     }
 
-    func settle(to target: CGFloat) {
-        turn += 1
-        let mine = turn
-        let animation = move(to: target)
-        withAnimation(animation) {
-            progress = target
-        } completion: { [weak self] in
-            guard let self, self.turn == mine else { return }
-            var still = Transaction()
-            still.disablesAnimations = true
-            withTransaction(still) {
-                // The move is over, so a box that went with its chat is the island's again.
-                if self.boxRides { self.boxRides = false }
-                if target == 0 { self.shown = nil }
+    fileprivate func tick(_ link: CADisplayLink) {
+        let now = link.timestamp
+        if lastTimestamp > 0, now - lastTimestamp > 0.5 {
+            // The app was suspended mid-move: land cleanly rather than jumping from a huge step.
+            finishMotion()
+            return
+        }
+        let dt: TimeInterval
+        if lastTimestamp == 0 {
+            // Advance by one display frame on the first tick so mounting a long chat never eats
+            // the opening of the slide.
+            dt = min(1.0 / 60.0, max(1.0 / 240.0, link.targetTimestamp - now))
+        } else {
+            dt = min(1.0 / 20.0, max(0, now - lastTimestamp))
+        }
+        lastTimestamp = now
+        motionElapsed += dt
+
+        if usingFade {
+            let u = min(1.0, motionElapsed / Self.fadeDuration)
+            let eased = u * u * (3 - 2 * u)
+            simValue = fadeFrom + (target - fadeFrom) * eased
+            if u >= 1 {
+                finishMotion()
+                return
             }
+            progress = min(1, max(0, CGFloat(simValue)))
+            return
         }
-    }
 
-    /// Carries on at the finger's speed when a swipe let it go, without a bounce, so a flick lands
-    /// as quickly as it was thrown; otherwise the push's own easing.
-    private func move(to target: CGFloat) -> Animation {
-        if reduceMotion { return .easeInOut(duration: 0.22) }
-        defer { releaseSpeed = nil }
-        let distance = target - progress
-        guard let speed = releaseSpeed, abs(distance) > 0.001 else { return .spring(duration: 0.46, bounce: 0) }
-        let relative = max(-12, min(12, Double(speed / distance)))
-        return .interpolatingSpring(duration: 0.42, bounce: 0, initialVelocity: relative)
+        spring.update(value: &simValue, velocity: &velocity, target: target, deltaTime: dt)
+
+        // A fast flick can carry past 0 or 1; once it reaches the end heading outward, finish at
+        // once rather than bouncing back off the screen's edge.
+        let passedEnd = (target <= 0 && simValue <= 0.0005 && velocity <= 0)
+            || (target >= 1 && simValue >= 0.9995 && velocity >= 0)
+        let settled = abs(target - simValue) < 0.0008 && abs(velocity) < 0.008
+        if passedEnd || settled || motionElapsed > 1.5 {
+            finishMotion()
+            return
+        }
+        progress = min(1, max(0, CGFloat(simValue)))
     }
 
     // MARK: Swipe back
@@ -324,17 +416,20 @@ final class ChatStage {
     func drag(_ x: CGFloat, boxRaised: Bool) {
         if !dragging {
             dragging = true
-            turn += 1
-            dragBase = min(1, max(0, drawn))
+            stopMotion()
+            dragBase = min(1, max(0, progress))
+            velocity = 0
             boxRides = boxRaised
             Haptics.prepare()
             // The keyboard goes as the chat starts to move, not once it's gone.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
+        let next = min(1, max(0, dragBase - x / max(width, 1)))
+        simValue = Double(next)
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
-            progress = min(1, max(0, dragBase - x / max(width, 1)))
+            progress = next
         }
     }
 
@@ -344,14 +439,33 @@ final class ChatStage {
         guard dragging else { return }
         dragging = false
         let goes = v > 500 || (x > width * 0.33 && v > -200)
-        releaseSpeed = -v / max(width, 1)
+        releaseSpeed = max(-12, min(12, -v / max(width, 1)))
         if goes {
             // Felt as the finger lets go, the moment the swipe commits; nothing for one that falls short.
             Haptics.tap()
+            settle(to: 0)
             app.closeChat()
         } else {
             settle(to: 1)
         }
+    }
+}
+
+/// Weak trampoline for `CADisplayLink`, which retains its target strongly until invalidated.
+private final class StageTicker: NSObject {
+    weak var stage: ChatStage?
+
+    init(_ stage: ChatStage) {
+        self.stage = stage
+        super.init()
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let stage else {
+            link.invalidate()
+            return
+        }
+        stage.tick(link)
     }
 }
 

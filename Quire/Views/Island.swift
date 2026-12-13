@@ -79,23 +79,19 @@ final class ChromeState {
 
 // MARK: - Island
 
-/// The island, the folded circle and New chat. One value, `progress`, carries them between a place
-/// (0) and a chat (1), the same value that slides the chat in (see `ChatStage`), so the island
-/// folds exactly as far as the chat has come, under a finger or not. A second, `collapse`, tucks
-/// the island into the place you're on as a place is scrolled on down (see `PlaceScroll`): only
-/// ever 0 or 1, it moves on its own spring, through the island's pieces, rather than as part of
-/// the move. The island has no bar of its own: its marks stand over the foot of the page, and the
-/// only glass is the lens behind the place you're on, which is also what closes into the circle at
-/// the left, folded beside a chat's box or tucked away under a long list.
-struct Island: View, Animatable {
-    var progress: CGFloat
+/// The island, the folded circle and New chat. One live value, `progress`, carries them between a
+/// place (0) and a chat (1), the same display-link value that slides the chat in (see `ChatStage`),
+/// so the island folds exactly as far as the chat has come, under a finger or not, with no
+/// `Animatable` view machinery between them. A second, `collapse`, tucks the island into the place
+/// you're on as a place is scrolled on down (see `PlaceScroll`): only ever 0 or 1, animated on its
+/// own spring strictly on the pieces that tuck (`edge`, `lens`, `marks`). The island has no bar of
+/// its own: its marks stand over the foot of the page, and the only glass is the lens behind the
+/// place you're on, which is also what closes into the circle at the left, folded beside a chat's
+/// box or tucked away under a long list.
+struct Island: View {
+    let progress: CGFloat
     /// 0 whole, 1 tucked into the place you're on.
-    var collapse: CGFloat
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
+    let collapse: CGFloat
 
     @Environment(AppModel.self) private var app
     @Environment(ChromeState.self) private var chrome
@@ -138,6 +134,7 @@ struct Island: View, Animatable {
     /// Stepped down, everything sinks below the screen's edge as it fades.
     private var drop: CGFloat { steppedDown ? M.height + 40 : 0 }
     private var dropAnimation: Animation { reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.5, bounce: 0) }
+    private var collapseAnimation: Animation { reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.44, bounce: 0.14) }
 
     /// The strip of photos is up over the box, inside a chat.
     private var soft: Bool { inChat && chrome.photoRow }
@@ -148,8 +145,6 @@ struct Island: View, Animatable {
     private var lit: Int { touch.phase == .slide ? touch.index : here }
 
     var body: some View {
-        // Drawn once a frame while the chat moves, so this is where it is now (see `ChatStage.drawn`).
-        let _ = { stage.drawn = progress }()
         GeometryReader { geo in
             let w = geo.size.width
             let top = geo.size.height - M.bottom(homeInset: homeInset) - M.height
@@ -205,6 +200,7 @@ struct Island: View, Animatable {
         .frame(width: w, height: max(0, h - from))
         .offset(y: from)
         .opacity(Double(placesShown * (1 - clamp(collapse))) * (steppedDown ? 0 : 1))
+        .animation(collapseAnimation, value: collapse)
         .animation(.easeOut(duration: 0.2), value: steppedDown)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -243,6 +239,7 @@ struct Island: View, Animatable {
             .animation(.spring(duration: 0.28, bounce: 0.25), value: pressed)
             .offset(x: lerp(unfoldedX + along, M.side, k), y: lerp(top + 2, top, k) + drop)
             .animation(sliding ? nil : (reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.45, bounce: 0.18)), value: along)
+            .animation(collapseAnimation, value: collapse)
             .blur(radius: soft && !reduceMotion ? 5 : 0)
             .opacity(steppedDown ? 0 : (soft ? 0.55 : 1))
             .animation(softAnimation, value: soft)
@@ -269,6 +266,7 @@ struct Island: View, Animatable {
                     .position(x: at.x, y: at.y + drop)
             }
         }
+        .animation(collapseAnimation, value: collapse)
         .opacity(steppedDown ? 0 : 1)
         .animation(dropAnimation, value: steppedDown)
         .allowsHitTesting(false)
@@ -364,7 +362,7 @@ struct Island: View, Animatable {
         // Nothing stretches with Reduce Motion, nor while the box goes with its chat (see
         // `ChatStage.boxRides`): the circle simply fades as the chat comes and goes.
         let plain = reduceMotion || stage.boxRides
-        if !circle && !plain {
+        if !circle && !plain && progress < 1 && !steppedDown {
             morph(width: w, top: top)
         }
         NewChatButton(projectId: projectInFront, style: .circle)
@@ -638,40 +636,26 @@ private func smoothstep(_ t: CGFloat) -> CGFloat { t * t * (3 - 2 * t) }
 
 /// The message box at the foot of a chat, held still on the screen while the chat slides in or away
 /// under it, and shown only as New chat, stretching into it, lands (see `Island.morph`). Its own
-/// small view, reading the move, so a finger moving the chat redraws this and not the chat.
+/// small view, reading the live display-link progress directly, so moving the chat redraws this
+/// and not the chat.
 struct ArrivingBox<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(ChatStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        content.modifier(BoxArrival(progress: stage.progress, width: stage.width,
-                                    withChat: reduceMotion || stage.boxRides))
+        let withChat = reduceMotion || stage.boxRides
+        let progress = stage.progress
+        content
+            .offset(x: withChat ? 0 : -(1 - progress) * stage.width)
+            .opacity(withChat ? 1 : Double(clamp((progress - BoxArrival.handover) / (1 - BoxArrival.handover))))
     }
 }
 
-/// See `ArrivingBox`. Animatable, so the hand-over follows the move frame by frame rather than
-/// fading across the whole of it.
-struct BoxArrival: ViewModifier, Animatable {
+/// Constants shared between `ArrivingBox` and `Island.morph`.
+nonisolated enum BoxArrival {
     /// How far in the chat has come when New chat starts handing over to the box.
     static let handover: CGFloat = 0.86
-
-    var progress: CGFloat
-    let width: CGFloat
-    /// The box comes and goes with its chat instead: with Reduce Motion, when nothing slides, or
-    /// when it was raised as a swipe back began (see `ChatStage.boxRides`).
-    let withChat: Bool
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .offset(x: withChat ? 0 : -(1 - progress) * width)
-            .opacity(withChat ? 1 : Double(clamp((progress - Self.handover) / (1 - Self.handover))))
-    }
 }
 
 /// A finger on the island: where it is, what it's doing, and the recent items it has raised.

@@ -10,7 +10,7 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "2.0.2"
+    MARKETING_VERSION: "2.0.3"
     CURRENT_PROJECT_VERSION: "1"
     # Swift 5 language mode for the first builds: concurrency diagnostics are warnings rather than
     # errors while the port settles. Flip to "6.0" once the build log is clean (see DECISIONS.md).
@@ -42,6 +42,9 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIFileSharingEnabled: false
+        # A chat's move is stepped by Quire's own display link (ChatStage), which an iPhone holds to
+        # 60 frames a second unless this is set; with it, a ProMotion screen can show it at 120.
+        CADisableMinimumFrameDurationOnPhone: true
         NSCameraUsageDescription: Take a photo to attach to a message.
         # Quire's own strip and grid of your photos, beside the message box (Photos.swift). Asked
         # only when Allow is tapped there; Apple's own picker works without it.
