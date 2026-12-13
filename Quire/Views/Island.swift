@@ -82,21 +82,19 @@ final class ChromeState {
 /// The island, the folded circle and New chat. One value, `progress`, carries them between a place
 /// (0) and a chat (1), the same value that slides the chat in (see `ChatStage`), so the island
 /// folds exactly as far as the chat has come, under a finger or not. A second, `collapse`, tucks
-/// the island into the place you're on as a place is scrolled on down (see `PlaceScroll`). The
-/// island has no bar of its own: its marks stand over the foot of the page, and the only glass is
-/// the lens behind the place you're on, which is also what closes into the circle at the left,
-/// folded beside a chat's box or tucked away under a long list.
+/// the island into the place you're on as a place is scrolled on down (see `PlaceScroll`): only
+/// ever 0 or 1, it moves on its own spring, through the island's pieces, rather than as part of
+/// the move. The island has no bar of its own: its marks stand over the foot of the page, and the
+/// only glass is the lens behind the place you're on, which is also what closes into the circle at
+/// the left, folded beside a chat's box or tucked away under a long list.
 struct Island: View, Animatable {
     var progress: CGFloat
     /// 0 whole, 1 tucked into the place you're on.
     var collapse: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(progress, collapse) }
-        set {
-            progress = newValue.first
-            collapse = newValue.second
-        }
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
     }
 
     @Environment(AppModel.self) private var app

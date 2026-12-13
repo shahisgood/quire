@@ -101,10 +101,18 @@ struct RootView: View {
                         .zIndex(1)
                 }
             }
+            // The island, from the very reading of the move that places the chat, so the island
+            // folds exactly as far as the chat has come and the two can never disagree. (In a view
+            // of its own, watching the stage for itself, it was left open over every chat.) The
+            // tucking's spring is the whole island's animation in the moment it's asked for, so
+            // it's never asked for in the same moment as a chat's move.
+            .overlay {
+                Island(progress: p, collapse: places.collapsed ? 1 : 0)
+                    .animation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.44, bounce: 0.14), value: places.collapsed)
+            }
             .onAppear { stage.width = width }
             .onChange(of: width) { _, w in stage.width = w }
         }
-        .overlay { IslandLayer() }
         .overlay { SearchRingLayer(pull: pull) }
         // Search: a screen of its own over everything, its field grown out of the magnifier.
         .overlay {
@@ -141,7 +149,7 @@ struct RootView: View {
             // The chat coming in says for itself whether its box is raised, as it appears.
             chrome.boxFocused = false
             // Back from a chat, the island stays as the list under it left it: opening out then
-            // would take over the island's own move back with the chat (see `IslandLayer`).
+            // would take over the island's own move back with the chat (see the island, above).
             if landed { stage.follow(from: old, to: new) }
         }
         // Another place starts at its top, with its header and the island whole; a page on or off
@@ -374,21 +382,6 @@ private struct PlacesLayer: View {
             }
         }
         .background(Color.qBase.ignoresSafeArea())
-    }
-}
-
-/// The island, given how far the chat has come and how far the place under it has tucked the
-/// island away. Its own view, so the tucking redraws this and not the root. The tucking's spring
-/// takes over everything the island does in the moment it's asked for, the two being one value to
-/// the island, so it's never asked for in the same moment as a chat's move.
-private struct IslandLayer: View {
-    @Environment(ChatStage.self) private var stage
-    @Environment(PlaceScroll.self) private var places
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Island(progress: stage.progress, collapse: places.collapsed ? 1 : 0)
-            .animation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.44, bounce: 0.14), value: places.collapsed)
     }
 }
 
