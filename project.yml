@@ -43,6 +43,9 @@ targets:
           - UIInterfaceOrientationPortrait
         UIFileSharingEnabled: false
         NSCameraUsageDescription: Take a photo to attach to a message.
+        # Quire's own strip and grid of your photos, beside the message box (Photos.swift). Asked
+        # only when Allow is tapped there; Apple's own picker works without it.
+        NSPhotoLibraryUsageDescription: Show your latest photos beside the message box, so you can attach one in a tap.
         # "Save Image" in the share sheet, for a picture a model drew.
         NSPhotoLibraryAddUsageDescription: Save a picture from a chat to your photo library when you choose Save Image.
         # A reply being written carries on after you leave Quire (BackgroundReplies.swift).

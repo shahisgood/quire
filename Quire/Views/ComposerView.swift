@@ -27,18 +27,30 @@ struct ComposerView: View {
 
     @State private var text = ""
     @State private var attachments: [Attachment] = []
-    /// The strip of photos that rises above the box while + is held, and what's ticked in it:
-    /// those go into the message as the strip goes, so the box doesn't grow under your finger.
+    /// The strip of photos that rises above the box while + is held, and what's ticked in it, by
+    /// photo, in the order ticked: those go into the message as the strip goes, so the box doesn't
+    /// grow under your finger.
     @State private var photoRow = false
-    @State private var rowItems: [PhotosPickerItem] = []
+    @State private var rowPicked: [String] = []
+    /// The photo in the strip under a finger that has slid up from + (see `attachMenu`).
+    @State private var lifted: String? = nil
+    @State private var stripFrames = StripFrames()
     /// + has just been held: the tap it ends in is the hold's, not a tap to open the list.
     @State private var plusHeld = false
-    /// The photo grid under the box, in the keyboard's place, and what's ticked in it: each photo
-    /// goes into the message as it's ticked and comes out as it's unticked. Each tick is kept by
-    /// picker id while the grid is up (see `GridPick`).
+    /// A finger is still on + after a hold, sliding: the box keeps hold of it until it lifts.
+    @GestureState private var plusDown = false
+    /// The photo grid under the box, in the keyboard's place, and what's ticked in it, by photo,
+    /// in the order ticked: each photo goes into the message as it's ticked and comes out as it's
+    /// unticked. Each tick is kept while the grid is up (see `GridPick`).
     @State private var photoGrid = false
-    @State private var gridItems: [PhotosPickerItem] = []
+    @State private var gridTall = false
+    @State private var gridOrder: [String] = []
     @State private var gridPicked: [String: GridPick] = [:]
+    /// Apple's own picker, for its search, or for anyone who'd rather Quire didn't see their photos.
+    @State private var applePicker = false
+    @State private var appleItems: [PhotosPickerItem] = []
+    /// The box's own height, for the grid to know how tall it may grow with the box riding on it.
+    @State private var boxHeight: CGFloat = ChromeMetrics.height
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var attachNote: String? = nil
@@ -124,8 +136,16 @@ struct ComposerView: View {
         .onChange(of: chrome.photoRow) { _, up in if !up && photoRow { closeRow() } }
         .onChange(of: photoGrid) { _, up in chrome.photoGrid = up }
         .onChange(of: chrome.photoGrid) { _, up in if !up && photoGrid { closeGrid() } }
-        .onChange(of: gridItems) { _, items in syncGrid(items) }
         .onDisappear { if photoRow { closeRow() } }
+        // Typed into while the strip is up (the keyboard can stay), the strip goes.
+        .onChange(of: text) { if photoRow { closeRow() } }
+        .photosPicker(isPresented: $applePicker, selection: $appleItems, maxSelectionCount: 10,
+                      selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .automatic)
+        .onChange(of: appleItems) { _, items in
+            guard !items.isEmpty else { return }
+            appleItems = []
+            Task { await loadPhotos(items) }
+        }
     }
 
     @ViewBuilder
@@ -194,8 +214,13 @@ struct ComposerView: View {
             let f = proxy.frame(in: .named(ChatPanels.space))
             return CGRect(x: f.minX.rounded(), y: 0, width: f.width.rounded(), height: 0)
         } action: { panels.composer = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { onBoxHeight($0) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: {
+            boxHeight = $0
+            onBoxHeight($0)
+        }
         .gesture(TapGesture().onEnded {
+            // The hold that raised the strip ends in a tap of its own: not one to open the box.
+            guard !photoRow else { return }
             focus(true)
             if !writing { textHandle.focus() }
         }, including: collapsed ? .all : .subviews)
@@ -205,7 +230,8 @@ struct ComposerView: View {
         // along the foot) puts the strip away.
         .blur(radius: photoRow && !reduceMotion ? 5 : 0)
         .opacity(photoRow ? 0.55 : 1)
-        .allowsHitTesting(!photoRow)
+        // Up to the finger that raised the strip, still on +, sliding up onto a photo.
+        .allowsHitTesting(!photoRow || plusDown)
         .padding(.leading, wide ? Self.inset : ChromeMetrics.besideCircle)
         .padding(.trailing, wide ? Self.inset : ChromeMetrics.side)
         .padding(.bottom, bottomSpace)
@@ -445,16 +471,28 @@ struct ComposerView: View {
                 .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
         }
         .buttonStyle(PressableStyle(scale: 0.92))
-        // Held, your latest photos rise above the box in a strip. Alongside the button's own tap
-        // rather than in place of it, so a quick tap is always the button's.
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in
-            plusHeld = true
-            holdPlus()
-        })
+        // Held, your latest photos rise above the box in a strip; slide up onto one and let go,
+        // and it goes in. Alongside the button's own tap rather than in place of it, so a quick tap
+        // is always the button's.
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.35)
+                .onEnded { _ in
+                    plusHeld = true
+                    holdPlus()
+                }
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                .updating($plusDown) { _, down, _ in down = true }
+                .onChanged { value in
+                    if case .second(true, let drag?) = value { slide(to: drag.location) }
+                }
+                .onEnded { value in
+                    if case .second(true, _) = value { dropOnStrip() }
+                }
+        )
         // Where the attach window grows out of.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.attach] = $0 }
         .accessibilityLabel(open ? "Close attach" : "Attach")
-        .accessibilityHint(open ? "" : "Photos, camera, files, the project, web search and memory. Hold for your latest photos")
+        .accessibilityHint(open ? "" : "Photos, camera, files, the project, web search and memory. Hold for your latest photos, and slide onto one to add it")
         .accessibilityAction(named: Text("Latest photos")) { holdPlus() }
         .accessibilityFocused($windowButton, equals: .attach)
     }
@@ -493,113 +531,113 @@ struct ComposerView: View {
 
     // MARK: Photos
 
-    /// The strip that rises above the box while + is held: Apple's own row of your latest photos,
-    /// to scroll through and tick, in the order ticked. What's ticked goes into the message as the
-    /// strip goes, with a tap anywhere else; meanwhile the box and the circle beside it go soft.
+    /// The strip that rises above the box while + is held: your latest photos, to tick, or to slide
+    /// onto from + (see `PhotoStrip`). What's ticked goes into the message as the strip goes, with
+    /// a tap anywhere else; meanwhile the box and the circle beside it go soft.
     private var photoRowView: some View {
-        PhotosPicker(selection: $rowItems, maxSelectionCount: 10, selectionBehavior: .continuousAndOrdered,
-                     matching: .images, preferredItemEncoding: .automatic, photoLibrary: .shared()) {
-            Text("Photos")
-        }
-        .photosPickerStyle(.compact)
-        .photosPickerAccessoryVisibility(.hidden, edges: .all)
-        .photosPickerDisabledCapabilities([.collectionNavigation, .selectionActions, .stagingArea])
-        .frame(height: 104)
-        .clipShape(.rect(cornerRadius: Radius.panelInner + 6, style: .continuous))
-        .padding(6)
-        .glassEffect(.regular, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .padding(.horizontal, Self.inset)
-        .padding(.bottom, Space.s)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Latest photos")
-        .accessibilityAction(.escape) { closeRow() }
+        PhotoStrip(picked: rowPicked, lifted: lifted, frames: stripFrames, toggle: toggleRow,
+                   pickFromPhotos: {
+                       closeRow()
+                       applePicker = true
+                   },
+                   allPhotos: {
+                       closeRow()
+                       openGrid()
+                   })
+            .padding(.horizontal, Self.inset)
+            .padding(.bottom, Space.s)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Latest photos")
+            .accessibilityAction(.escape) { closeRow() }
     }
 
-    /// The photo grid under the box, in the keyboard's place: Apple's own, set into Quire, with its
-    /// own search. Each photo ticked goes into the message at once and comes out when unticked.
-    /// Its ✕, or pulling it down by its top, puts it away.
+    /// The photo grid under the box, in the keyboard's place (see `PhotoGridPanel`).
     private var photoGridView: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Capsule()
-                    .fill(Color.qInk2.opacity(0.35))
-                    .frame(width: 36, height: 5)
-                    .accessibilityHidden(true)
-                HStack {
-                    Button {
-                        Haptics.selection()
-                        closeGrid()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.qInk)
-                            .frame(width: 34, height: 34)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close photos")
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(.horizontal, Space.m)
-            .frame(height: 48)
-            .contentShape(.rect)
-            .gesture(DragGesture(minimumDistance: 8).onEnded { v in
-                if v.translation.height > 44 || v.predictedEndTranslation.height > 140 {
-                    Haptics.selection()
-                    closeGrid()
-                }
-            })
-            PhotosPicker(selection: $gridItems, maxSelectionCount: 10, selectionBehavior: .continuousAndOrdered,
-                         matching: .images, preferredItemEncoding: .automatic, photoLibrary: .shared()) {
-                Text("Photos")
-            }
-            .photosPickerStyle(.inline)
-            .photosPickerAccessoryVisibility(.hidden, edges: .bottom)
-            .photosPickerDisabledCapabilities([.collectionNavigation, .selectionActions, .stagingArea])
-        }
-        .frame(height: Self.gridHeight)
-        // Down to the screen's edge, as the keyboard it stands in for is.
-        .background {
-            UnevenRoundedRectangle(topLeadingRadius: Radius.panel, topTrailingRadius: Radius.panel, style: .continuous)
-                .fill(Color.qRaised)
-                .shadow(color: .black.opacity(0.08), radius: 12, y: -2)
-                .ignoresSafeArea(edges: .bottom)
-        }
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: Radius.panel, topTrailingRadius: Radius.panel, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Photos")
-        .accessibilityAction(.escape) { closeGrid() }
+        PhotoGridPanel(tall: $gridTall, restHeight: Self.gridHeight, tallHeight: gridTallHeight, bottomInset: homeInset,
+                       picked: gridOrder, full: gridOrder.count >= Self.photoLimit,
+                       toggle: toggleGrid, close: closeGrid, searchPhotos: { applePicker = true })
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Photos")
+            .accessibilityAction(.escape) { closeGrid() }
     }
 
     /// About a keyboard's height, so the box sits where it would if you were typing.
     private static let gridHeight: CGFloat = 300
+    /// As many photos as go in at once from the strip or the grid.
+    private static let photoLimit = 10
 
-    /// + held: the strip of photos rises, and the keyboard, the grid and any window give way.
+    /// Pulled up, the grid stops where the box, riding on top of it, still sits clear of the
+    /// chat's bar.
+    private var gridTallHeight: CGFloat {
+        let window = HomeIndicator.window
+        let screen = window?.bounds.height ?? 800
+        let top = window?.safeAreaInsets.top ?? 59
+        return max(Self.gridHeight, screen - top - 64 - boxHeight - Space.s - homeInset)
+    }
+
+    /// + held: the strip of photos rises over the box, and the grid and any window give way. The
+    /// box itself stays as it was, keyboard and all, so nothing under the finger moves.
     private func holdPlus() {
         Haptics.tap()
         panels.close()
         if photoGrid { closeGrid() }
-        focus(false)
-        rowItems = []
+        rowPicked = []
+        lifted = nil
+        PhotoLibrary.shared.refresh()
         photoRow = true
     }
 
     /// The strip goes, and what was ticked in it goes into the message, in the order ticked.
     private func closeRow() {
         plusHeld = false
+        lifted = nil
         guard photoRow else { return }
-        let items = rowItems
-        rowItems = []
+        let ids = rowPicked
+        rowPicked = []
         photoRow = false
-        if !items.isEmpty { Task { await loadPhotos(items) } }
+        if !ids.isEmpty { Task { await loadAssets(ids) } }
+    }
+
+    private func toggleRow(_ asset: PHAsset) {
+        let id = asset.localIdentifier
+        if let i = rowPicked.firstIndex(of: id) {
+            rowPicked.remove(at: i)
+            Haptics.selection()
+        } else if rowPicked.count < Self.photoLimit {
+            rowPicked.append(id)
+            Haptics.selection()
+        } else {
+            atLimit()
+        }
+    }
+
+    /// A finger slid up from + after the hold: the photo under it rises to meet it.
+    private func slide(to point: CGPoint) {
+        guard photoRow else { return }
+        let found = stripFrames.photo(at: point)
+        guard found != lifted else { return }
+        lifted = found
+        if found != nil { Haptics.selection() }
+    }
+
+    /// The finger lifts. Over a photo, that photo goes in with any already ticked, and the strip
+    /// goes; anywhere else, the strip stays up to be picked from.
+    private func dropOnStrip() {
+        guard photoRow, let id = lifted else {
+            lifted = nil
+            return
+        }
+        lifted = nil
+        if !rowPicked.contains(id), rowPicked.count < Self.photoLimit { rowPicked.append(id) }
+        closeRow()
     }
 
     private func openGrid() {
         focus(false)
         gridPicked = [:]
-        gridItems = []
+        gridOrder = []
+        gridTall = false
+        PhotoLibrary.shared.refresh()
         photoGrid = true
     }
 
@@ -608,57 +646,74 @@ struct ComposerView: View {
         guard photoGrid else { return }
         // Forgotten first, so clearing the ticks takes nothing out.
         gridPicked = [:]
-        gridItems = []
+        gridOrder = []
         photoGrid = false
+        gridTall = false
     }
 
-    /// What's ticked in the grid, against what's in the message: unticked photos come out, newly
-    /// ticked ones go in.
-    private func syncGrid(_ items: [PhotosPickerItem]) {
-        let ticked = Set(items.compactMap(\.itemIdentifier))
-        for (pid, pick) in gridPicked where pick.wanted && !ticked.contains(pid) {
+    /// A photo in the grid ticked or unticked: ticked, it goes into the message at once; unticked,
+    /// it comes out.
+    private func toggleGrid(_ asset: PHAsset) {
+        let id = asset.localIdentifier
+        if let i = gridOrder.firstIndex(of: id) {
+            Haptics.selection()
+            withAnimation(reduceMotion ? nil : Motion.quick) { gridOrder.remove(at: i) }
+            guard let pick = gridPicked[id] else { return }
             pick.wanted = false
             // Still loading, it stays listed, so ticked again before it lands it's simply wanted
             // again rather than loaded twice.
-            guard let aid = pick.attachment else { continue }
-            gridPicked[pid] = nil
+            guard let aid = pick.attachment else { return }
+            gridPicked[id] = nil
             withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == aid } }
+            return
         }
-        for item in items {
-            guard let pid = item.itemIdentifier else { continue }
-            if let pick = gridPicked[pid] {
-                pick.wanted = true
-                continue
-            }
-            let pick = GridPick()
-            gridPicked[pid] = pick
-            Task { await addFromGrid(item, id: pid, pick: pick) }
+        guard gridOrder.count < Self.photoLimit else {
+            atLimit()
+            return
         }
+        withAnimation(reduceMotion ? nil : Motion.quick) { gridOrder.append(id) }
+        if let pick = gridPicked[id] {
+            pick.wanted = true
+            return
+        }
+        let pick = GridPick()
+        gridPicked[id] = pick
+        Task { await addFromGrid(id, pick: pick) }
     }
 
-    private func addFromGrid(_ item: PhotosPickerItem, id pid: String, pick: GridPick) async {
-        let made = await add {
-            guard let data = try await item.loadTransferable(type: Data.self) else { throw AttachmentMaker.Failure.unreadable("That photo") }
-            return try await AttachmentMaker.image(data, name: "photo.jpg")
-        }
+    private func addFromGrid(_ id: String, pick: GridPick) async {
+        let made = await add { try await PhotoLibrary.attachment(for: id) }
         // Still the grid's own tick, if the grid is the one it was ticked in.
-        let current = gridPicked[pid] === pick
+        let current = gridPicked[id] === pick
         guard let made else {
             // It couldn't be read (the note says so): unticked, so the grid shows what's in the
             // message.
             if current {
-                gridPicked[pid] = nil
-                gridItems.removeAll { $0.itemIdentifier == pid }
+                gridPicked[id] = nil
+                gridOrder.removeAll { $0 == id }
             }
             return
         }
         guard pick.wanted else {
             // Unticked while it loaded, in this grid or before it was put away.
-            if current { gridPicked[pid] = nil }
+            if current { gridPicked[id] = nil }
             withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == made.id } }
             return
         }
         pick.attachment = made.id
+    }
+
+    /// Ten at once: the rest wait for the next message.
+    private func atLimit() {
+        Haptics.warning()
+        app.toasts.show("Up to \(Self.photoLimit) photos at a time", symbol: "photo.on.rectangle")
+    }
+
+    /// Photos from the strip, by id, into the message in the order ticked.
+    private func loadAssets(_ ids: [String]) async {
+        for id in ids {
+            await add { try await PhotoLibrary.attachment(for: id) }
+        }
     }
 
     // MARK: Model and thinking
@@ -882,7 +937,7 @@ struct ComposerView: View {
             // Taken out here, it's unticked in the grid too.
             if let pid = gridPicked.first(where: { $0.value.attachment == a.id })?.key {
                 gridPicked[pid] = nil
-                gridItems.removeAll { $0.itemIdentifier == pid }
+                gridOrder.removeAll { $0 == pid }
             }
             Haptics.tap()
         } label: {
@@ -1023,13 +1078,15 @@ private struct Arrival: ViewModifier {
 /// Home button. Read from the window, which the keyboard never changes, and kept current through
 /// rotation by a probe view.
 enum HomeIndicator {
-    static var inset: CGFloat {
+    static var inset: CGFloat { window?.safeAreaInsets.bottom ?? 0 }
+
+    /// The app's own window (not the one toasts float in).
+    static var window: UIWindow? {
         let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .filter { !($0 is ToastWindow) }
-        let window = windows.first(where: \.isKeyWindow) ?? windows.first
-        return window?.safeAreaInsets.bottom ?? 0
+        return windows.first(where: \.isKeyWindow) ?? windows.first
     }
 
     struct Probe: UIViewRepresentable {
