@@ -7,18 +7,44 @@ nonisolated enum SettingsSection: String, Hashable, Sendable, CaseIterable {
     case connection, generation, prompts, memory, appearance, data, about
 }
 
-/// What the main stack shows at its root: a chat (the screen Quire opens on), or one of the places
-/// the menu goes to. Everything else is pushed on top.
-nonisolated enum Home: Hashable, Sendable {
-    case chat(String)
-    case chats
-    case projects
-    case images
+/// The island's three places. The one chosen is the root of the main stack; a chat opens over it.
+nonisolated enum Place: String, Hashable, Sendable, CaseIterable {
+    case chats, projects, images
+
+    var title: String {
+        switch self {
+        case .chats: "Chats"
+        case .projects: "Projects"
+        case .images: "Images"
+        }
+    }
+
+    /// Its mark in the island, filled.
+    var mark: Mark {
+        switch self {
+        case .chats: .chats
+        case .projects: .projects
+        case .images: .images
+        }
+    }
+
+    /// Its mark on the circle the island folds into inside a chat, in line: a chat's single bubble
+    /// for Chats, as a chat wears in its lists.
+    var foldedMark: Mark {
+        switch self {
+        case .chats: .bubble
+        case .projects: .projects
+        case .images: .images
+        }
+    }
 }
 
+/// Pages pushed over a place. A chat is never one of them: it opens over everything, beside the
+/// island folded into a circle (see `RootView`).
 nonisolated enum Route: Hashable, Sendable {
-    case chat(String)
     case project(String)
+    /// The archive, a page of its own over Chats.
+    case archived
     case settings
     case section(SettingsSection)
     case memory
@@ -58,20 +84,23 @@ final class AppModel {
     @ObservationIgnored var sessions: [String: ChatSession] = [:]
 
     /// Navigation, owned here so launch can decide where to land and search hits can deep-link.
-    /// `home` is the root (set at launch); `path` is what's pushed on top of it.
-    var home: Home = .chats
+    /// `place` is the island's chosen place, the main stack's root; `path` is what's pushed over it.
+    var place: Place = .chats
     var path: [Route] = []
+    /// The chat in front, over the places, or nil with a place showing. It changes the moment
+    /// you ask to go somewhere; the chat sliding in or away only shows it getting there.
+    var chatInFront: String? = nil
 
-    /// The menu: chats, projects and images, pulled in from the leading edge over the home screen.
-    var menuOpen = false
-    /// Chats is selecting, and a sideways pull there belongs to it, not the menu.
-    var chatsBusy = false
-    /// Search, from the menu: a screen of its own over everything, closing back onto the menu.
+    /// Search: a screen of its own over everything, its field grown from the magnifier.
     var searchOpen = false
-    /// Words for search to open with (Chats hands over what was in its filter).
+    /// Words for search to open with.
     @ObservationIgnored var searchSeed = ""
+    /// Chats is selecting chats, with its own bar of actions where the island would be.
+    var selectingChats = false
+    /// Asked of Projects from outside it (holding Projects in the island): make a new one.
+    var newProjectAsked = false
 
-    /// Settings rises as a sheet from the menu's gear, with its own stack for the pages inside it.
+    /// Settings rises as a sheet from the gear, with its own stack for the pages inside it.
     var settingsOpen = false
     var settingsPath: [Route] = []
 
@@ -152,29 +181,11 @@ final class AppModel {
     }
 
     /// What's on screen, in a word, for the scene to keep: a saved chat by its id, a chat not yet
-    /// begun, or the list. iOS keeps it while the app is merely put away, even if the system ends
+    /// begun, or a place. iOS keeps it while the app is merely put away, even if the system ends
     /// it in the background to free memory, and throws it away when you close the app yourself.
     var screen: String {
         if let id = chatInFront { return chat(id) != nil ? "chat:\(id)" : "new" }
-        switch home {
-        case .chats: return "chats"
-        case .projects: return "projects"
-        case .images: return "images"
-        // With a page pushed over it (a project, a settings page), the home chat is still where
-        // you are; only one not yet begun, or incognito, comes back as a fresh page.
-        case .chat(let id): return chat(id) != nil ? "chat:\(id)" : "new"
-        }
-    }
-
-    /// The chat in front, if a chat is what's in front: the top of the stack, or the home chat
-    /// when nothing is pushed over it.
-    var chatInFront: String? {
-        if let last = path.last {
-            if case .chat(let id) = last { return id }
-            return nil
-        }
-        if case .chat(let id) = home { return id }
-        return nil
+        return place.rawValue
     }
 
     /// Where a launch lands. Only a launch decides: coming back to an app that's still open never
@@ -183,19 +194,16 @@ final class AppModel {
     /// If iOS kept the scene (`saved` isn't empty), you never closed Quire, even if the system
     /// ended it in the background: you're put back where you were. If you closed it yourself,
     /// you're back on the chat you left when it's been under half a minute; otherwise a fresh
-    /// chat is waiting.
+    /// chat is waiting, over Chats.
     func land(restoring saved: String) {
         path = []
-        menuOpen = false
-        switch saved {
-        // "list" is what the scene kept before the menu, for the chat list it was then.
-        case "list", "chats": home = .chats; return
-        case "projects": home = .projects; return
-        case "images": home = .images; return
-        default: break
-        }
+        chatInFront = nil
+        // "list" is what the scene kept before 1.6, for the chat list it was then.
+        if saved == "list" { place = .chats; return }
+        if let p = Place(rawValue: saved) { place = p; return }
+        place = .chats
         if saved.hasPrefix("chat:"), let c = chat(String(saved.dropFirst(5))), !c.archived {
-            home = .chat(c.id)
+            openChat(c.id)
             return
         }
         if saved.isEmpty {
@@ -203,63 +211,38 @@ final class AppModel {
             let leftAt = defaults.double(forKey: Left.at)
             let recent = leftAt > 0 && Date().timeIntervalSince1970 - leftAt < Self.resumeWindow
             if recent, let id = defaults.string(forKey: Left.chat), let c = chat(id), !c.archived {
-                home = .chat(id)
+                openChat(id)
                 return
             }
         }
-        home = .chat(newChat().chat.id)
+        chatInFront = newChat().chat.id
     }
 
     /// The saved chat on screen, if a chat is what's on screen.
     private var chatOnScreen: String? {
-        guard !settingsOpen, !menuOpen, !searchOpen, let id = chatInFront, chat(id) != nil else { return nil }
+        guard !settingsOpen, !searchOpen, let id = chatInFront, chat(id) != nil else { return nil }
         return id
     }
 
-    /// Opens a chat as the home screen, from anywhere: the menu, Chats, a search hit, a toast.
+    /// Opens a chat in front, from anywhere: a list, search, a toast, a notification.
     func openChat(_ id: String, highlight: String? = nil) {
         // Not one that's gone (deleted, or incognito and cleared), say from an old notification.
         guard chat(id) != nil || sessions[id] != nil else { return }
-        // Loaded before it's shown, so a cold chat opened from the menu or search arrives drawn on
-        // the first frame rather than flashing blank and mounting mid-transition.
+        // Loaded before it's shown, so it arrives drawn on its first frame rather than blank.
         let s = session(for: id)
         if let highlight { s?.highlightId = highlight }
-        home = .chat(id)
-        path = []
-        menuOpen = false
+        chatInFront = id
         searchOpen = false
+        selectingChats = false
         closeSettings()
     }
 
-    /// Opens a chat from a list: in place of the home screen when the list is one (Chats), or on
-    /// top when it's a pushed page (a project's), so going back returns there.
-    func show(chat id: String) {
-        guard path.isEmpty else {
-            path.append(.chat(id))
-            return
-        }
-        // Loaded before it's shown, so it can rise into place already drawn rather than land blank
-        // and fill in; the list fades as it comes.
-        _ = session(for: id)
-        if UIAccessibility.isReduceMotionEnabled {
-            withAnimation(.easeOut(duration: 0.15)) { openChat(id) }
-        } else {
-            withAnimation(Motion.arrival) { openChat(id) }
-        }
-    }
-
-    /// Opens a fresh chat: on top of its project's page when that's where it was started, otherwise
-    /// as the home screen.
+    /// Opens a fresh chat in front.
     func startNewChat(persona: Preset? = nil, incognito: Bool = false, projectId: String? = nil) {
         let s = newChat(persona: persona, incognito: incognito, projectId: projectId)
-        if let pid = s.chat.folderId, case .project(pid)? = path.last {
-            path.append(.chat(s.chat.id))
-        } else {
-            home = .chat(s.chat.id)
-            path = []
-        }
-        menuOpen = false
+        chatInFront = s.chat.id
         searchOpen = false
+        selectingChats = false
         closeSettings()
     }
 
@@ -270,6 +253,9 @@ final class AppModel {
         if let id = chatInFront { sessions[id]?.saveDraft(text) }
     }
 
+    /// Back from the chat in front to the place under it.
+    func closeChat() { if chatInFront != nil { chatInFront = nil } }
+
     func openSearch(_ seed: String = "") {
         searchSeed = seed
         searchOpen = true
@@ -277,31 +263,41 @@ final class AppModel {
 
     func closeSearch() { if searchOpen { searchOpen = false } }
 
-    /// One of the menu's places, as the home screen.
-    func openHome(_ place: Home) {
-        home = place
+    /// One of the island's places, from its root, with any chat in front let go.
+    func openPlace(_ place: Place) {
+        chatInFront = nil
+        self.place = place
         path = []
-        menuOpen = false
         searchOpen = false
+        selectingChats = false
     }
 
-    func openMenu() {
-        guard !menuOpen else { return }
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        menuOpen = true
-    }
-
-    func closeMenu() { if menuOpen { menuOpen = false } }
-
-    /// Pushes onto whichever stack is on screen: the settings layer when it's open, else the main one.
+    /// Settings pages always open in the settings sheet, so one asked for from a chat or a place
+    /// never lands under what's in front. A project's page belongs to Projects: asked for from
+    /// anywhere, it opens there, with the chat in front stepping back to show it.
     func push(_ route: Route) {
-        if settingsOpen { settingsPath.append(route) } else {
-            menuOpen = false
-            path.append(route)
+        switch route {
+        case .project:
+            if settingsOpen { closeSettings() }
+            chatInFront = nil
+            searchOpen = false
+            selectingChats = false
+            place = .projects
+            path = [route]
+        case .archived:
+            if settingsOpen { closeSettings() }
+            chatInFront = nil
+            searchOpen = false
+            selectingChats = false
+            place = .chats
+            path = [route]
+        case .settings, .section, .memory, .spending:
+            openSettings()
+            settingsPath.append(route)
         }
     }
 
-    /// Always opens at the top of settings, wherever it was left last time.
+    /// Opens at the top of settings, wherever it was left last time.
     func openSettings() {
         guard !settingsOpen else { return }
         settingsPath = []
@@ -313,9 +309,9 @@ final class AppModel {
     /// A reply finished in a chat that isn't the one on screen (replies keep streaming while you
     /// browse): say so, with a way straight back to it.
     func replyFinished(chatId: String, title: String, preview: String = "") {
-        // Unless it's the chat in front (under the menu or settings or not, it's what you come back
+        // Unless it's the chat in front (under settings or search or not, it's what you come back
         // to), its row shows a dot until you open it. Marking the one in front would leave a dot
-        // nothing clears, since closing the menu doesn't bring the chat back on screen anew.
+        // nothing clears, since closing settings doesn't bring the chat back on screen anew.
         let incognito = sessions[chatId]?.chat.isIncognito == true
         // A chat that's gone (deleted, or incognito and cleared) has nothing to announce.
         guard incognito || chat(chatId) != nil else { return }
@@ -329,8 +325,8 @@ final class AppModel {
             }
             return
         }
-        // Looking right at it, no toast; with the menu or settings over it, one says it's ready.
-        if inFront && !menuOpen && !settingsOpen && !searchOpen { return }
+        // Looking right at it, no toast; with settings or search over it, one says it's ready.
+        if inFront && !settingsOpen && !searchOpen { return }
         let name = title.count > 32 ? String(title.prefix(31)) + "…" : title
         Haptics.success()
         // An incognito chat has no name to give, and shouldn't be given one here.
@@ -345,17 +341,12 @@ final class AppModel {
     }
 
     /// An incognito chat lasts only while it's in front: once you've left it, by any way at all (a
-    /// new chat, another one, a place in the menu, back from a project), it's stopped and let go,
-    /// with nothing that was said in it written anywhere. (What its replies cost is added to the
-    /// day's spending like any other: an amount, with nothing to say what it was for.) Called
-    /// whenever what's in front changes.
+    /// new chat, another one, back to a place), it's stopped and let go, with nothing that was said
+    /// in it written anywhere. (What its replies cost is added to the day's spending like any
+    /// other: an amount, with nothing to say what it was for.) Called whenever what's in front
+    /// changes. A chat still sliding away holds its own session, so it goes on drawing until it's gone.
     func clearIncognito() {
-        var kept = Set(path.compactMap { route -> String? in
-            if case .chat(let id) = route { return id }
-            return nil
-        })
-        if case .chat(let id) = home { kept.insert(id) }
-        let gone = sessions.filter { $0.value.chat.isIncognito && !kept.contains($0.key) }
+        let gone = sessions.filter { $0.value.chat.isIncognito && $0.key != chatInFront }
         guard !gone.isEmpty else { return }
         var said = false
         for (id, s) in gone {
@@ -364,8 +355,11 @@ final class AppModel {
             sessions[id] = nil
         }
         generationChanged()
-        if said { toasts.show("Incognito chat cleared", symbol: "eye.slash") }
+        if said { toasts.show("Incognito chat cleared", symbol: Self.ghostSymbol) }
     }
+
+    /// Toasts take a symbol's name; this one stands for Quire's ghost, which no symbol draws.
+    static let ghostSymbol = "quire.ghost"
 
     func markRead(_ id: String) {
         guard chat(id)?.unread == true else { return }
@@ -476,13 +470,8 @@ final class AppModel {
         }
         chats.removeAll { ids.contains($0.id) }
         store.saveChats(chats)
-        // A deleted chat leaves the screen: popped if it was pushed, and the home chat, if it was
-        // that, gives way to a fresh one.
-        path.removeAll { route in
-            if case .chat(let c) = route { return ids.contains(c) }
-            return false
-        }
-        if case .chat(let h) = home, ids.contains(h) { home = .chat(newChat().chat.id) }
+        // A deleted chat in front goes, back to the place under it.
+        if let id = chatInFront, ids.contains(id) { chatInFront = nil }
     }
 
     /// Add a complete chat (from duplicate or branch) and its messages.

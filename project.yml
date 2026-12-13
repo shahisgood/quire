@@ -83,7 +83,8 @@ targets:
             UIApplicationShortcutItemIconSymbolName: square.and.pencil
           - UIApplicationShortcutItemType: app.quire.incognito
             UIApplicationShortcutItemTitle: Incognito chat
-            UIApplicationShortcutItemIconSymbolName: eye.slash
+            # Quire's ghost, from the asset catalogue: not one of the system's symbols.
+            UIApplicationShortcutItemIconFile: GhostAction
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.quire.ios

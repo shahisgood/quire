@@ -1,13 +1,15 @@
 import SwiftUI
 import UIKit
 
-// The menu's places, each a home screen with ☰ in its bar: Projects, as a shelf of cards two across,
-// and Images, everything the models have drawn, as a gallery. (Chats is `ChatListView`.)
+// The island's other places, each with the gear and the magnifier at its top: Projects, as a shelf
+// of cards two across, and Images, everything the models have drawn, as a gallery. (Chats is
+// `ChatListView`.)
 
 // MARK: - Projects
 
 struct ProjectsHomeView: View {
     @Environment(AppModel.self) private var app
+    @Environment(SearchPull.self) private var pull
     @State private var sheets = ListSheets()
 
     private let columns = [GridItem(.flexible(), spacing: Space.m), GridItem(.flexible(), spacing: Space.m)]
@@ -32,24 +34,24 @@ struct ProjectsHomeView: View {
                     }
                     .padding(.horizontal, Space.l)
                     .padding(.top, Space.s)
-                    .padding(.bottom, Space.xxxl)
+                    .padding(.bottom, Space.l)
                 }
+                .scrollBounceBehavior(.always, axes: .vertical)
+                .pullsToSearch(pull) { app.openSearch() }
             }
         }
         .background(Color.qBase.ignoresSafeArea())
         .navigationTitle("Projects")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) { MenuButton() }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true) } label: {
-                    Image(systemName: "plus")
-                }
-                .barGlyph()
-                .accessibilityLabel("New project")
-            }
-        }
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar { PlaceTopRow(app: app, pull: pull) }
+        .clearsIsland()
         .listSheets(sheets)
+        // Asked for from the island (holding Projects): a new project, as the last card makes one.
+        .onChange(of: app.newProjectAsked, initial: true) { _, asked in
+            guard asked else { return }
+            app.newProjectAsked = false
+            sheets.editor = ProjectEditorRequest(openAfterCreate: true)
+        }
     }
 
     private func card(_ p: Project) -> some View {
@@ -97,7 +99,7 @@ struct ProjectsHomeView: View {
                     .padding(.top, Space.xxs)
             }
             .padding(Space.l)
-            .frame(maxWidth: .infinity, minHeight: 136, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: ProjectGridCard.height, alignment: .topLeading)
             .overlay {
                 RoundedRectangle(cornerRadius: ProjectGridCard.radius, style: .continuous)
                     .strokeBorder(Color.qInk2.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
@@ -116,6 +118,8 @@ struct ProjectGridCard: View {
 
     /// Concentric with the tile in its corner, which sits the card's padding in.
     static let radius = ProjectTile.radius(40) + Space.l
+    /// A little taller than wide is short, so the name sits low with room above it, as a book's does.
+    static let height: CGFloat = 150
 
     var body: some View {
         let chats = app.chats(inProject: project.id)
@@ -151,7 +155,7 @@ struct ProjectGridCard: View {
                 .padding(.top, Space.xxs)
         }
         .padding(Space.l)
-        .frame(maxWidth: .infinity, minHeight: 136, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .topLeading)
         .background(CardSurface(radius: Self.radius, tint: project.tintColor))
         .accessibilityElement(children: .combine)
         .accessibilityValue(unread ? "New replies" : (project.hasInstructions ? "Has instructions" : ""))
@@ -215,10 +219,11 @@ nonisolated enum DrawnImageScan {
     }
 }
 
-/// Everything the models have drawn, newest first, in a grid as tight as Photos'. Tap one to see it
+/// Everything the models have drawn, newest first, three across in rounded tiles. Tap one to see it
 /// full screen with the rest of its chat's; hold it to open its chat, share it or copy it.
 struct ImagesView: View {
     @Environment(AppModel.self) private var app
+    @Environment(SearchPull.self) private var pull
     @State private var items: [DrawnImage] = []
     @State private var thumbs: [String: UIImage] = [:]
     @State private var loaded = false
@@ -231,7 +236,10 @@ struct ImagesView: View {
         let start: String
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private static let gap: CGFloat = 6
+    /// Concentric with the screen's corners, near enough, at the size three across makes them.
+    private static let tileRadius: CGFloat = 18
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: gap), count: 3)
 
     var body: some View {
         Group {
@@ -245,24 +253,27 @@ struct ImagesView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: .center, vertical: .opticalCenter))
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Space.s) {
+                    VStack(alignment: .leading, spacing: Space.m) {
                         Text("\(items.count.formatted()) \(items.count == 1 ? "image" : "images") from \(Set(items.map(\.chatId)).count.formatted()) \(Set(items.map(\.chatId)).count == 1 ? "chat" : "chats")")
                             .font(.footnote)
                             .foregroundStyle(Color.qInk2)
-                            .padding(.horizontal, Space.l)
-                        LazyVGrid(columns: columns, spacing: 2) {
+                        LazyVGrid(columns: columns, spacing: Self.gap) {
                             ForEach(items) { item in tile(item) }
                         }
                     }
-                    .padding(.top, Space.s)
-                    .padding(.bottom, Space.xxxl)
+                    .padding(.horizontal, Space.l)
+                    .padding(.top, Space.xs)
+                    .padding(.bottom, Space.l)
                 }
+                .scrollBounceBehavior(.always, axes: .vertical)
+                .pullsToSearch(pull) { app.openSearch() }
             }
         }
         .background(Color.qBase.ignoresSafeArea())
         .navigationTitle("Images")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { MenuButton() } }
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar { PlaceTopRow(app: app, pull: pull) }
+        .clearsIsland()
         .task { await load() }
         .fullScreenCover(item: $viewing) { r in ImageGallery(images: r.images, startId: r.start) }
         .sheet(item: $share) { f in ShareSheet(items: [f.url]).presentationDetents([.medium, .large]) }
@@ -279,10 +290,11 @@ struct ImagesView: View {
                             .scaledToFill()
                     }
                 }
-                .clipped()
-                .contentShape(.rect)
+                .clipShape(.rect(cornerRadius: Self.tileRadius, style: .continuous))
+                .contentShape(.rect(cornerRadius: Self.tileRadius, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.97))
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: Self.tileRadius, style: .continuous))
         .contextMenu {
             Button { app.openChat(item.chatId) } label: { Label("Open chat", systemImage: "text.bubble") }
             Button { shareImage(item) } label: { Label("Share", systemImage: "square.and.arrow.up") }
@@ -301,6 +313,8 @@ struct ImagesView: View {
         for (item, img) in found { if let img { t[item.id] = img } }
         thumbs = t
         items = found.map(\.0)
+        // The island's hold on Images shows the newest of these, read once here for both.
+        RecentImages.shared.take(found)
         withAnimation(Motion.quick) { loaded = true }
     }
 

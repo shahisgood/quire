@@ -178,11 +178,6 @@ extension Color {
     /// The colour, or under Pitch the grey that stands in for it.
     static func tone(_ color: Color, mono grey: Color) -> Color { ThemeStore.shared.mono ? grey : color }
 
-    /// The menu beside the chats: a shade darker than the page, so it sits back and the chat laid
-    /// over it reads as the thing in front. Under Pitch the dark page is already black, so the
-    /// menu stays black there and the page's own edge does the separating.
-    static var qMenu: Color { tone(qSunken, mono: Color(light: 0xF0F0F0, dark: 0x000000)) }
-
     /// What controls (switches, plain buttons) take as their tint. Under Pitch a light grey, so a
     /// switch's white knob still shows against its track.
     static var qTint: Color { tone(qAccent, mono: Color(light: 0x3A3A3A, dark: 0xBDBDBD)) }
@@ -675,4 +670,10 @@ struct PressableStyle: ButtonStyle {
 
 extension ButtonStyle where Self == PressableStyle {
     static var pressable: PressableStyle { PressableStyle() }
+}
+
+extension View {
+    /// A glyph button in a bar, in the ink: the bar's buttons are part of the page's furniture and
+    /// take its neutral colour, as Claude's do, leaving the accent for what's alive or chosen.
+    func barGlyph() -> some View { tint(Color.qInk) }
 }

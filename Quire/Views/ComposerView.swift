@@ -4,8 +4,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The message box, after Claude's. At rest it folds down to one line, attach, the prompt, and
-/// (while a reply is coming) stop, standing in from the sides and sitting down by the home
-/// indicator. Tap it and it opens out to the full width as it rises with the keyboard: the text on
+/// (while a reply is coming) stop, beside the chat's circle and down by the home indicator.
+/// Tap it and it opens out to the full width as it rises with the keyboard: the text on
 /// top; underneath, attach, the model with its thinking level, and a send button that only arrives
 /// once there's something to send. The same text view serves both, so
 /// the tap that opens it is the tap that brings up the keyboard.
@@ -57,21 +57,16 @@ struct ComposerView: View {
     /// space either side of the box, so the box runs nearly edge to edge.
     private static let inset = Radius.composer - Size.control / 2
 
-    /// Where the box rests while you're not in it. Two numbers to tune by eye on a phone.
-    private enum Rest {
-        /// Folded, the box stands this far in from each side of the screen.
-        static let side: CGFloat = Space.xl
-        /// With the keyboard away, its bottom edge sits this far above the bottom of the screen,
-        /// down beside the home indicator rather than a whole safe area above it.
-        static let bottom: CGFloat = Space.xl
-    }
+    /// Folded, the margin round the round buttons, so the bar stands exactly as tall as the
+    /// circle beside it and the two read as one line.
+    private static let foldedPad: CGFloat = (ChromeMetrics.height - Size.control) / 2
 
     /// The space under the box. Typing, it sits just above the keyboard. Otherwise, on a phone
-    /// with a home indicator, it reaches down into that inset to `Rest.bottom` from the screen's
-    /// edge; on one without (or in a window with nothing below), it keeps a small margin.
+    /// with a home indicator, it reaches down into that inset to stand level with the circle
+    /// beside it; on one without (or in a window with nothing below), it keeps a small margin.
     private var bottomSpace: CGFloat {
-        guard !focused, homeInset > Rest.bottom - Space.s else { return Space.s }
-        return Rest.bottom - homeInset
+        guard !focused, homeInset > ChromeMetrics.restBottom - Space.s else { return Space.s }
+        return ChromeMetrics.restBottom - homeInset
     }
 
     /// Folded to one line: nothing typed, attached or quoted, nothing to say, and the keyboard away.
@@ -139,9 +134,9 @@ struct ComposerView: View {
         }
         // Concentric with the box: open, the round buttons sit the box's radius less their own in
         // from its edge; folded, the box is a capsule around them.
-        .padding(.horizontal, collapsed ? Space.s : Self.inset)
-        .padding(.top, collapsed ? Space.s : Self.inset + Space.xs)
-        .padding(.bottom, collapsed ? Space.s : Self.inset)
+        .padding(.horizontal, collapsed ? Self.foldedPad : Self.inset)
+        .padding(.top, collapsed ? Self.foldedPad : Self.inset + Space.xs)
+        .padding(.bottom, collapsed ? Self.foldedPad : Self.inset)
         // Folded, the glass answers a touch the moment it lands, as a native bar does.
         .glassEffect(.regular.interactive(collapsed), in: .rect(cornerRadius: Radius.composer, style: .continuous))
         .overlay {
@@ -161,7 +156,10 @@ struct ComposerView: View {
             focus(true)
             if !writing { textHandle.focus() }
         }, including: collapsed ? .all : .subviews)
-        .padding(.horizontal, collapsed ? Rest.side : Self.inset)
+        // Away from the keyboard the box sits beside the chat's circle; typing, the circle steps
+        // down and the box takes the whole width.
+        .padding(.leading, focused ? Self.inset : ChromeMetrics.besideCircle)
+        .padding(.trailing, focused ? Self.inset : ChromeMetrics.side)
         .padding(.bottom, bottomSpace)
         .background { HomeIndicator.Probe(inset: $homeInset) }
         .animation(Self.focusAnimation(opening: !collapsed, reduceMotion: reduceMotion), value: collapsed)

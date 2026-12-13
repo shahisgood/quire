@@ -60,15 +60,14 @@ private struct ToastHost: View {
     }
 }
 
-/// What the app switcher shows of Quire while an incognito chat is in front: the page, the eye and
-/// a word, and nothing of the chat.
+/// What the app switcher shows of Quire while an incognito chat is in front: the page, the ghost
+/// and a word, and nothing of the chat.
 private struct IncognitoCover: View {
     var body: some View {
         ZStack {
             Color.qBase.ignoresSafeArea()
             VStack(spacing: Space.m) {
-                Image(systemName: "eye.slash")
-                    .font(.system(size: 30, weight: .regular))
+                MarkView(.ghost, size: 40, filled: true)
                 Text("Incognito")
                     .font(.headline)
             }
@@ -177,9 +176,15 @@ private struct ToastCard: View {
                         .padding(1)
                 }
             }
-            Image(systemName: toast.symbol ?? "checkmark")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.qAccent)
+            if toast.symbol == AppModel.ghostSymbol {
+                // Quire's own mark for incognito, which isn't among the system's symbols.
+                MarkView(.ghost, size: 17, filled: true)
+                    .foregroundStyle(Color.qAccent)
+            } else {
+                Image(systemName: toast.symbol ?? "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.qAccent)
+            }
         }
         .frame(width: 36, height: 36)
         .accessibilityHidden(true)

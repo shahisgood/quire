@@ -81,10 +81,10 @@ enum ChatOps {
 }
 
 /// A chat row that opens the chat, with archive, pin and delete on a trailing swipe and everything
-/// else in its menu. Nothing on the leading side: a left-to-right swipe belongs to navigation (the
-/// menu in, or back from a screen).
+/// else in its menu. Nothing on the leading side: a left-to-right swipe belongs to navigation (back
+/// from a project's page).
 ///
-/// In Chats (`history`) it's a plain row on the page that lights up under your finger; on the
+/// In Chats (`history`) it's a quiet row on the page that lights up under your finger; on the
 /// project screen it's a row on the screen's grouped card.
 struct ChatListRow: View {
     let chat: Chat
@@ -92,59 +92,67 @@ struct ChatListRow: View {
     var showsProject = false
     var dayShown = false
     var showsPin = true
-    /// In Chats (View all): a plain row of what kind of chat it is, its title and how long ago.
+    /// In Chats: a plain row of what kind of chat it is, its title, its time and a line of it.
     var history = false
+    /// While Chats is selecting, whether this row is ticked; nil the rest of the time. A tap then
+    /// ticks it rather than opening it, and its swipes and menu stand aside.
+    var selection: Bool? = nil
+    /// Chats' own way into selecting, from a row's menu, with that row already ticked.
+    var onSelect: (() -> Void)? = nil
+    var onToggle: (() -> Void)? = nil
     @Environment(AppModel.self) private var app
-    @Environment(\.editMode) private var editMode
 
     var body: some View {
         Group {
             if history { historyRow } else { groupedRow }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button { ChatOps.archive(app, [chat.id], to: !chat.archived) } label: {
-                Label(chat.archived ? "Unarchive" : "Archive", systemImage: "archivebox")
+        .swipeActions(edge: .trailing, allowsFullSwipe: selection == nil) {
+            if selection == nil {
+                Button { ChatOps.archive(app, [chat.id], to: !chat.archived) } label: {
+                    Label(chat.archived ? "Unarchive" : "Archive", systemImage: "archivebox")
+                }
+                .tint(Color.qTileSlate)
+                Button { ChatOps.togglePin(app, chat) } label: {
+                    Label(chat.pinned ? "Unpin" : "Pin", systemImage: chat.pinned ? "pin.slash" : "pin")
+                }
+                .tint(Color.qSwipePin)
+                // Not role: .destructive. That role tells the list the row is already gone, but
+                // deleting asks first; the list and the data then disagree, and the app crashes.
+                Button { sheets.deletingChats = [chat.id] } label: { Label("Delete", systemImage: "trash") }
+                    .tint(Color.qSwipeDelete)
             }
-            .tint(Color.qTileSlate)
-            Button { ChatOps.togglePin(app, chat) } label: {
-                Label(chat.pinned ? "Unpin" : "Pin", systemImage: chat.pinned ? "pin.slash" : "pin")
-            }
-            .tint(Color.qSwipePin)
-            // Not role: .destructive. That role tells the list the row is already gone, but deleting
-            // asks first; the list and the data then disagree, and the app crashes.
-            Button { sheets.deletingChats = [chat.id] } label: { Label("Delete", systemImage: "trash") }
-                .tint(Color.qSwipeDelete)
         }
     }
 
-    /// A row in Chats: no card, nothing but the chat, lighting up under the finger. While
-    /// selecting, taps go to the list (which ticks the row) rather than opening the chat.
+    /// A row in Chats: no card and no rule, nothing but the chat, lighting up under the finger.
+    /// While selecting, a tap ticks the row rather than opening the chat.
     private var historyRow: some View {
         Button {
-            app.show(chat: chat.id)
+            if selection != nil { onToggle?() } else { app.openChat(chat.id) }
         } label: {
-            HistoryRow(chat: chat)
+            HistoryRow(chat: chat, selection: selection)
                 .padding(.horizontal, Space.xs)
-                .padding(.vertical, Space.m)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }
         .buttonStyle(HistoryPressStyle())
-        .allowsHitTesting(editMode?.wrappedValue.isEditing != true)
+        .accessibilityAddTraits(selection == true ? .isSelected : [])
         .contentShape(.contextMenuPreview, .rect(cornerRadius: Radius.m, style: .continuous))
-        .contextMenu { menu }
-        .listRowInsets(EdgeInsets(top: 0, leading: Space.l, bottom: 0, trailing: Space.l))
+        // Selecting, a hold does nothing: the bar at the foot acts on the ticked rows.
+        .contextMenu { if selection == nil { menu } }
+        .listRowInsets(EdgeInsets(top: 0, leading: Space.m, bottom: 0, trailing: Space.m))
         .listRowBackground(Color.qBase)
         .listRowSeparator(.hidden)
     }
 
-    // The link sits behind the row, invisible, so the row opens the chat without a chevron.
+    /// A row on a project's card, opening its chat in front.
     private var groupedRow: some View {
-        ZStack {
-            NavigationLink(value: Route.chat(chat.id)) { EmptyView() }
-                .opacity(0)
+        Button { app.openChat(chat.id) } label: {
             ChatRow(chat: chat, showsProject: showsProject, dayShown: dayShown, showsPin: showsPin)
                 .padding(.vertical, Space.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
         }
         .listRowBackground(Color.qRaised)
         .contextMenu { menu }
@@ -152,6 +160,9 @@ struct ChatListRow: View {
 
     @ViewBuilder
     private var menu: some View {
+        if let onSelect {
+            Button(action: onSelect) { Label("Select", systemImage: "checkmark.circle") }
+        }
         Button { sheets.rename(chat) } label: { Label("Rename", systemImage: "pencil") }
         Button { ChatOps.togglePin(app, chat) } label: {
             Label(chat.pinned ? "Unpin" : "Pin", systemImage: chat.pinned ? "pin.slash" : "pin")
@@ -176,70 +187,92 @@ struct ChatListRow: View {
 
 // MARK: - Chats
 
-/// One chat in Chats, as Claude lists its own: a mark for what kind it is (a chat, a project's in
-/// that project's colour, an incognito one), its title, and under it how long ago it was touched,
-/// or that a reply is being written. At the end, a dot for a reply you haven't read, or a pin.
+/// One chat in Chats, quietly: a mark for what kind it is (a chat, or a project's in that project's
+/// colour), its title and the time, and under them one line: what was said last, a draft left in
+/// it, or a reply being written. A dot by the time for a reply you haven't read. Pinned chats have
+/// a group of their own, so a row carries no pin. While selecting, the mark gives way to a tick.
 struct HistoryRow: View {
     let chat: Chat
+    var selection: Bool? = nil
     @Environment(AppModel.self) private var app
+    @ScaledMetric(relativeTo: .callout) private var markSide: CGFloat = 24
+    /// How far above the title's baseline the mark has its middle, so it sits level with the
+    /// title's letters rather than with the two lines together.
+    @ScaledMetric(relativeTo: .callout) private var markLift: CGFloat = 5.5
 
     var body: some View {
         let project = app.project(of: chat)
         let writing = app.sessions[chat.id]?.generating == true
         let unread = chat.unread == true
         let draft = Self.draft(of: chat)
-        HStack(alignment: .center, spacing: Space.l) {
-            Group {
-                if let project {
+        HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+            ZStack {
+                if let selection {
+                    Image(systemName: selection ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: markSide * 0.92, weight: .regular))
+                        .foregroundStyle(selection ? Color.qAccent : Color.qInk2.opacity(0.55))
+                        .contentTransition(.symbolEffect(.replace))
+                        .transition(.blurReplace)
+                } else if let project {
                     Image(systemName: project.symbolName)
+                        .font(.system(size: markSide * 0.78, weight: .regular))
                         .foregroundStyle(project.tintColor)
+                        .transition(.blurReplace)
                 } else {
-                    GlyphView(.chat, size: 21, line: 1.4)
+                    MarkView(.bubble, size: markSide * 0.95, line: 1.4)
                         .foregroundStyle(Color.qInk2)
+                        .transition(.blurReplace)
                 }
             }
-            .font(.system(size: 17, weight: .regular))
-            .frame(width: 28)
+            .frame(width: markSide, height: markSide)
+            // A Sendable closure, so it takes the lift as a value rather than reading it from the row.
+            .alignmentGuide(.firstTextBaseline) { [markLift] d in d[VerticalAlignment.center] + markLift }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chat.title)
-                    .font(.body.weight(unread ? .semibold : .regular))
-                    .foregroundStyle(Color.qInk)
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-                if writing {
-                    HStack(spacing: Space.xs) {
-                        LiveDot(size: 6)
-                        Text("Writing…")
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Color.qAccent)
-                } else if let draft {
-                    // Something half-written and not sent, as Mail marks a draft: where you were.
-                    Text("Draft: \(draft)")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.qAccent)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                    Text(chat.title)
+                        .displayFont { .system(.callout, design: $0).weight(unread ? .bold : .semibold) }
+                        .foregroundStyle(Color.qInk)
                         .lineLimit(1)
-                } else {
-                    Text(Self.ago(chat.updatedAt))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.qInk2)
+                        .contentTransition(.opacity)
+                    Spacer(minLength: Space.xs)
+                    Text(Fmt.stamp(chat.updatedAt, dayShown: true))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(unread ? Color.qAccent : Color.qInk2)
+                    if unread {
+                        Circle()
+                            .fill(Color.qAccent)
+                            .frame(width: 8, height: 8)
+                            .transition(.pop)
+                    }
                 }
-            }
-            Spacer(minLength: 0)
-            if unread {
-                Circle()
-                    .fill(Color.qAccent)
-                    .frame(width: 8, height: 8)
-                    .transition(.pop)
-            } else if chat.pinned {
-                Image(systemName: "pin.fill")
-                    .font(.caption2)
-                    .foregroundStyle(Color.qInk2)
+                Group {
+                    if writing {
+                        HStack(spacing: Space.s) {
+                            LiveDot(size: 6)
+                            Text("Writing…")
+                        }
+                        .foregroundStyle(Color.qAccent)
+                    } else if let draft {
+                        // Something half-written and not sent, as Mail marks a draft: where you were.
+                        Text("Draft: \(draft)")
+                            .foregroundStyle(Color.qAccent)
+                    } else if let p = chat.lastPreview, !p.isEmpty {
+                        Text(p)
+                            .foregroundStyle(Color.qInk2)
+                    } else {
+                        Text("No messages yet")
+                            .italic()
+                            .foregroundStyle(Color.qInk2)
+                    }
+                }
+                .font(.subheadline)
+                .lineLimit(1)
             }
         }
         .animation(Motion.quick, value: writing)
         .animation(Motion.bouncy, value: unread)
+        .animation(Motion.quick, value: selection)
         .accessibilityElement(children: .combine)
         .accessibilityValue([unread ? "New reply" : nil, draft != nil ? "Draft" : nil, chat.pinned ? "Pinned" : nil, project.map { "In \($0.name)" }]
             .compactMap { $0 }.joined(separator: ", "))

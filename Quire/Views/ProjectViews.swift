@@ -607,6 +607,7 @@ struct ProjectView: View {
             titleShown = past
         }
         .toolbar { toolbar(p) }
+        .clearsIsland()
         .modifier(ProjectSearch(query: $query, shown: all.count > 6))
         .listSheets(sheets)
     }
@@ -788,7 +789,7 @@ struct ProjectView: View {
                     Label("Add chats…", systemImage: "plus.bubble")
                 }
                 Button { app.startNewChat(incognito: true, projectId: p.id) } label: {
-                    Label("Incognito chat", systemImage: "eye.slash")
+                    Label("Incognito chat", image: "Ghost")
                 }
                 Divider()
                 Button(role: .danger) { sheets.deletingProject = p } label: {
@@ -799,9 +800,6 @@ struct ProjectView: View {
             }
             .barGlyph()
             .accessibilityLabel("Project options")
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            NewChatButton(projectId: p.id)
         }
     }
 }

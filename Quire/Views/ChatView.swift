@@ -23,10 +23,10 @@ struct ChatView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// The home screen (☰ in the bar) rather than a chat pushed over a project's page (Back).
-    @Environment(\.atHome) private var atHome
-    @Environment(MenuDrawer.self) private var menu
     @Environment(\.colorScheme) private var colorScheme
+    /// The chat layer, which a swipe back moves (see `ChatStage`).
+    @Environment(ChatStage.self) private var stage
+    @Environment(ChromeState.self) private var chrome
 
     /// The thread's side of things: where it stands, what its rows read, the pill.
     @State private var thread: ThreadContext
@@ -120,11 +120,24 @@ struct ChatView: View {
                           spared: { [panels] in panels.origins[.context].map { [$0] } ?? [] },
                           onTap: panels.closeFromBar)
         }
+        // A swipe from anywhere on the chat, left to right, takes it back to the place under it,
+        // the chat following the finger and the island unfolding with it.
+        .background {
+            StackSwipes(pull: .init(direction: 1,
+                                    allowed: { [app, panels, chatId = session.chat.id] in
+                                        app.chatInFront == chatId && panels.open == nil && !app.settingsOpen && !app.searchOpen
+                                    },
+                                    changed: { [stage] x in stage.drag(x) },
+                                    ended: { [stage, app] x, v in stage.release(x, velocity: v, app: app) }))
+        }
         // A window left open doesn't wait for you to come back to the chat, nor stays open as the
-        // menu comes in over it.
-        .onDisappear { panels.close() }
-        .onChange(of: menu.moving || app.menuOpen) { _, aside in
-            if aside { panels.close() }
+        // chat moves away under a finger.
+        .onDisappear {
+            panels.close()
+            chrome.boxFocused = false
+        }
+        .onChange(of: app.chatInFront) { _, front in
+            if front != session.chat.id { panels.close() }
         }
         // The context window, closing, hands VoiceOver back to its ring, as the box's windows do
         // to their buttons.
@@ -217,7 +230,9 @@ struct ChatView: View {
                      openSettings: { showSettings = true },
                      // The thread holds its end as the keyboard comes up, if it's following.
                      onFocus: {},
-                     panels: panels)
+                     panels: panels,
+                     // Typing, the island's circle steps down out of the box's way.
+                     onFocusChange: { [chrome] focused in chrome.boxFocused = focused })
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { new in
                 thread.setComposerHeight(new)
             }
@@ -275,14 +290,12 @@ struct ChatView: View {
         }
     }
 
-    /// No title, no settings button: the bar stays quiet. A new chat offers incognito in the corner;
-    /// once the first message is sent, that corner becomes the new-chat button. Each is a toolbar
-    /// item of its own, so each gets the bar's own button and sits centred in it.
+    /// No title, no settings button: the bar stays quiet, and the way back is the island's circle
+    /// at the foot. A new chat offers incognito in the corner, as the ghost; once the first message
+    /// is sent, that corner becomes the new-chat button. Each is a toolbar item of its own, so each
+    /// gets the bar's own button and sits centred in it.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if atHome {
-            ToolbarItem(placement: .topBarLeading) { MenuButton() }
-        }
         if session.path.isEmpty && !session.persisted {
             ToolbarItem(placement: .topBarTrailing) {
                 IncognitoToggle(session: session)
@@ -291,11 +304,15 @@ struct ChatView: View {
             // Under way off the record: said, quietly, where a title would go.
             if session.chat.isIncognito {
                 ToolbarItem(placement: .principal) {
-                    Label("Incognito", systemImage: "eye.slash")
-                        .labelStyle(.titleAndIcon)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.qInk2)
-                        .accessibilityLabel("Incognito chat. It isn't saved, and goes once you leave it")
+                    HStack(spacing: Space.xs + 2) {
+                        MarkView(.ghost, size: 17, filled: true)
+                            .foregroundStyle(Color.qAccent)
+                        Text("Incognito")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.qInk2)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Incognito chat. It isn't saved, and goes once you leave it")
                 }
             }
             // How full the context is, in a circle of its own beside the new-chat button.
@@ -373,7 +390,8 @@ struct ChatView: View {
 // MARK: - Top bar
 
 /// Before anything is said: make this chat incognito (never saved or named, nothing read from or
-/// written to memory, gone once you leave it), or not. The eye fills in with the accent while it's on.
+/// written to memory, gone once you leave it), or not. The ghost fills in with the accent while
+/// it's on.
 private struct IncognitoToggle: View {
     let session: ChatSession
 
@@ -383,9 +401,9 @@ private struct IncognitoToggle: View {
             Haptics.selection()
             withAnimation(Motion.standard) { session.setIncognito(!on) }
         } label: {
-            Image(systemName: on ? "eye.slash.fill" : "eye.slash")
+            MarkView(.ghost, size: 23, filled: on)
                 .foregroundStyle(on ? Color.qAccent : Color.qInk)
-                .contentTransition(.symbolEffect(.replace))
+                .animation(Motion.quick, value: on)
         }
         .accessibilityLabel("Incognito")
         .accessibilityValue(on ? "On" : "Off")
@@ -434,7 +452,14 @@ private struct EmptyChatView: View {
 
     private func content(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            if !compact {
+            if !compact, session.chat.isIncognito {
+                // Off the record, the ghost stands where the mark would.
+                MarkView(.ghost, size: 48, filled: true)
+                    .foregroundStyle(Color.qInk)
+                    .padding(.bottom, Space.l)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .accessibilityHidden(true)
+            } else if !compact {
                 QuireMark(width: 40, breathing: true, playful: true, onWritten: showEgg)
                     // Drawn well clear above the mark, outside the layout, so nothing moves for it
                     // and nothing covers it.
@@ -486,7 +511,7 @@ private struct EmptyChatView: View {
 
     private var greeting: String {
         if let egg { return egg }
-        guard !session.chat.isIncognito else { return "Off the record." }
+        guard !session.chat.isIncognito else { return "Incognito chat" }
         // Shared by every new chat until the app comes back from the background or the hour turns.
         let hour = Calendar.current.component(.hour, from: Date())
         return Greeting.line(seed: "\(app.greetingSeed)-\(hour)", returning: app.chats.contains { $0.id != session.chat.id })
@@ -507,7 +532,7 @@ private struct EmptyChatView: View {
     }
 
     private var note: String? {
-        session.chat.isIncognito ? "Not saved, named or remembered. Gone once you leave." : nil
+        session.chat.isIncognito ? "Not saved, named or remembered.\nGone once you leave it." : nil
     }
 
     /// The project and persona this chat starts with. Either opens chat settings, where both change.

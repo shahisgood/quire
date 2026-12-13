@@ -8,7 +8,6 @@ struct QuireApp: App {
 
     init() {
         NavigationTypography.apply()
-        OpticalSymbol.prepare("square.and.pencil")
     }
 
     var body: some Scene {
@@ -44,125 +43,88 @@ struct QuireApp: App {
     }
 }
 
+// MARK: - Root
+
+/// Quire's screen. The island's places are a stack of their own, at the back; a chat slides in over
+/// them, its own stack, as a page is pushed, with the place stepping back a little under it; and
+/// the island, folding into a circle as the chat comes, is drawn over both. One value carries all
+/// three (see `ChatStage`), so the chat, the place and the island always agree, whether a tap sent
+/// them or a finger is moving them. Search and settings come over everything.
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
-    @State private var menu = MenuDrawer()
     /// What was on screen, kept by iOS with the scene (see `AppModel.screen`).
     @SceneStorage("quire.screen") private var savedScreen = ""
-    /// Launch has put you somewhere. Until then a plain page covers the stack.
+    /// Launch has put you somewhere. Until then a plain page covers everything.
     @State private var landed = false
-
-    /// 0 with the menu away, 1 with it open; follows the finger mid-swipe, either way, and goes
-    /// a little past 1 while it's pulled further than it opens.
-    private var menuTravel: CGFloat {
-        let w = max(menu.width, 1)
-        let r: CGFloat
-        if app.menuOpen { r = 1 + menu.closing / w }
-        else if let opening = menu.opening { r = opening / w }
-        else { r = 0 }
-        return max(0, r)
-    }
-
-    /// `menuTravel` held to 0…1, for what fades with it.
-    private var menuReveal: CGFloat { min(1, menuTravel) }
-
-    /// The menu is on screen while open, and while it's being pulled in.
-    private var menuShown: Bool { app.menuOpen || menu.opening != nil }
-
-    private var menuAnimation: Animation {
-        if reduceMotion { return .easeInOut(duration: 0.2) }
-        return app.menuOpen ? Motion.drawerIn : Motion.drawerOut
-    }
+    @State private var stage = ChatStage()
+    @State private var pull = SearchPull()
+    @State private var chrome = ChromeState()
 
     var body: some View {
         @Bindable var app = app
-        // The menu lies under the home screen, which slides aside to show it; it comes from a
-        // little way off as it does, so the two read as layers, not one sheet moving.
-        ZStack(alignment: .leading) {
-            // The menu's own colour behind it all, so the stretch past open shows no seam.
-            Color.qMenu
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
-            SideMenu(width: menu.width)
-                .offset(x: reduceMotion ? 0 : (menuTravel - 1) * menu.width * 0.25)
-                .opacity(reduceMotion ? Double(menuReveal) : 1)
-                .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
-                                      ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
-                .allowsHitTesting(app.menuOpen)
-                .accessibilityHidden(!app.menuOpen)
-                .accessibilityAction(.escape) { app.closeMenu() }
-
-            NavigationStack(path: $app.path) {
-                HomeView()
-                    .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.path) }
-            }
-            .background(Color.qBase.ignoresSafeArea())
-            .allowsHitTesting(!app.menuOpen)
-            .overlay {
-                // Fades as the menu comes in, toward its own page rather than toward black, so
-                // what's on it recedes while the page itself stays lighter than the menu, the
-                // thing in front. Open, a tap or a swipe back on what's left of it closes the menu.
-                ZStack {
-                    Color.qBase.opacity(0.42 * Double(menuReveal))
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                    if app.menuOpen {
-                        Color.clear
-                            .contentShape(.rect)
+        GeometryReader { geo in
+            let width = geo.size.width
+            let p = stage.progress
+            ZStack {
+                PlacesLayer()
+                    .offset(x: reduceMotion ? 0 : -0.28 * width * p)
+                    // The place dims a touch as it steps back under the chat.
+                    .overlay {
+                        Color.black.opacity(0.06 * Double(p))
                             .ignoresSafeArea()
-                            .onTapGesture {
-                                Haptics.selection()
-                                app.closeMenu()
-                            }
-                            .gesture(SidewaysDrag(changed: { [menu] in menu.pushChanged($0) },
-                                                  ended: { [menu, app] in menu.pushEnded($0, velocity: $1, app: app) }))
-                            .accessibilityElement()
-                            .accessibilityLabel("Close menu")
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { app.closeMenu() }
+                            .allowsHitTesting(false)
                     }
+                    // Once a chat is asked for, the place is behind it as far as touch goes, even
+                    // while the chat is still on its way in; once it's let go, the place takes the
+                    // next tap at once, while the chat is still leaving.
+                    .allowsHitTesting(app.chatInFront == nil)
+                    .accessibilityHidden(app.chatInFront != nil)
+                if let id = stage.shown {
+                    ChatLayer(chatId: id)
+                        .offset(x: reduceMotion ? 0 : (1 - p) * width)
+                        .opacity(reduceMotion ? Double(p) : 1)
+                        // A soft shadow along its leading edge while it's on the move, as a pushed
+                        // page has.
+                        .overlay(alignment: .leading) {
+                            LinearGradient(colors: [.clear, .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 18)
+                                .offset(x: -18)
+                                .opacity(reduceMotion ? 0 : Double(min(1, p * 4) * min(1, (1 - p) * 4)))
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+                        }
+                        .allowsHitTesting(app.chatInFront != nil)
+                        .accessibilityHidden(app.chatInFront == nil)
+                        .zIndex(1)
                 }
-                // Closing, the strip is gone as far as touch goes, so the page takes the next tap.
-                .allowsHitTesting(app.menuOpen)
             }
-            .overlay {
-                // Aside, the page becomes a sheet laid over the menu: its corners round as it
-                // goes, and a hairline traces its edge.
-                PanelEdge(reveal: menuReveal)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .offset(x: menuTravel * menu.width)
-            .accessibilityHidden(app.menuOpen)
+            .onAppear { stage.width = width }
+            .onChange(of: width) { _, w in stage.width = w }
         }
-        .environment(menu)
-        // The menu's own slide, for when it opens or closes without a motion of its own: a tap, ☰,
-        // a place picked in it. A swipe let go of brings one that starts at the finger's speed,
-        // which this leaves alone.
-        .transaction(value: app.menuOpen) { t in
-            if t.animation == nil, !t.disablesAnimations { t.animation = menuAnimation }
-        }
-        // Search, from the menu: a screen of its own over the menu and the page beside it. Outside
-        // everything that slides, with a plain fade, so nothing of it is left behind as it goes.
-        // Fading out, it's already gone as far as touch goes: what's under it takes the next tap.
+        .overlay { Island(progress: stage.progress) }
+        .overlay { SearchRingLayer(pull: pull) }
+        // Search: a screen of its own over everything, its field grown out of the magnifier.
         .overlay {
             ZStack {
                 if app.searchOpen {
-                    SearchScreen()
-                        .transition(.opacity)
+                    // It makes its own entrance, its field growing out of the magnifier as the place
+                    // fades under it; it leaves as a whole.
+                    SearchScreen(magnifier: pull.magnifier)
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
                 }
             }
+            // Fading out, it's already gone as far as touch goes: what's under it takes the next tap.
             .allowsHitTesting(app.searchOpen)
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: app.searchOpen)
-        // Settings rises from the foot of the menu, where its gear is, as a sheet: swipe it down,
-        // or tap its ✕, and it goes back down onto the menu it came from.
+        .environment(stage)
+        .environment(chrome)
+        .environment(pull)
+        // Settings rises from the gear, as a sheet: swipe it down, or tap its ✕, and it goes.
         .sheet(isPresented: $app.settingsOpen) {
             SettingsSheet()
-                .environment(menu)
                 // A sheet is a presentation of its own: told the scheme too, so picking light or
                 // dark in Appearance changes the sheet you're picking it in at once.
                 .preferredColorScheme(app.settings.ui.theme.colorScheme)
@@ -170,20 +132,18 @@ struct RootView: View {
                 .presentationBackground(Color.qBase)
         }
         // An incognito chat leaves no trace once you've left it, whichever way you went.
-        .onChange(of: app.home) { app.clearIncognito() }
-        .onChange(of: app.path) { app.clearIncognito() }
+        .onChange(of: app.chatInFront) { old, new in
+            app.clearIncognito()
+            if new == nil { chrome.boxFocused = false }
+            if landed { stage.follow(from: old, to: new) }
+        }
         // Nor at DuckDuckGo's icon service or in the icon cache: the sites it cites aren't looked up.
         .onChange(of: app.incognitoInFront, initial: true) { _, incognito in Favicons.shared.quiet = incognito }
         // (In the app switcher, a plain page stands in for it: see the toast window, which is above
         // everything and so covers sheets too.) Back in front, the toast window is checked.
         .onChange(of: phase) { _, now in if now == .active { ToastWindow.install(app: app) } }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
-            // About three quarters of the screen, as Claude's is, leaving a good strip of the
-            // chat beside it to tap or swipe back on.
-            menu.width = min((w * 0.75).rounded(), 336)
-        }
         // Toasts live in a window of their own above everything, so their buttons get the tap
-        // rather than whatever is underneath (the bar's buttons, a sheet).
+        // rather than whatever is underneath (the island, a sheet).
         .onAppear { ToastWindow.install(app: app) }
         .background(Color.qBase.ignoresSafeArea())
         .overlay {
@@ -204,10 +164,8 @@ struct RootView: View {
         }
     }
 
-    /// Puts launch somewhere, once the stack is in its window. Pushing a chat in the same moment
-    /// the stack first appears could leave the chat without its back button and its bar items
-    /// drifting into place, so the stack starts on its root, settles, and the chat (or wherever
-    /// you were) goes on top without animation, under a plain page that then lifts.
+    /// Puts launch somewhere, once the stacks are in their window: the chat (or the place) you're
+    /// landing on goes in without animation, under a plain page that then lifts.
     private func land() async {
         guard !landed else { return }
         try? await Task.sleep(for: .milliseconds(60))
@@ -216,6 +174,7 @@ struct RootView: View {
         withTransaction(still) {
             app.land(restoring: savedScreen)
             takeQuickAction()
+            stage.place(app.chatInFront)
         }
         savedScreen = app.screen
         try? await Task.sleep(for: .milliseconds(30))
@@ -233,85 +192,180 @@ struct RootView: View {
     }
 }
 
-/// The edge of the page while the menu is beside it: the menu's colour filling in where the
-/// page's square corners would show, so they read as rounded, and a hairline along the rounded
-/// edge. Both grow with the menu, from nothing with it away (so a phone without rounded corners
-/// shows none at rest). Drawn over the page rather than by clipping it, which would cut into the
-/// bars and the space around them.
-private struct PanelEdge: View {
-    let reveal: CGFloat
-    @Environment(\.displayScale) private var displayScale
+// MARK: - The chat stage
 
-    /// About the curve of an iPhone's own screen corners.
-    private static let radius: CGFloat = 44
+/// Where the chat layer is: which chat it shows (kept while it slides away), and how far in it has
+/// come, 0 with the place showing and 1 with the chat in front. This one value slides the chat in
+/// over the place, steps the place back under it, and folds the island into its circle, so the
+/// three never disagree. A tap moves it with a spring; a swipe back moves it under the finger and,
+/// let go, carries on at the finger's speed. Asked to go the other way mid-move, it turns round
+/// from where it is.
+@Observable
+final class ChatStage {
+    private(set) var shown: String? = nil
+    var progress: CGFloat = 0
+    /// How wide the screen is, for a swipe to measure its way across.
+    @ObservationIgnored var width: CGFloat = 400
+    /// The finger's speed as a swipe back let go, in screens a second, for the move that follows.
+    @ObservationIgnored private var releaseSpeed: CGFloat? = nil
+    /// Counts the moves, so one that ends late can't take away a chat that has come back since.
+    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var dragging = false
+    @ObservationIgnored private var dragBase: CGFloat = 1
 
-    // Always drawn, never added or taken away: something taken away while the page slides back
-    // fades where it last stood, leaving a ghost of the edge over the chat. At rest it's simply
-    // nothing (no radius, no line).
-    var body: some View {
-        let r = Self.radius * min(1, reveal * 1.6)
-        ZStack {
-            CornerFill(radius: r)
-                .fill(Color.qMenu, style: FillStyle(eoFill: true))
-            RoundedRectangle(cornerRadius: r, style: .continuous)
-                .strokeBorder(Color.qInk.opacity(0.1 * Double(reveal)), lineWidth: 1 / displayScale)
+    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
+    /// Where launch puts it, with no move.
+    func place(_ chat: String?) {
+        turn += 1
+        shown = chat
+        progress = chat == nil ? 0 : 1
+    }
+
+    /// What's in front has changed: the chat slides in, gives way to another, or leaves.
+    func follow(from old: String?, to new: String?) {
+        guard let new else {
+            settle(to: 0)
+            return
+        }
+        if shown == nil || (progress < 0.001 && shown != new) {
+            slideIn(new)
+        } else if shown != new {
+            // Another chat while one's in front, or on its way: it takes that one's place, rising
+            // as it does, as a chat opened from a list always has.
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Motion.arrival) { shown = new }
+            settle(to: 1)
+        } else {
+            // The same chat, called back mid-move: it turns round from where it is.
+            settle(to: 1)
+        }
+    }
+
+    /// In from the screen's edge: placed there first, then moved, so it never starts where it ends.
+    private func slideIn(_ id: String) {
+        turn += 1
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            shown = id
+            progress = 0
+        }
+        let mine = turn
+        Task { @MainActor [weak self] in
+            guard let self, self.turn == mine, self.shown == id else { return }
+            self.settle(to: 1)
+        }
+    }
+
+    func settle(to target: CGFloat) {
+        turn += 1
+        let mine = turn
+        let animation = move(to: target)
+        withAnimation(animation) {
+            progress = target
+        } completion: { [weak self] in
+            guard let self, self.turn == mine, target == 0 else { return }
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { self.shown = nil }
+        }
+    }
+
+    /// Carries on at the finger's speed when a swipe let it go, without a bounce, so a flick lands
+    /// as quickly as it was thrown; otherwise the push's own easing.
+    private func move(to target: CGFloat) -> Animation {
+        if reduceMotion { return .easeInOut(duration: 0.22) }
+        defer { releaseSpeed = nil }
+        let distance = target - progress
+        guard let speed = releaseSpeed, abs(distance) > 0.001 else { return .spring(duration: 0.46, bounce: 0) }
+        let relative = max(-12, min(12, Double(speed / distance)))
+        return .interpolatingSpring(duration: 0.42, bounce: 0, initialVelocity: relative)
+    }
+
+    // MARK: Swipe back
+
+    /// A finger moving the chat back toward the place under it, by `x` points so far.
+    func drag(_ x: CGFloat) {
+        if !dragging {
+            dragging = true
+            turn += 1
+            dragBase = progress
+            Haptics.prepare()
+            // The keyboard goes as the chat starts to move, not once it's gone.
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            progress = min(1, max(0, dragBase - x / max(width, 1)))
+        }
+    }
+
+    /// The finger has let go: back to the place if it went far or fast enough, otherwise the chat
+    /// settles in front again.
+    func release(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
+        guard dragging else { return }
+        dragging = false
+        let goes = v > 500 || (x > width * 0.33 && v > -200)
+        releaseSpeed = -v / max(width, 1)
+        if goes {
+            // Felt as the finger lets go, the moment the swipe commits; nothing for one that falls short.
+            Haptics.tap()
+            app.closeChat()
+        } else {
+            settle(to: 1)
         }
     }
 }
 
-/// The parts of a rectangle outside its rounded version: just the four corners.
-private struct CornerFill: Shape {
-    var radius: CGFloat
+// MARK: - Layers
 
-    var animatableData: CGFloat {
-        get { radius }
-        set { radius = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path(rect)
-        p.addRoundedRect(in: rect, cornerSize: CGSize(width: radius, height: radius), style: .continuous)
-        return p
-    }
-}
-
-/// The main stack's root: the home screen Quire is on, which the menu changes. It stays put while
-/// what's in it changes, so the stack's swipes (the menu pulled in from any home screen, and back
-/// from anywhere on a pushed chat, project or Memory) are set up once, here.
-struct HomeView: View {
+/// The places, each the root of one stack, with the pages pushed over them (a project's).
+private struct PlacesLayer: View {
     @Environment(AppModel.self) private var app
-    @Environment(MenuDrawer.self) private var menu
 
     var body: some View {
-        // A ZStack, not a Group: a Group hands its modifiers to whichever screen is showing, so
-        // the swipes below would be taken down and put up again on every change of home screen.
-        ZStack {
-            switch app.home {
-            case .chat(let id):
-                // Its own identity per chat, so opening another one reads it as new: marked read,
-                // and its title caught up if it missed one. Opened from a list, it rises into place
-                // as the list fades (see `AppModel.show(chat:)`).
-                ChatScreen(chatId: id).id(id)
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
-            case .chats: ChatListView().transition(.opacity)
-            case .projects: ProjectsHomeView().transition(.opacity)
-            case .images: ImagesView().transition(.opacity)
+        @Bindable var app = app
+        NavigationStack(path: $app.path) {
+            ZStack {
+                switch app.place {
+                case .chats: ChatListView()
+                case .projects: ProjectsHomeView()
+                case .images: ImagesView()
+                }
+            }
+            .navigationDestination(for: Route.self) { RouteDestination(route: $0, stack: app.path) }
+            // Back from a project's page with a swipe from anywhere, not just the edge.
+            .background {
+                StackSwipes(backAllowed: { [app] in
+                    !app.settingsOpen && !app.searchOpen && app.chatInFront == nil && app.path.last?.swipesBackAnywhere == true
+                })
             }
         }
-        .environment(\.atHome, true)
-        .background {
-            StackSwipes(pull: .init(direction: 1,
-                                    allowed: { [app] in app.path.isEmpty && !app.menuOpen && !app.settingsOpen && !app.searchOpen && !app.chatsBusy },
-                                    changed: { [menu, app] in menu.pullChanged($0, app: app) },
-                                    ended: { [menu, app] in menu.pullEnded($0, velocity: $1, app: app) }),
-                        backAllowed: { [app] in !app.settingsOpen && !app.menuOpen && !app.searchOpen && app.path.last?.swipesBackAnywhere == true })
-        }
+        .background(Color.qBase.ignoresSafeArea())
     }
 }
 
-/// Settings with its own stack, in a sheet over everything: it rises from the menu's gear and goes
-/// back down onto the menu, by its ✕ or a swipe down. Deeper pages go back with the system's swipe,
-/// felt as it goes through.
+/// A chat, in a stack of its own so it has its own bar, over the places.
+private struct ChatLayer: View {
+    let chatId: String
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                // Its own identity per chat, so opening another one reads it as new: marked read,
+                // and its title caught up if it missed one.
+                ChatScreen(chatId: chatId).id(chatId)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
+            }
+        }
+        .background(Color.qBase.ignoresSafeArea())
+    }
+}
+
+/// Settings with its own stack, in a sheet over everything: it rises from a place's gear and goes
+/// back down, by its ✕ or a swipe down. Deeper pages go back with the system's swipe, felt as it
+/// goes through.
 private struct SettingsSheet: View {
     @Environment(AppModel.self) private var app
 
@@ -336,7 +390,6 @@ private struct SettingsSheet: View {
     }
 }
 
-
 /// Screens either stack can show. Memory leaves out its settings shortcut when Memory settings is
 /// already the screen underneath, so the gear never leads back to where you just came from.
 struct RouteDestination: View {
@@ -345,8 +398,8 @@ struct RouteDestination: View {
 
     var body: some View {
         switch route {
-        case .chat(let id): ChatScreen(chatId: id)
         case .project(let id): ProjectView(projectId: id)
+        case .archived: ChatListView(archived: true)
         case .settings: SettingsView()
         case .section(let s): SettingsSectionView(section: s)
         case .memory: MemoryView(showsSettingsLink: !stack.contains(.section(.memory)))
@@ -356,7 +409,9 @@ struct RouteDestination: View {
 }
 
 /// Resolves a chat id to its live session once the screen appears (not during a view update,
-/// since creating a session mutates app state), or at once if it's already open.
+/// since creating a session mutates app state), or at once if it's already open. Holds on to the
+/// session, so a chat sliding away goes on drawing even once it's been let go (an incognito one,
+/// cleared the moment you left it).
 struct ChatScreen: View {
     let chatId: String
     @Environment(AppModel.self) private var app
@@ -364,8 +419,8 @@ struct ChatScreen: View {
     @State private var resolved = false
 
     var body: some View {
-        // A chat already open (opening it from a list loads it first) shows from the first frame,
-        // so it arrives drawn rather than blank and then filled in.
+        // A chat already open (opening one loads it first) shows from the first frame, so it
+        // arrives drawn rather than blank and then filled in.
         let shown = session ?? app.sessions[chatId]
         Group {
             if let session = shown {
@@ -379,11 +434,10 @@ struct ChatScreen: View {
             }
         }
         .onAppear {
-            if session?.chat.id != chatId { session = app.session(for: chatId) }
+            if session?.chat.id != chatId { session = app.session(for: chatId) ?? app.sessions[chatId] }
             resolved = true
             app.markRead(chatId)
             session?.ensureSmartTitle()
         }
-        .onChange(of: chatId) { _, id in session = app.session(for: id) }
     }
 }

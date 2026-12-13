@@ -3,133 +3,12 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import ObjectiveC
 
-// MARK: - Menu drawer
-
-/// Where the menu is while a finger moves it: pulled in from the leading edge over a home screen,
-/// or pushed back off it. Kept out of `AppModel` because it changes on every frame of a swipe;
-/// only `RootView`, the menu and the chat read it.
-///
-/// A swipe decides the moment the finger lets go: the menu is open (or not) from then on, and the
-/// slide that follows only shows it getting there, so a tap or another swipe during the slide acts
-/// on the menu as it now is.
-@Observable
-final class MenuDrawer {
-    /// How far the menu reaches across the screen when open.
-    var width: CGFloat = 320
-    /// How far the menu has been pulled in (0…width, and a little past) before it's open.
-    private(set) var opening: CGFloat? = nil
-    /// How far the open menu has been pushed back toward the leading edge (≤ 0), or a little
-    /// further open (> 0) when it's pushed the other way.
-    private(set) var closing: CGFloat = 0
-    private var pulling = false
-    private var pushing = false
-    /// Where a swipe started from: where the menu rests, or where the slide before it was headed
-    /// if that's still under way.
-    private var base: CGFloat = 0
-
-    /// The menu is on its way in or out under a finger.
-    var moving: Bool { opening != nil || pushing }
-
-    // Home screen → menu, left to right.
-
-    func pullChanged(_ x: CGFloat, app: AppModel) {
-        if !pulling {
-            pulling = true
-            base = opening ?? 0
-            Haptics.prepare()
-            // The keyboard goes as the menu starts to come in, not once it's there.
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
-        let pulled = max(base + x, 0)
-        opening = pulled > width ? width + Self.give(pulled - width) : pulled
-    }
-
-    func pullEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
-        pulling = false
-        guard let from = opening else { return }
-        let reached = base + x
-        let opens = v > 500 || (reached > width * 0.33 && v > -200)
-        // Felt as the finger lets go, the moment the swipe commits; nothing for one that falls short.
-        if opens { Haptics.tap() }
-        withAnimation(Self.settle(from: from, to: opens ? width : 0, velocity: v, snapBack: !opens)) {
-            if opens { app.menuOpen = true }
-            opening = nil
-            closing = 0
-        }
-    }
-
-    // Menu → home screen, right to left.
-
-    func pushChanged(_ x: CGFloat) {
-        if !pushing {
-            pushing = true
-            base = closing
-            Haptics.prepare()
-        }
-        let pushed = base + x
-        closing = pushed > 0 ? Self.give(pushed) : max(pushed, -width)
-    }
-
-    func pushEnded(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
-        pushing = false
-        let reached = base + x
-        let closes = v < -500 || (-reached > width * 0.33 && v < 200)
-        if closes { Haptics.tap() }
-        withAnimation(Self.settle(from: closing, to: closes ? -width : 0, velocity: v, snapBack: !closes)) {
-            if closes { app.menuOpen = false }
-            opening = nil
-            closing = 0
-        }
-    }
-
-    /// Past where it opens to, the menu gives a little, then less and less (never more than
-    /// 36pt), so pulling further meets resistance instead of a wall.
-    private static func give(_ beyond: CGFloat) -> CGFloat {
-        let most: CGFloat = 36
-        return (1 - 1 / (beyond * 0.55 / most + 1)) * most
-    }
-
-    /// Carries on at the finger's speed and settles without a bounce, so a flick lands as quickly
-    /// as it was thrown. A swipe that didn't go far enough goes back quicker still, so the menu
-    /// doesn't seem to argue.
-    private static func settle(from: CGFloat, to: CGFloat, velocity: CGFloat, snapBack: Bool) -> Animation {
-        if UIAccessibility.isReduceMotionEnabled { return .easeOut(duration: 0.2) }
-        let distance = to - from
-        guard abs(distance) > 1 else { return Motion.quick }
-        let relative = max(-12, min(12, Double(velocity / distance)))
-        return .interpolatingSpring(duration: snapBack ? 0.26 : 0.34, bounce: 0, initialVelocity: relative)
-    }
-}
-
-/// A sideways drag that gives way at once to one that moves more up or down than across (so a
-/// list under it still scrolls), reporting how far it has gone and, at the end, how fast, both in
-/// the window's coordinates so a view that moves with the finger doesn't skew them.
-struct SidewaysDrag: UIGestureRecognizerRepresentable {
-    let changed: (CGFloat) -> Void
-    let ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> SidewaysPanRecognizer {
-        let pan = SidewaysPanRecognizer()
-        pan.maximumNumberOfTouches = 1
-        return pan
-    }
-
-    func handleUIGestureRecognizerAction(_ pan: SidewaysPanRecognizer, context: Context) {
-        let dx = pan.translation(in: nil).x
-        switch pan.state {
-        case .began, .changed: changed(dx)
-        case .ended, .cancelled, .failed: ended(dx, pan.velocity(in: nil).x)
-        default: break
-        }
-    }
-}
-
 extension Route {
     /// Screens where a swipe from anywhere, not just the edge, goes back. Settings pages hold
     /// sliders and a scrubbable chart, so they keep the edge swipe alone.
     nonisolated var swipesBackAnywhere: Bool {
         switch self {
-        case .chat, .project, .memory: true
+        case .project, .archived, .memory: true
         case .settings, .section, .spending: false
         }
     }
@@ -138,7 +17,7 @@ extension Route {
 // MARK: - Stack swipes
 
 /// Sideways swipes that start anywhere on a screen rather than at its edge: going back, and pulling
-/// the menu in beside a home screen. They're UIKit gesture recognizers
+/// a chat back to the place under it. They're UIKit gesture recognizers
 /// on the navigation controller around the view this sits behind, so they can go first ahead of
 /// a list's scrolling and its rows' swipe actions, while still giving way to things that move
 /// sideways themselves: sliders, switches, code that scrolls, text being selected.
@@ -437,77 +316,6 @@ struct StackSwipes: UIViewRepresentable {
             }
             return nil
         }
-    }
-}
-
-// MARK: - Optical centring
-
-/// An SF Symbol placed by its ink rather than its frame. Some symbols are framed around their main
-/// shape and let a part reach outside it (square.and.pencil's pencil runs past the square), so a
-/// round button centres the square and the drawing as a whole sits off to one side. This measures
-/// where the ink's centre of mass falls, once per symbol, and moves the symbol back by that much.
-struct OpticalSymbol: View {
-    let name: String
-
-    init(_ name: String) { self.name = name }
-
-    var body: some View {
-        let shift = Self.shift(for: name)
-        Image(systemName: name)
-            .offset(x: shift.width, y: shift.height)
-    }
-
-    private static var cache: [String: CGSize] = [:]
-
-    /// Measures ahead of time, at launch, so no screen has to stop and draw a symbol offscreen
-    /// while it's being laid out.
-    static func prepare(_ names: String...) {
-        for name in names { _ = shift(for: name) }
-    }
-
-    private static func shift(for name: String) -> CGSize {
-        if let s = cache[name] { return s }
-        let s = measure(name) ?? .zero
-        cache[name] = s
-        return s
-    }
-
-    private static func measure(_ name: String) -> CGSize? {
-        let scale: CGFloat = 3
-        // Even padding all round, so the canvas centre is the frame centre, with room for any ink
-        // that reaches outside the frame.
-        let renderer = ImageRenderer(content: Image(systemName: name)
-            .font(.system(size: 17))
-            .imageScale(.large)
-            .padding(Space.s))
-        renderer.scale = scale
-        guard let image = renderer.cgImage else { return nil }
-        let w = image.width, h = image.height
-        var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
-            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        guard drawn else { return nil }
-        var total = 0.0, sx = 0.0, sy = 0.0
-        for y in 0..<h {
-            for x in 0..<w {
-                let a = Double(pixels[(y * w + x) * 4 + 3])
-                guard a > 0 else { continue }
-                total += a
-                sx += a * (Double(x) + 0.5)
-                sy += a * (Double(y) + 0.5)
-            }
-        }
-        guard total > 0 else { return nil }
-        let dx = (sx / total - Double(w) / 2) / Double(scale)
-        let dy = (sy / total - Double(h) / 2) / Double(scale)
-        // Leave a symbol that's already centred alone, and never move one by more than a hair.
-        func correction(_ d: Double) -> CGFloat { abs(d) < 0.25 ? 0 : CGFloat(max(-2, min(2, -d))) }
-        return CGSize(width: correction(dx), height: correction(dy))
     }
 }
 

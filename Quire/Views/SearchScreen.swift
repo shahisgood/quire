@@ -1,18 +1,21 @@
 import SwiftUI
 
-/// Search, opened from the menu (its button, or a pull down past its top): a screen of its own
-/// over everything, the field at the top with the keyboard already up. Before you type it shows
-/// your latest chats; as you type, everything that matches, wherever it is: projects by name,
-/// chats by title (archived ones too), then words inside messages, each of those opening its chat
-/// at the match. It closes back onto the menu. Chats has its own field, which only narrows that
-/// list by title.
+/// Search, opened from a place's magnifier (a tap, or a pull down past the top): a screen of its
+/// own over everything, its field growing out of the magnifier with the keyboard already up.
+/// Before you type it shows your latest chats; as you type, everything that matches, wherever it
+/// is: projects by name, chats by title (archived ones too), then words inside messages, each of
+/// those opening its chat at the match. Its ✕, where the magnifier stood, puts you back.
 struct SearchScreen: View {
+    /// Where the magnifier it opened from is, in the window, for the field to grow out of it.
+    let magnifier: CGPoint?
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var hits: [SearchHit] = []
     @State private var searching = false
     @State private var shown = false
+    /// The field has stretched out of the magnifier's circle to its full length.
+    @State private var grown = false
     @FocusState private var focused: Bool
 
     private static let recentCount = 8
@@ -31,20 +34,27 @@ struct SearchScreen: View {
             .padding(.horizontal, Space.m)
             .padding(.top, Space.s)
             .padding(.bottom, Space.xxxl)
+            // The page settles a touch after the field starts to grow, so it reads as arriving,
+            // not blinking on.
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 8)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.soft, for: .top)
         .safeAreaBar(edge: .top, spacing: 0) { bar }
-        .background(Color.qMenu.ignoresSafeArea())
-        // The page settles a touch after the screen comes in, so it reads as arriving, not blinking on.
-        .opacity(shown ? 1 : 0)
-        .offset(y: shown || reduceMotion ? 0 : 8)
+        // The place fades away under it, leaving the magnifier's circle to become the field.
+        .background {
+            Color.qBase
+                .opacity(shown ? 1 : 0)
+                .ignoresSafeArea()
+        }
         .task(id: query) { await run() }
         .onAppear {
             query = app.searchSeed
             app.searchSeed = ""
             withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Motion.arrival) { shown = true }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.1)) { grown = true }
             focused = true
             // And once more when the screen has settled in: a field asked to take the keyboard in
             // the very moment it appears doesn't always get it.
@@ -53,78 +63,106 @@ struct SearchScreen: View {
                 if app.searchOpen && !focused { focused = true }
             }
         }
-        // Modal while it's open; fading out, VoiceOver can already reach the menu beneath.
+        // Modal while it's open; fading out, VoiceOver can already reach the place beneath.
         .accessibilityAddTraits(app.searchOpen ? .isModal : [])
         .accessibilityAction(.escape) { close() }
     }
 
     // MARK: Bar
 
-    /// The field in glass, and a way out beside it. The height of a bar, from the same top, so it
-    /// sits where the menu's head sat.
+    /// The field in glass, and a way out beside it, on the line of the place's own gear and
+    /// magnifier. The field starts as the magnifier's circle, where the magnifier is, and stretches
+    /// left to its full length; the ✕ comes in where the magnifier stood.
     private var bar: some View {
-        HStack(spacing: Space.m) {
-            HStack(spacing: Space.s) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Color.qInk2)
-                    .accessibilityHidden(true)
-                TextField("Search chats and messages", text: $query)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .foregroundStyle(Color.qInk)
-                    .tint(Color.qAccent)
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                        focused = true
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Color.qInk2)
-                            .frame(width: 28, height: 28)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.pop)
-                    .accessibilityLabel("Clear search")
+        GeometryReader { geo in
+            let frame = geo.frame(in: .global)
+            let full = CGRect(x: Space.l, y: 0, width: max(Self.circle, geo.size.width - Space.l * 2 - Self.circle - Space.s),
+                              height: Self.circle)
+            // Level with the magnifier, which a bar of buttons may sit a point or two off this line.
+            let lift = magnifier.map { min(16, max(-16, $0.y - frame.midY)) } ?? 0
+            let start = magnifier.map {
+                CGRect(x: $0.x - frame.minX - Self.circle / 2, y: 0, width: Self.circle, height: Self.circle)
+            } ?? full
+            let r = grown ? full : start
+            ZStack(alignment: .topLeading) {
+                field(grown: grown)
+                    .frame(width: r.width, height: Self.circle)
+                    .offset(x: r.minX, y: lift)
+                Button {
+                    Haptics.selection()
+                    close()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.qInk)
+                        .frame(width: Self.circle, height: Self.circle)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .contentShape(.circle)
                 }
+                .buttonStyle(.plain)
+                .opacity(grown ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2).delay(grown ? 0.16 : 0), value: grown)
+                .offset(x: geo.size.width - Space.l - Self.circle, y: lift)
+                .accessibilityLabel("Close search")
             }
-            .padding(.leading, Space.l)
-            .padding(.trailing, Space.s)
-            .frame(height: 44)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .contentShape(.capsule)
-            .onTapGesture { focused = true }
-
-            Button {
-                Haptics.selection()
-                close()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.qInk)
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close search")
         }
-        .frame(height: 44)
-        .padding(.horizontal, Space.l)
+        .frame(height: Self.circle)
         .padding(.bottom, Space.m)
         .animation(reduceMotion ? nil : Motion.quick, value: query.isEmpty)
         .background {
-            LinearGradient(stops: [.init(color: Color.qMenu, location: 0),
-                                   .init(color: Color.qMenu, location: 0.55),
-                                   .init(color: Color.qMenu.opacity(0), location: 1)],
+            LinearGradient(stops: [.init(color: Color.qBase.opacity(shown ? 1 : 0), location: 0),
+                                   .init(color: Color.qBase.opacity(shown ? 1 : 0), location: 0.55),
+                                   .init(color: Color.qBase.opacity(0), location: 1)],
                            startPoint: .top, endPoint: .bottom)
                 .padding(.bottom, -Space.m)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
         }
+    }
+
+    /// The round buttons' size, the magnifier's and the ✕'s, and the field's height.
+    private static let circle: CGFloat = 44
+
+    /// The field: the magnifier at its leading end, set where it sits centred in the circle the
+    /// field starts as, then the words, which come in as it stretches.
+    private func field(grown: Bool) -> some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(grown ? Color.qInk2 : Color.qInk)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            TextField("Search chats and messages", text: $query)
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .foregroundStyle(Color.qInk)
+                .tint(Color.qAccent)
+                .opacity(grown ? 1 : 0)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.qInk2)
+                        .frame(width: 28, height: 28)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .transition(.pop)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, (Self.circle - 20) / 2)
+        .padding(.trailing, Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.circle)
+        .clipShape(.capsule)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(.capsule)
+        .onTapGesture { focused = true }
     }
 
     // MARK: Before typing
@@ -184,7 +222,7 @@ struct SearchScreen: View {
         Button {
             Haptics.tap()
             let text = q
-            close(keepingMenu: false)
+            close()
             app.startNewChat(asking: text)
         } label: {
             HStack(spacing: Space.l) {
@@ -231,7 +269,7 @@ struct SearchScreen: View {
                             .font(.system(size: 16, weight: .regular))
                             .foregroundStyle(project.tintColor)
                     } else {
-                        GlyphView(.chat, size: 20, line: 1.4)
+                        MarkView(.bubble, size: 20, line: 1.4)
                             .foregroundStyle(Color.qInk2)
                     }
                 }
@@ -259,7 +297,7 @@ struct SearchScreen: View {
         let count = app.chats(inProject: p.id).count
         return Button {
             Haptics.selection()
-            close(keepingMenu: false)
+            close()
             app.push(.project(p.id))
         } label: {
             HStack(spacing: Space.l) {
@@ -334,11 +372,10 @@ struct SearchScreen: View {
         app.openChat(id, highlight: highlight)
     }
 
-    /// Back to the menu it came from, unless it's on the way somewhere else.
-    private func close(keepingMenu: Bool = true) {
+    /// Back to the place it came from, unless it's on the way somewhere else.
+    private func close() {
         focused = false
         app.closeSearch()
-        if !keepingMenu { app.closeMenu() }
     }
 
     private func run() async {
