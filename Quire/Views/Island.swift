@@ -68,6 +68,9 @@ final class ChromeState {
     /// How tall the message box stands away from the keyboard: one line folded, more with a draft
     /// in it. New chat stretches to this as it becomes the box.
     var boxHeight: CGFloat = ChromeMetrics.height
+    /// The strip of photos is up over the box: the circle goes soft beside it, and a tap anywhere
+    /// else puts the strip away.
+    var photoRow = false
 }
 
 // MARK: - Island
@@ -201,10 +204,16 @@ struct Island: View, Animatable {
         .contentShape(.capsule)
         .gesture(press(unfoldedX: unfoldedX))
         .offset(x: x, y: top + (steppedDown ? M.height + 40 : 0))
-        .opacity(steppedDown ? 0 : 1)
+        .blur(radius: soft && !reduceMotion ? 5 : 0)
+        .opacity(steppedDown ? 0 : (soft ? 0.55 : 1))
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.5, bounce: 0), value: steppedDown)
-        .allowsHitTesting(!steppedDown)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.34, bounce: 0), value: soft)
+        // Soft, a tap on it falls through to the box's row, which puts the strip away.
+        .allowsHitTesting(!steppedDown && !soft)
     }
+
+    /// The strip of photos is up over the box, inside a chat.
+    private var soft: Bool { inChat && chrome.photoRow }
 
     /// A reply has come in to another chat while you're in one: a dot on the circle says so.
     private var waitingElsewhere: Bool {

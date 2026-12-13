@@ -134,6 +134,7 @@ struct RootView: View {
         // An incognito chat leaves no trace once you've left it, whichever way you went.
         .onChange(of: app.chatInFront) { old, new in
             app.clearIncognito()
+            chrome.photoRow = false
             if new == nil { chrome.boxFocused = false }
             if landed { stage.follow(from: old, to: new) }
         }

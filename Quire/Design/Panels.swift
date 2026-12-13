@@ -42,8 +42,6 @@ nonisolated enum ChatPanel: Hashable, Sendable {
 /// What the attach window asks the message box to do, once it has closed.
 nonisolated enum AttachRequest: Equatable, Sendable {
     case photos, camera, files, paste
-    /// One of the recent photos, by its library identifier.
-    case asset(String)
 }
 
 /// Shared by the chat screen, which draws the windows, and the message box, which opens them and
@@ -403,66 +401,6 @@ struct PanelCard<Content: View>: View {
 }
 
 // MARK: - Pieces
-
-/// A row in a window: a symbol, a name with an optional line under it, and something at the end
-/// (a tick, a chevron, a value). Highlights under the finger like a menu row.
-struct PanelRow<Leading: View, Trailing: View>: View {
-    let title: String
-    var detail: String? = nil
-    var selected = false
-    let action: () -> Void
-    @ViewBuilder var leading: Leading
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: Space.m) {
-                if Leading.self != EmptyView.self {
-                    leading
-                        .frame(width: 28)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.body.weight(selected ? .semibold : .regular))
-                        .foregroundStyle(Color.qInk)
-                        .lineLimit(1)
-                    if let detail {
-                        Text(detail)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.qInk2)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                trailing
-            }
-            .padding(.horizontal, Space.m)
-            .frame(minHeight: 48)
-            .contentShape(.rect)
-        }
-        .buttonStyle(PanelRowStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-extension PanelRow where Leading == PanelSymbol, Trailing == EmptyView {
-    init(_ title: String, symbol: String, detail: String? = nil, selected: Bool = false, action: @escaping () -> Void) {
-        self.init(title: title, detail: detail, selected: selected, action: action,
-                  leading: { PanelSymbol(name: symbol) }, trailing: { EmptyView() })
-    }
-}
-
-/// A row's symbol, in the quiet ink.
-struct PanelSymbol: View {
-    let name: String
-
-    var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 17, weight: .regular))
-            .foregroundStyle(Color.qInk2)
-            .accessibilityHidden(true)
-    }
-}
 
 /// A row lights up the moment the finger lands, as a menu's does.
 struct PanelRowStyle: ButtonStyle {

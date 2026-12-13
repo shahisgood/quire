@@ -104,6 +104,15 @@ struct ChatView: View {
                         .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: thread.showsPill)
                 }
             }
+            // While the strip of photos is up over the box, a tap anywhere else puts it away.
+            .overlay {
+                if chrome.photoRow {
+                    Color.clear
+                        .contentShape(.rect)
+                        .onTapGesture { chrome.photoRow = false }
+                        .accessibilityHidden(true)
+                }
+            }
             // Outside the keyboard's tap and swipe, so working a window never puts the keyboard away.
             .overlay {
                 PanelLayer(panels: panels) { panel in
@@ -124,8 +133,9 @@ struct ChatView: View {
         // the chat following the finger and the island unfolding with it.
         .background {
             StackSwipes(pull: .init(direction: 1,
-                                    allowed: { [app, panels, chatId = session.chat.id] in
-                                        app.chatInFront == chatId && panels.open == nil && !app.settingsOpen && !app.searchOpen
+                                    allowed: { [app, panels, chrome, chatId = session.chat.id] in
+                                        app.chatInFront == chatId && panels.open == nil && !chrome.photoRow
+                                            && !app.settingsOpen && !app.searchOpen
                                     },
                                     changed: { [stage] x in stage.drag(x) },
                                     ended: { [stage, app] x, v in stage.release(x, velocity: v, app: app) }))
@@ -135,6 +145,7 @@ struct ChatView: View {
         .onDisappear {
             panels.close()
             chrome.boxFocused = false
+            chrome.photoRow = false
         }
         .onChange(of: app.chatInFront) { _, front in
             if front != session.chat.id { panels.close() }
