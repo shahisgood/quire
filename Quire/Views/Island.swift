@@ -451,13 +451,19 @@ struct Island: View {
             // Over the open island it stands in the middle, above the whole island, as one of its
             // own; over the circle at the left, it starts above the circle.
             let x = r.centred ? ((w - cardWidth) / 2).rounded() : clamp(r.anchor - cardWidth / 2, 12, w - 12 - cardWidth)
+            // Grown from the place that was held, wherever the card has had to sit to fit. It grows
+            // as part of the full-width strip it stands in, so the point is measured across that
+            // strip rather than the card. It springs up, so it's seen the moment the hold is felt.
+            let from = UnitPoint(x: clamp(r.anchor / max(w, 1)), y: 1)
+            let grow: AnyTransition = reduceMotion ? .opacity : .asymmetric(
+                insertion: AnyTransition.scale(scale: 0.86, anchor: from).combined(with: .opacity)
+                    .animation(.spring(duration: 0.28, bounce: 0.2)),
+                removal: AnyTransition.scale(scale: 0.94, anchor: from).combined(with: .opacity))
             RecentsCard(place: r.place, pick: { dismissRecents() })
                 .frame(width: cardWidth)
                 .padding(.leading, x)
                 .frame(width: w, height: max(0, top - 10), alignment: .bottomLeading)
-                // Grown from the place that was held, wherever the card has had to sit to fit.
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.88, anchor: UnitPoint(x: (r.anchor - x) / cardWidth, y: 1))
-                    .combined(with: .opacity))
+                .transition(grow)
                 .id(r.place)
         }
     }
@@ -518,10 +524,10 @@ struct Island: View {
     private func begin(at x: CGFloat, mode: IslandTouch.Mode, origin: CGFloat) {
         Haptics.prepare()
         touch.begin(at: x, index: mode == .open ? slotIndex(x) : here, mode: mode)
-        touch.after(0.14) { t in
+        touch.after(IslandTouch.nameDelay) { t in
             if t.phase == .down, t.mode == .open { t.phase = .press }
         }
-        touch.after(0.45) { [self] t in
+        touch.after(IslandTouch.holdDelay) { [self] t in
             guard t.phase == .down || t.phase == .press else { return }
             t.phase = .held
             Haptics.tap()
@@ -547,7 +553,7 @@ struct Island: View {
                 showRecents(Place.allCases[i], anchor: origin + (CGFloat(i) + 0.5) * M.slot, centred: true)
             }
         case .down, .press:
-            if abs(translation) > 8 {
+            if abs(translation) > IslandTouch.slop {
                 touch.cancelTimers()
                 touch.phase = .slide
                 touch.track(x)
@@ -673,6 +679,16 @@ final class IslandTouch {
         /// Stood in the middle, over the open island, rather than over the circle.
         let centred: Bool
     }
+
+    /// How long a finger rests on the island before the place's name rises above it, so a quick
+    /// tap doesn't flash the name.
+    static let nameDelay: Double = 0.14
+    /// How long a finger holds still on a place before its recent items rise: soon enough to feel
+    /// like a hold rather than a wait, and still well past the end of a tap.
+    static let holdDelay: Double = 0.3
+    /// How far along the island a finger can drift and still be holding still, as UIKit's own
+    /// long press allows: a thumb pressing down on a place rolls a few points. Farther, it's sliding.
+    static let slop: CGFloat = 10
 
     var phase: Phase? = nil
     var mode: Mode = .open
