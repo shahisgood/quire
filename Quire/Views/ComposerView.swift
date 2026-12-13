@@ -18,6 +18,8 @@ struct ComposerView: View {
     /// that draws them.
     let panels: ChatPanels
     var onFocusChange: (Bool) -> Void = { _ in }
+    /// The box's own height (not the room around it), whenever it changes.
+    var onBoxHeight: (CGFloat) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -152,6 +154,7 @@ struct ComposerView: View {
             let f = proxy.frame(in: .named(ChatPanels.space))
             return CGRect(x: f.minX.rounded(), y: 0, width: f.width.rounded(), height: 0)
         } action: { panels.composer = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { onBoxHeight($0) }
         .gesture(TapGesture().onEnded {
             focus(true)
             if !writing { textHandle.focus() }

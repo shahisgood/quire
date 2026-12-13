@@ -65,6 +65,9 @@ private struct IslandClearance: ViewModifier {
 final class ChromeState {
     /// The message box has the keyboard: the circle steps down out of its way.
     var boxFocused = false
+    /// How tall the message box stands away from the keyboard: one line folded, more with a draft
+    /// in it. New chat stretches to this as it becomes the box.
+    var boxHeight: CGFloat = ChromeMetrics.height
 }
 
 // MARK: - Island
@@ -224,18 +227,58 @@ struct Island: View, Animatable {
 
     // MARK: New chat
 
-    /// The accent circle at the right of a place. Inside a chat it isn't wanted: the message box
-    /// stands there instead, so it gives way as the chat comes in.
+    /// The accent circle at the right of a place. As a chat comes in it becomes the message box:
+    /// it stretches left along the foot of the screen, its accent giving way to the box's glass,
+    /// and hands over to the box itself as it lands (see `BoxArrival`). Going back, the box shrinks
+    /// into it again. The bar folds over the first part of the move and the box widens over the
+    /// last, so the two never cross.
+    @ViewBuilder
     private func newChat(width w: CGFloat, top: CGFloat) -> some View {
-        let gone = clamp(progress / 0.4)
-        return NewChatButton(projectId: projectInFront, style: .circle)
-            .scaleEffect(1 - 0.2 * gone)
-            .opacity(1 - gone)
+        let atRest = progress < 0.001
+        if !atRest && !reduceMotion {
+            morph(width: w, top: top)
+        }
+        NewChatButton(projectId: projectInFront, style: .circle)
             .offset(x: w - M.side - M.height, y: top + (steppedDown ? M.height + 40 : 0))
-            .opacity(steppedDown ? 0 : 1)
+            // With Reduce Motion it simply fades as the chat does; otherwise the stretching circle
+            // stands in for it the moment the move begins.
+            .opacity(steppedDown ? 0 : (reduceMotion ? 1 - progress : (atRest ? 1 : 0)))
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.5, bounce: 0), value: steppedDown)
             .allowsHitTesting(!inChat && !steppedDown)
             .accessibilityHidden(inChat)
+    }
+
+    /// New chat on its way to being the message box, `progress` of the way there.
+    private func morph(width w: CGFloat, top: CGFloat) -> some View {
+        let m = smoothstep(clamp((progress - 0.18) / 0.82))
+        let boxHeight = max(M.height, chrome.boxHeight)
+        let circle = CGRect(x: w - M.side - M.height, y: top, width: M.height, height: M.height)
+        let box = CGRect(x: M.besideCircle, y: top + M.height - boxHeight,
+                         width: max(M.height, w - M.besideCircle - M.side), height: boxHeight)
+        let r = CGRect(x: lerp(circle.minX, box.minX, m), y: lerp(circle.minY, box.minY, m),
+                       width: lerp(circle.width, box.width, m), height: lerp(circle.height, box.height, m))
+        let shape = RoundedRectangle(cornerRadius: min(Radius.composer, r.height / 2), style: .continuous)
+        // The accent goes over the first half of the stretch, the plus sooner still.
+        let accent = 1 - clamp(m / 0.55)
+        return ZStack {
+            shape.fill(Color.clear)
+                .glassEffect(.regular, in: shape)
+            shape.fill(Color.qAccent)
+                .opacity(accent)
+            MarkView(.newChat, size: 26, line: 1.7)
+                .foregroundStyle(Color.qOnAccent)
+                .opacity(1 - clamp(m / 0.3))
+        }
+        .overlay {
+            shape.strokeBorder(Color.qInk.opacity(0.07 * (1 - accent)), lineWidth: 1)
+        }
+        .frame(width: r.width, height: r.height)
+        .shadow(color: .black.opacity(0.16 * accent), radius: 10, y: 5)
+        .offset(x: r.minX, y: r.minY)
+        // Handing over to the box as it lands, the box coming in as this goes.
+        .opacity(1 - clamp((progress - BoxArrival.handover) / (1 - BoxArrival.handover)))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// The project whose page is showing, for New chat to start its chat there.
@@ -410,6 +453,46 @@ struct Island: View, Animatable {
 
 private func clamp(_ v: CGFloat, _ lo: CGFloat = 0, _ hi: CGFloat = 1) -> CGFloat { min(hi, max(lo, v)) }
 private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
+/// Eased at both ends, for a shape that sets off and lands gently whatever drives it.
+private func smoothstep(_ t: CGFloat) -> CGFloat { t * t * (3 - 2 * t) }
+
+// MARK: - The box arriving
+
+/// The message box at the foot of a chat, held still on the screen while the chat slides in or away
+/// under it, and shown only as New chat, stretching into it, lands (see `Island.morph`). Its own
+/// small view, reading the move, so a finger moving the chat redraws this and not the chat.
+struct ArrivingBox<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(ChatStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        content.modifier(BoxArrival(progress: stage.progress, width: stage.width, reduceMotion: reduceMotion))
+    }
+}
+
+/// See `ArrivingBox`. Animatable, so the hand-over follows the move frame by frame rather than
+/// fading across the whole of it.
+struct BoxArrival: ViewModifier, Animatable {
+    /// How far in the chat has come when New chat starts handing over to the box.
+    static let handover: CGFloat = 0.86
+
+    var progress: CGFloat
+    let width: CGFloat
+    let reduceMotion: Bool
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        // With Reduce Motion nothing slides, and the box comes and goes with its chat.
+        content
+            .offset(x: reduceMotion ? 0 : -(1 - progress) * width)
+            .opacity(reduceMotion ? 1 : Double(clamp((progress - Self.handover) / (1 - Self.handover))))
+    }
+}
 
 /// A finger on the island: where it is, what it's doing, and the recent items it has raised.
 @Observable

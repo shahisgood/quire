@@ -110,7 +110,7 @@ struct ChatView: View {
                     panelContent(panel)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) { ArrivingBox { composer } }
         }
         .animation(reduceMotion ? nil : Motion.standard, value: session.path.isEmpty)
         // Sources and links open in Safari inside Quire.
@@ -232,7 +232,11 @@ struct ChatView: View {
                      onFocus: {},
                      panels: panels,
                      // Typing, the island's circle steps down out of the box's way.
-                     onFocusChange: { [chrome] focused in chrome.boxFocused = focused })
+                     onFocusChange: { [chrome] focused in chrome.boxFocused = focused },
+                     // The box's height, for New chat to stretch to as it becomes this box.
+                     onBoxHeight: { [chrome, app, id = session.chat.id] height in
+                         if app.chatInFront == id, chrome.boxHeight != height { chrome.boxHeight = height }
+                     })
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { new in
                 thread.setComposerHeight(new)
             }
