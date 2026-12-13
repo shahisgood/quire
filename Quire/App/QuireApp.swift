@@ -136,7 +136,8 @@ struct RootView: View {
             app.clearIncognito()
             chrome.photoRow = false
             chrome.photoGrid = false
-            if new == nil { chrome.boxFocused = false }
+            // The chat coming in says for itself whether its box is raised, as it appears.
+            chrome.boxFocused = false
             if landed { stage.follow(from: old, to: new) }
         }
         // Nor at DuckDuckGo's icon service or in the icon cache: the sites it cites aren't looked up.

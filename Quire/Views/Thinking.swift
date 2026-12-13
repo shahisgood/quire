@@ -5,16 +5,20 @@ import SwiftUI
 // (never through the gap at its foot). Tapped, a menu of the model's levels, each with its own
 // little dial and a few words on what it costs.
 
-/// The levels a chat's model thinks at, in order, Off first where the model can be told not to
-/// think; the one in use; and the budget, for a chat that thinks to a token budget instead.
+/// The levels a chat's model thinks at, in order: Off first where the model can be told not to
+/// think, or Auto where it can't but keeps a level of its own when told none; the one in use; and
+/// the budget, for a chat that thinks to a token budget instead.
 struct ThinkingLevels {
     nonisolated enum Level: Hashable, Identifiable, Sendable {
         case off
+        /// No level asked for, so the model thinks as hard as it likes.
+        case auto
         case effort(ReasoningEffort)
 
         var id: String {
             switch self {
             case .off: "off"
+            case .auto: "auto"
             case .effort(let e): e.rawValue
             }
         }
@@ -22,6 +26,7 @@ struct ThinkingLevels {
         var name: String {
             switch self {
             case .off: "Off"
+            case .auto: "Auto"
             case .effort(let e):
                 switch e {
                 case .none: "Off"
@@ -38,6 +43,7 @@ struct ThinkingLevels {
         var about: String {
             switch self {
             case .off: "Answers straight away"
+            case .auto: "As hard as the model sees fit"
             case .effort(let e):
                 switch e {
                 case .none: "Answers straight away"
@@ -52,8 +58,7 @@ struct ThinkingLevels {
     }
 
     let levels: [Level]
-    /// The level in use, or nil on a token budget (or, for a model that keeps its own level when
-    /// sent none, with nothing chosen).
+    /// The level in use, or nil on a token budget.
     let selected: Level?
     /// The thinking budget in tokens, for a chat set to one in its settings.
     let budget: Int?
@@ -62,15 +67,21 @@ struct ThinkingLevels {
     init?(session: ChatSession) {
         guard let model = session.model, model.supportsReasoning else { return nil }
         let style = ReasoningStyle.detect(model)
+        let efforts = style.efforts.filter { $0 != ReasoningEffort.none }
         var levels: [Level] = []
-        if style.canDisable { levels.append(.off) }
-        levels += style.efforts.filter { $0 != ReasoningEffort.none }.map(Level.effort)
+        if style.canDisable {
+            levels.append(.off)
+        } else if !style.refusesOff, efforts.count > 1 {
+            // In Off's place, so the model's own level can be had back once another is picked.
+            levels.append(.auto)
+        }
+        levels += efforts.map(Level.effort)
         guard !levels.isEmpty else { return nil }
         self.levels = levels
         let r = session.effectiveSettings.reasoning
         // Asked not to think, a model that can't be told so keeps its own level: its only one, or
-        // whichever it likes, which shows as Auto.
-        let unasked: Level? = style.canDisable ? .off : (levels.count == 1 ? levels[0] : nil)
+        // whichever it likes.
+        let unasked: Level = style.canDisable ? .off : (levels.count == 1 ? levels[0] : .auto)
         if let level = style.alwaysOnLevel(r ?? ReasoningSettings()) {
             // A model that always thinks shows the level it's sent, Off included.
             selected = .effort(level)
@@ -105,18 +116,16 @@ struct ThinkingLevels {
         return near.map(Level.effort)
     }
 
-    /// How far round the dial a level sits: empty is Off, full is the model's most. A model with
-    /// one level sits full.
+    /// How far round the dial a level sits: empty is Off, full is the model's most, and Auto
+    /// halfway, since the model thinks all the same. A model with one level sits full.
     func fraction(of level: Level?) -> CGFloat {
         guard let level, let i = levels.firstIndex(of: level) else { return 0 }
+        if level == .auto { return 0.5 }
         let n = levels.count
         guard n > 1 else { return 1 }
-        return levels.first == .off ? CGFloat(i) / CGFloat(n - 1) : CGFloat(i + 1) / CGFloat(n)
+        let ends = levels.first == .off || levels.first == .auto
+        return ends ? CGFloat(i) / CGFloat(n - 1) : CGFloat(i + 1) / CGFloat(n)
     }
-
-    /// Where the message box's dial points: at the level in use, or, for a model left to think at
-    /// its own level, halfway round, since it thinks all the same.
-    var dial: CGFloat { selected.map { fraction(of: $0) } ?? 0.5 }
 
     /// The word beside the dial in the message box.
     var word: String {
@@ -266,7 +275,8 @@ struct ThinkingMenu: View {
         Haptics.selection()
         withAnimation(reduceMotion ? nil : .spring(duration: 0.5, bounce: 0.18)) {
             switch level {
-            case .off: session.setThinking(nil)
+            // Off and Auto both ask for nothing: which it is, is the model's.
+            case .off, .auto: session.setThinking(nil)
             case .effort(let e): session.setThinking(e)
             }
         }

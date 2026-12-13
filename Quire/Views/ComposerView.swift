@@ -708,7 +708,7 @@ struct ComposerView: View {
             } label: {
                 HStack(spacing: 5) {
                     if t.budget == nil {
-                        ThinkingDial(fraction: t.dial, size: 18)
+                        ThinkingDial(fraction: t.fraction(of: t.selected), size: 18)
                     }
                     Text(t.word)
                         .font(.footnote.weight(.semibold))
