@@ -415,20 +415,40 @@ struct ChatView: View {
 // MARK: - Top bar
 
 /// Before anything is said: make this chat incognito (never saved or named, nothing read from or
-/// written to memory, gone once you leave it), or not. The ghost fills in with the accent while
-/// it's on.
+/// written to memory, gone once you leave it), or not. On, the ghost flies out of the button into
+/// the middle of the chat and an X spins into its place, to turn it off again; off, the ghost
+/// flies home (see `IncognitoFlight`).
 private struct IncognitoToggle: View {
     let session: ChatSession
+    @Environment(IncognitoFlight.self) private var flight: IncognitoFlight?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let on = session.chat.isIncognito
+        let away = flight?.away ?? false
         Button {
             Haptics.selection()
+            if !reduceMotion {
+                if on { flight?.goOut() } else { flight?.goIn() }
+            }
             withAnimation(Motion.standard) { session.setIncognito(!on) }
         } label: {
-            MarkView(.ghost, size: 23, filled: on)
-                .foregroundStyle(on ? Color.qAccent : Color.qInk)
-                .animation(Motion.quick, value: on)
+            ZStack {
+                MarkView(.ghost, size: 23)
+                    .foregroundStyle(Color.qInk)
+                    // Back from the middle, it drops into its button with a little pop.
+                    .scaleEffect(on || away ? 0.5 : 1)
+                    .opacity(on || away ? 0 : 1)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.corner = $0 }
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.qInk)
+                    .rotationEffect(.degrees(on || reduceMotion ? 0 : -120))
+                    .scaleEffect(on ? 1 : 0.3)
+                    .opacity(on ? 1 : 0)
+            }
+            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.44, bounce: 0.45), value: on)
+            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.36, bounce: 0.5), value: away)
         }
         .accessibilityLabel("Incognito")
         .accessibilityValue(on ? "On" : "Off")
@@ -447,6 +467,7 @@ private struct EmptyChatView: View {
     let session: ChatSession
     let openSettings: () -> Void
     @Environment(AppModel.self) private var app
+    @Environment(IncognitoFlight.self) private var flight: IncognitoFlight?
     @State private var shown = false
     /// What the mark says for a moment after it's been written out again.
     @State private var egg: String? = nil
@@ -478,9 +499,19 @@ private struct EmptyChatView: View {
     private func content(compact: Bool) -> some View {
         VStack(spacing: 0) {
             if !compact, session.chat.isIncognito {
-                // Off the record, the ghost stands where the mark would.
+                // Off the record, the ghost stands where the mark would, flown in from the corner
+                // (see `IncognitoFlight`): hidden while it's in the air, and settling with a little
+                // bounce as it lands.
                 MarkView(.ghost, size: 48, filled: true)
                     .foregroundStyle(Color.qInk)
+                    .opacity(flight?.away == true ? 0 : 1)
+                    .phaseAnimator([0, 1, 2], trigger: flight?.landings ?? 0) { ghost, phase in
+                        ghost.scaleEffect(x: phase == 1 ? 1.12 : 1, y: phase == 1 ? 0.88 : 1, anchor: .bottom)
+                    } animation: { phase in
+                        phase == 1 ? Animation.spring(duration: 0.14, bounce: 0) : Animation.spring(duration: 0.42, bounce: 0.55)
+                    }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.laidOut($0) }
+                    .onDisappear { flight?.laidOut(nil) }
                     .padding(.bottom, Space.l)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityHidden(true)

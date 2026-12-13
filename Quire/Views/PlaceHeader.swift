@@ -136,7 +136,14 @@ struct PlaceHeader<Leading: View, Trailing: View>: View {
                 .opacity(titled ? 1 : 0)
                 .offset(y: titled || reduceMotion ? 0 : 5)
                 .animation(reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.24), value: titled)
-                .allowsHitTesting(false)
+                // Tapped, the place goes back to its top, as the status bar takes it.
+                .frame(height: 44)
+                .contentShape(.rect)
+                .onTapGesture { places.scrollToTop() }
+                // Not while picking chats, whose buttons stand close beside it.
+                .allowsHitTesting(titled && !alwaysTitled)
+                .accessibilityAddTraits(alwaysTitled ? [] : .isButton)
+                .accessibilityHint(alwaysTitled ? "" : "Goes back to the top")
                 .accessibilityHidden(!titled)
         }
         .padding(.horizontal, Space.l)
@@ -217,22 +224,24 @@ struct HeaderCircle<Content: View>: View {
     }
 }
 
-/// A word in a capsule of glass in a place's header, the height of the circles: what picking chats
-/// needs, say. Prominent, it's washed in the accent, for the way out.
+/// A word in a capsule of glass in a header, the height of the circles: what picking chats needs,
+/// say. Prominent, it's washed in a colour (the accent, unless asked otherwise), for the way out.
 struct HeaderPill: View {
     let label: String
     var prominent = false
+    /// A project's colour, say, in place of the accent: white reads on any of them.
+    var tint: Color? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(label)
                 .font(.body.weight(prominent ? .semibold : .regular))
-                .foregroundStyle(prominent ? Color.qOnAccent : Color.qInk)
+                .foregroundStyle(prominent ? (tint == nil ? Color.qOnAccent : Color.white) : Color.qInk)
                 .lineLimit(1)
                 .padding(.horizontal, Space.l)
                 .frame(height: 44)
-                .glassEffect(prominent ? .regular.tint(Color.qAccent).interactive() : .regular.interactive(), in: .capsule)
+                .glassEffect(prominent ? .regular.tint(tint ?? Color.qAccent).interactive() : .regular.interactive(), in: .capsule)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)

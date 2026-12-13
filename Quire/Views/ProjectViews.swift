@@ -220,11 +220,15 @@ nonisolated struct ProjectEditorRequest: Identifiable {
     var moving: Set<String> = []
     /// Open the new project once it's made (when it was started from the list itself).
     var openAfterCreate = false
+    /// The card on the Projects shelf it grows out of, if it was opened from one (see
+    /// `ListSheets.shelf`).
+    var from: String? = nil
 }
 
-/// Create or edit a project, laid out like a settings page: a card washed in its colour with the
-/// tile taking on each choice as you make it and the name typed straight into it, then the icon,
-/// the colour, optional instructions, and the model new chats start with.
+/// Create or edit a project, in 2.0's manner: the project's own card, large, washed in its colour,
+/// its tile taking on each choice as you make it and its name typed straight into it; then its
+/// colour, its icon and its instructions, each in a tray of glass, and the model its new chats
+/// start with. All on the one page, with the ✕ and Create (or Save) floating at its top.
 struct ProjectEditor: View {
     private let isNew: Bool
     private let original: Project
@@ -237,6 +241,8 @@ struct ProjectEditor: View {
     @State private var draft: Project
     @State private var instructions: String
     @State private var showModels = false
+    /// The page has been seen, for its parts to arrive in turn.
+    @State private var shown = false
     @FocusState private var nameFocused: Bool
     @Namespace private var picks
 
@@ -271,63 +277,40 @@ struct ProjectEditor: View {
 
     var body: some View {
         NavigationStack {
-            SettingsPage(title: isNew ? "New project" : "Edit project", inlineTitle: true) {
-                preview
-
-                SettingsGroup(label: "Icon") { symbolGrid }
-                SettingsGroup(label: "Colour") { swatches }
-
-                SettingsGroup(label: "Instructions",
-                              footer: Text("Optional. With instructions, every chat in this project follows them, after the system prompt. Without, chats here behave like any other chat.")) {
-                    NavigationLink {
-                        PromptEditorView(title: "Instructions", text: $instructions,
-                                         placeholder: ProjectInstructions.placeholder,
-                                         footer: ProjectInstructions.footer(draft.name))
-                    } label: {
-                        LinkRow(title: trimmedInstructions.isEmpty ? "Add instructions" : "Instructions",
-                                detail: trimmedInstructions.isEmpty ? "Background, tone, rules" : trimmedInstructions)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.xxl) {
+                    PlaceTitle(text: isNew ? "New project" : "Edit project")
+                        .padding(.horizontal, PlaceTitle.inset - Space.l)
+                        .padding(.bottom, -Space.l)
+                        .entrance(shown, role: .lead, pace: .everyday)
+                    card
+                        .entrance(shown, delay: 0.03, role: .lead, pace: .everyday)
+                    section("Colour") { swatches }
+                        .entrance(shown, delay: 0.06, pace: .everyday)
+                    section("Icon") { symbolGrid }
+                        .entrance(shown, delay: 0.09, pace: .everyday)
+                    section("Instructions",
+                            footer: "Optional. Every chat in this project follows them, after the system prompt. Without them, chats here behave like any other.") {
+                        instructionsField
                     }
-                    .buttonStyle(.row)
-                }
-
-                SettingsGroup(label: "New chats",
-                              footer: Text("Chats you start in this project begin with this model. You can still switch in any chat.")) {
-                    Button { showModels = true } label: {
-                        LinkRow(title: "Model",
-                                detail: draft.modelId == nil ? "The app default" : "Chosen for this project",
-                                value: app.model(draft.modelId ?? app.settings.defaultModelId)?.shortName ?? app.modelName(draft.modelId ?? app.settings.defaultModelId))
+                    .entrance(shown, delay: 0.12, pace: .everyday)
+                    section("New chats start with",
+                            footer: "You can still switch model in any chat.") {
+                        modelRow
                     }
-                    .buttonStyle(.row)
-                    if draft.modelId != nil {
-                        Button {
-                            Haptics.selection()
-                            withAnimation(Motion.standard) { draft.modelId = nil }
-                        } label: {
-                            ActionRow(title: "Use the app default", symbol: "arrow.uturn.backward")
-                        }
-                        .buttonStyle(.row)
+                    .entrance(shown, delay: 0.15, pace: .everyday)
+                    if !isNew, let onDelete {
+                        deleteButton(onDelete)
                     }
                 }
-
-                if !isNew, let onDelete {
-                    SettingsGroup {
-                        Button { onDelete(original) } label: {
-                            ActionRow(title: "Delete project…", detail: "Asks first, and whether its chats go too", symbol: "trash", danger: true)
-                        }
-                        .buttonStyle(.row)
-                    }
-                }
+                .padding(.horizontal, Space.l)
+                .padding(.top, Space.s)
+                .padding(.bottom, Space.xxxl)
             }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isNew ? "Create" : "Save", action: save)
-                        .fontWeight(.semibold)
-                        .disabled(trimmedName.isEmpty)
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.qBase.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) { header }
             .sheet(isPresented: $showModels) {
                 ModelPickerView(title: "Model for new chats", selected: draft.modelId ?? app.settings.defaultModelId) { id in
                     withAnimation(Motion.standard) { draft.modelId = id }
@@ -336,6 +319,7 @@ struct ProjectEditor: View {
         }
         .tint(draft.tintColor)
         .interactiveDismissDisabled(hasChanges)
+        .onAppear { shown = true }
         .task {
             guard isNew else { return }
             try? await Task.sleep(for: .milliseconds(450))
@@ -345,59 +329,98 @@ struct ProjectEditor: View {
 
     // MARK: Pieces
 
-    /// The project as it will look: its tile, taking each choice as you make it, over its name,
-    /// which you type straight into, on a card washed with its colour.
-    private var preview: some View {
-        VStack(spacing: Space.l) {
-            ProjectTile(symbol: draft.symbolName, color: draft.tintColor, size: 72)
-                .symbolEffect(.bounce, value: draft.symbolName)
-                .shadow(color: draft.tintColor.opacity(0.3), radius: 10, y: 5)
-                .accessibilityHidden(true)
-            TextField("Project name", text: $draft.name)
-                .displayFont { .system(.title2, weight: .semibold, design: $0) }
-                .multilineTextAlignment(.center)
+    /// The ✕, and Create or Save in the project's colour once it has a name, over a fade that
+    /// takes whatever scrolls beneath.
+    private var header: some View {
+        HStack(spacing: Space.m) {
+            HeaderCircle(label: "Cancel") {
+                Haptics.selection()
+                dismiss()
+            } content: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+            }
+            Spacer(minLength: 0)
+            HeaderPill(label: isNew ? "Create" : "Save", prominent: true, tint: draft.tintColor, action: save)
+                .disabled(trimmedName.isEmpty)
+                .opacity(trimmedName.isEmpty ? 0.4 : 1)
+                .animation(Motion.quick, value: trimmedName.isEmpty)
+                .accessibilityHint(trimmedName.isEmpty ? "Give the project a name first" : "")
+        }
+        .padding(.horizontal, Space.l)
+        .padding(.top, Space.m)
+        .padding(.bottom, Space.s)
+        .background {
+            LinearGradient(stops: [
+                .init(color: Color.qBase, location: 0),
+                .init(color: Color.qBase, location: 0.6),
+                .init(color: Color.qBase.opacity(0), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            .padding(.bottom, -Space.l)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// The project as it will stand on the shelf, larger: its tile, taking each choice as you
+    /// make it, the name you type straight into it, and how many chats it holds.
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                ProjectTile(symbol: draft.symbolName, color: draft.tintColor, size: Self.tile)
+                    .symbolEffect(.bounce, value: draft.symbolName)
+                    .shadow(color: draft.tintColor.opacity(0.35), radius: 10, y: 5)
+                    .accessibilityHidden(true)
+                Spacer(minLength: Space.s)
+                if !trimmedInstructions.isEmpty {
+                    Image(systemName: "text.quote")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(draft.tintColor)
+                        .padding(.top, Space.xs)
+                        .transition(.pop)
+                        .accessibilityLabel("Has instructions")
+                }
+            }
+            Spacer(minLength: Space.xxl)
+            TextField("Name it", text: $draft.name)
+                .displayFont { .system(.title2, weight: .bold, design: $0) }
                 .foregroundStyle(Color.qInk)
                 .focused($nameFocused)
                 .submitLabel(.done)
+                .onSubmit { nameFocused = false }
+            Text(isNew ? "No chats yet" : ProjectCard.summary(app.chats(inProject: original.id)))
+                .font(.subheadline)
+                .foregroundStyle(Color.qInk2)
+                .padding(.top, Space.xxs)
         }
-        .padding(.vertical, Space.xl)
-        .padding(.horizontal, Space.l)
-        .frame(maxWidth: .infinity)
-        .background(CardSurface(radius: Radius.l, tint: draft.tintColor))
+        .padding(Space.xl)
+        .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
+        .background(CardSurface(radius: ProjectTile.radius(Self.tile) + Space.xl, tint: draft.tintColor))
+        .contentShape(.rect)
+        // Anywhere on the card, the name: it's what the card is for.
+        .onTapGesture { nameFocused = true }
         .animation(choiceAnimation, value: draft.tint)
+        .animation(choiceAnimation, value: trimmedInstructions.isEmpty)
     }
 
-    private var symbolGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.xs), count: 6), spacing: Space.s) {
-            ForEach(ProjectSymbols.all) { item in
-                let on = item.symbol == draft.symbolName
-                Button {
-                    guard !on else { return }
-                    Haptics.selection()
-                    withAnimation(choiceAnimation) { draft.symbol = item.symbol }
-                } label: {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(on ? Color.white : Color.qInk2)
-                        .frame(width: 40, height: 40)
-                        .background {
-                            ZStack {
-                                Circle().fill(Color.qSunken)
-                                if on {
-                                    Circle()
-                                        .fill(draft.tintColor.gradient)
-                                        .matchedGeometryEffect(id: "symbol", in: picks)
-                                }
-                            }
-                        }
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.pressable)
-                .accessibilityLabel(item.name)
-                .accessibilityAddTraits(on ? .isSelected : [])
+    private static let tile: CGFloat = 56
+
+    private func section<Content: View>(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.qInk2)
+                .padding(.leading, Space.xs)
+                .accessibilityAddTraits(.isHeader)
+            content()
+            if let footer {
+                Text(footer)
+                    .font(.footnote)
+                    .foregroundStyle(Color.qInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Space.xs)
             }
         }
-        .padding(.vertical, Space.s)
     }
 
     private var swatches: some View {
@@ -412,13 +435,13 @@ struct ProjectEditor: View {
                     ZStack {
                         if on {
                             Circle()
-                                .strokeBorder(t.color, lineWidth: 2)
-                                .frame(width: 34, height: 34)
+                                .strokeBorder(t.color, lineWidth: 2.5)
+                                .frame(width: 38, height: 38)
                                 .matchedGeometryEffect(id: "ring", in: picks)
                         }
                         Circle()
                             .fill(t.color.gradient)
-                            .frame(width: 26, height: 26)
+                            .frame(width: 28, height: 28)
                         if on {
                             Image(systemName: "checkmark")
                                 .font(.caption2.weight(.bold))
@@ -427,7 +450,7 @@ struct ProjectEditor: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 40)
+                    .frame(height: 44)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.pressable)
@@ -435,7 +458,127 @@ struct ProjectEditor: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.vertical, Space.xs)
+        .padding(.horizontal, Space.xs)
+        .padding(.vertical, Space.s)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private var symbolGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.xs), count: 6), spacing: Space.s) {
+            ForEach(ProjectSymbols.all) { item in
+                let on = item.symbol == draft.symbolName
+                Button {
+                    guard !on else { return }
+                    Haptics.selection()
+                    withAnimation(choiceAnimation) { draft.symbol = item.symbol }
+                } label: {
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(on ? Color.white : Color.qInk2)
+                        .frame(width: 44, height: 44)
+                        .background {
+                            ZStack {
+                                Circle().fill(Color.qInk.opacity(0.05))
+                                if on {
+                                    Circle()
+                                        .fill(draft.tintColor.gradient)
+                                        .matchedGeometryEffect(id: "symbol", in: picks)
+                                }
+                            }
+                        }
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel(item.name)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(Space.m)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+    }
+
+    /// Typed straight in, with the whole screen a tap away for something long.
+    private var instructionsField: some View {
+        VStack(alignment: .trailing, spacing: Space.s) {
+            TextField(ProjectInstructions.placeholder, text: $instructions, axis: .vertical)
+                .font(.body)
+                .foregroundStyle(Color.qInk)
+                .lineLimit(3...10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            NavigationLink {
+                PromptEditorView(title: "Instructions", text: $instructions,
+                                 placeholder: ProjectInstructions.placeholder,
+                                 footer: ProjectInstructions.footer(draft.name))
+            } label: {
+                Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.qInk2)
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the instructions on a page of their own")
+        }
+        .padding(Space.l)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
+    }
+
+    private var modelRow: some View {
+        let id = draft.modelId ?? app.settings.defaultModelId
+        return HStack(spacing: Space.m) {
+            Button {
+                Haptics.selection()
+                showModels = true
+            } label: {
+                HStack(spacing: Space.xs + 2) {
+                    Text(app.model(id)?.shortName ?? app.modelName(id))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.qInk)
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.qInk2)
+                }
+                .padding(.horizontal, Space.l)
+                .frame(height: 42)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Model: \(app.modelName(id))")
+            .accessibilityHint(draft.modelId == nil ? "The app's default. Choose one for this project" : "Chosen for this project")
+            if draft.modelId != nil {
+                Button {
+                    Haptics.selection()
+                    withAnimation(Motion.standard) { draft.modelId = nil }
+                } label: {
+                    Text("Use the default")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.qInk2)
+                        .frame(height: 42)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(Motion.standard, value: draft.modelId)
+    }
+
+    private func deleteButton(_ onDelete: @escaping (Project) -> Void) -> some View {
+        Button { onDelete(original) } label: {
+            Label("Delete project…", systemImage: "trash")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.qDanger)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Asks first, and whether its chats go too")
+        .padding(.top, Space.s)
     }
 
     private func save() {

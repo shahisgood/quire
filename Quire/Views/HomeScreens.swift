@@ -11,6 +11,8 @@ struct ProjectsHomeView: View {
     @Environment(AppModel.self) private var app
     @Environment(SearchPull.self) private var pull
     @State private var sheets = ListSheets()
+    /// The cards, for the editor to grow out of the one it's opened from.
+    @Namespace private var shelf
 
     private let columns = [GridItem(.flexible(), spacing: Space.m), GridItem(.flexible(), spacing: Space.m)]
 
@@ -21,10 +23,11 @@ struct ProjectsHomeView: View {
                     EmptyState(title: "No projects yet",
                                message: "A project keeps chats that belong together, with instructions every chat in it follows.",
                                showMark: false) {
-                        Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true) } label: {
+                        Button { sheets.editor = ProjectEditorRequest(openAfterCreate: true, from: Self.newID) } label: {
                             Label("New project", systemImage: "folder.badge.plus")
                         }
                         .buttonStyle(.glassProminent)
+                        .matchedTransitionSource(id: Self.newID, in: shelf)
                     }
                 }
             } else {
@@ -51,6 +54,7 @@ struct ProjectsHomeView: View {
         .placeHeader { PlaceHeader(title: "Projects") }
         .clearsIsland()
         .listSheets(sheets)
+        .onAppear { sheets.shelf = shelf }
         // Asked for from the island (holding Projects): a new project, as the last card makes one.
         .onChange(of: app.newProjectAsked, initial: true) { _, asked in
             guard asked else { return }
@@ -59,18 +63,22 @@ struct ProjectsHomeView: View {
         }
     }
 
+    /// The new project's card, as the editor knows it to grow out of.
+    private static let newID = "new-project"
+
     private func card(_ p: Project) -> some View {
         Button { app.push(.project(p.id)) } label: {
             ProjectGridCard(project: p)
                 .contentShape(.rect(cornerRadius: ProjectGridCard.radius, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.97))
+        .matchedTransitionSource(id: p.id, in: shelf)
         .contentShape(.contextMenuPreview, .rect(cornerRadius: ProjectGridCard.radius, style: .continuous))
         .contextMenu {
             Button { app.push(.project(p.id)); app.startNewChat(projectId: p.id) } label: {
                 Label("New chat", systemImage: "square.and.pencil")
             }
-            Button { sheets.editor = ProjectEditorRequest(project: p) } label: { Label("Edit project", systemImage: "pencil") }
+            Button { sheets.editor = ProjectEditorRequest(project: p, from: p.id) } label: { Label("Edit project", systemImage: "pencil") }
             Button { sheets.instructionsFor = p } label: {
                 Label(p.hasInstructions ? "Edit instructions" : "Add instructions", systemImage: "text.quote")
             }
@@ -81,37 +89,41 @@ struct ProjectsHomeView: View {
         .accessibilityHint("Hold for a new chat, editing and deleting")
     }
 
-    /// The last card on the shelf makes a new project.
+    /// The last card on the shelf makes a new project: a dashed outline round a plus washed in the
+    /// colour the new project will take, so the shelf shows what comes next.
     private var newCard: some View {
-        Button {
+        let next = ProjectTint.suggested(after: app.folders.count).color
+        let shape = RoundedRectangle(cornerRadius: ProjectGridCard.radius, style: .continuous)
+        return Button {
             Haptics.tap()
-            sheets.editor = ProjectEditorRequest(openAfterCreate: true)
+            sheets.editor = ProjectEditorRequest(openAfterCreate: true, from: Self.newID)
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(spacing: Space.s) {
                 Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.qInk2)
-                    .frame(width: 40, height: 40)
-                    .background(Color.qInk.opacity(0.06), in: .rect(cornerRadius: ProjectTile.radius(40), style: .continuous))
-                Spacer(minLength: Space.l)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(next)
+                    .frame(width: 44, height: 44)
+                    .background(next.opacity(0.14), in: .circle)
+                    .padding(.bottom, Space.xxs)
                 Text("New project")
-                    .font(.subheadline.weight(.semibold))
+                    .displayFont { .system(.subheadline, weight: .semibold, design: $0) }
                     .foregroundStyle(Color.qInk)
                 Text("Chats that belong together")
                     .font(.caption)
                     .foregroundStyle(Color.qInk2)
                     .lineLimit(1)
-                    .padding(.top, Space.xxs)
+                    .minimumScaleFactor(0.85)
             }
             .padding(Space.l)
-            .frame(maxWidth: .infinity, minHeight: ProjectGridCard.height, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: ProjectGridCard.height)
             .overlay {
-                RoundedRectangle(cornerRadius: ProjectGridCard.radius, style: .continuous)
-                    .strokeBorder(Color.qInk2.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                shape.strokeBorder(Color.qInk2.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
             }
-            .contentShape(.rect(cornerRadius: ProjectGridCard.radius, style: .continuous))
+            .contentShape(shape)
         }
         .buttonStyle(PressableStyle(scale: 0.97))
+        .matchedTransitionSource(id: Self.newID, in: shelf)
+        .accessibilityLabel("New project")
     }
 }
 

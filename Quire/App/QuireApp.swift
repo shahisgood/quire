@@ -392,6 +392,8 @@ private struct IslandLayer: View {
 /// A chat, in a stack of its own so it has its own bar, over the places.
 private struct ChatLayer: View {
     let chatId: String
+    /// The incognito ghost's flight between the bar and the middle, drawn over both.
+    @State private var flight = IncognitoFlight()
 
     var body: some View {
         NavigationStack {
@@ -402,6 +404,9 @@ private struct ChatLayer: View {
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
             }
         }
+        .environment(flight)
+        .overlay { IncognitoFlightLayer(flight: flight) }
+        .onChange(of: chatId) { flight.reset() }
         .background(Color.qBase.ignoresSafeArea())
     }
 }

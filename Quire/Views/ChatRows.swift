@@ -22,6 +22,8 @@ final class ListSheets {
     /// dialog never starts while the sheet is still on its way down.
     var openWhenClosed: String? = nil
     var deleteWhenClosed: Project? = nil
+    /// The Projects shelf's cards, for the editor to grow out of the one it was opened from.
+    var shelf: Namespace.ID? = nil
 
     func rename(_ chat: Chat) {
         renameText = chat.title
@@ -390,6 +392,7 @@ private struct ListSheetsHost: ViewModifier {
                                   sheets.deleteWhenClosed = p
                                   sheets.editor = nil
                               })
+                    .modifier(GrownFrom(source: r.from, shelf: sheets.shelf))
             }
             .sheet(item: $sheets.instructionsFor) { p in ProjectInstructionsSheet(project: p) }
             .sheet(item: $sheets.addingChatsTo) { p in AddChatsSheet(project: p) }
@@ -424,4 +427,19 @@ private struct ListSheetsHost: ViewModifier {
 
 extension View {
     func listSheets(_ sheets: ListSheets) -> some View { modifier(ListSheetsHost(sheets: sheets)) }
+}
+
+/// The editor opened from a card on the Projects shelf grows out of that card, and shrinks back
+/// into it; opened from anywhere else, it rises as a sheet does.
+private struct GrownFrom: ViewModifier {
+    let source: String?
+    let shelf: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        if let source, let shelf {
+            content.navigationTransition(.zoom(sourceID: source, in: shelf))
+        } else {
+            content
+        }
+    }
 }

@@ -657,7 +657,7 @@ struct ComposerView: View {
         let id = asset.localIdentifier
         if let i = gridOrder.firstIndex(of: id) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : Motion.quick) { gridOrder.remove(at: i) }
+            withAnimation(reduceMotion ? nil : Motion.quick) { _ = gridOrder.remove(at: i) }
             guard let pick = gridPicked[id] else { return }
             pick.wanted = false
             // Still loading, it stays listed, so ticked again before it lands it's simply wanted
