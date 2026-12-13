@@ -54,8 +54,9 @@ final class ChatPanels {
     @ObservationIgnored var origins: [ChatPanel: CGRect] = [:]
     /// Where the message box runs across the chat (its left edge and width, in the chat's own
     /// coordinates, `space`). Its windows take the same span, folded or open, so a window reads as
-    /// the box grown upward. Observed, but only told when the span itself changes: not as the box
-    /// rises with the keyboard, nor as the whole chat slides aside for the menu.
+    /// the box grown upward. Observed, but only told when the span itself changes, not as the box
+    /// rises with the keyboard. (While a chat slides in or away, the box is held still against
+    /// it, so for that moment its span does move; no window is open then to follow it.)
     var composer: CGRect = .zero
     /// The chat screen's coordinate space, which the box and the windows both measure in.
     nonisolated static let space = "chat.panels"
@@ -388,8 +389,8 @@ struct PanelCard<Content: View>: View {
         if height > 0 { onReady() }
     }
 
-    /// Picks up the finger's speed, as the menu does when it's let go: in step with the fold when
-    /// the window closes, with a breath of give when it springs home.
+    /// Picks up the finger's speed, as a chat swiped back does when it's let go: in step with the
+    /// fold when the window closes, with a breath of give when it springs home.
     private func release(closes: Bool, velocity: CGFloat) -> Animation {
         if reduceMotion { return .easeOut(duration: 0.15) }
         let duration = closes ? 0.24 : 0.3

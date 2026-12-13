@@ -124,6 +124,7 @@ struct ComposerView: View {
         .onDisappear { if photoRow { closeRow() } }
     }
 
+    @ViewBuilder
     private var box: some View {
         let layout = collapsed
             ? AnyLayout(HStackLayout(alignment: .center, spacing: Space.s))

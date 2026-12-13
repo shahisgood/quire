@@ -212,7 +212,7 @@ struct ChatView: View {
     ///
     /// How far the bar reaches is where the room below it starts (measured on the room's own
     /// clear backdrop) less where the thread starts (measured here, inside the thread's reach
-    /// under the bar), both in the chat's own space, so the side menu moving the chat changes
+    /// under the bar), both in the chat's own space, so the chat sliding in or away changes
     /// neither, and neither moves with the keyboard or the box. Taken from the thread's own frame,
     /// the inset holds however far up the thread really reaches. (1.9.1 took the top of the
     /// screen from a separate probe instead, and on a phone the first message could sit under the
