@@ -68,6 +68,9 @@ struct ThinkingLevels {
         guard !levels.isEmpty else { return nil }
         self.levels = levels
         let r = session.effectiveSettings.reasoning
+        // Asked not to think, a model that can't be told so keeps its own level: its only one, or
+        // whichever it likes, which shows as Auto.
+        let unasked: Level? = style.canDisable ? .off : (levels.count == 1 ? levels[0] : nil)
         if let level = style.alwaysOnLevel(r ?? ReasoningSettings()) {
             // A model that always thinks shows the level it's sent, Off included.
             selected = .effort(level)
@@ -76,16 +79,30 @@ struct ThinkingLevels {
             switch r?.mode {
             case .effort?:
                 let e = r?.effort ?? .medium
-                selected = e == ReasoningEffort.none ? .off : .effort(e)
+                selected = e == ReasoningEffort.none ? unasked : Self.nearest(e, in: levels)
                 budget = nil
             case .budget?:
                 selected = nil
                 budget = r?.maxTokens ?? style.defaultBudget
             default:
-                selected = .off
+                selected = unasked
                 budget = nil
             }
         }
+    }
+
+    /// A level kept from another model that this one lacks shows as the nearest it has at or above
+    /// it, or its highest, as `ReasoningStyle.alwaysOnLevel` reads one.
+    private static func nearest(_ e: ReasoningEffort, in levels: [Level]) -> Level? {
+        if levels.contains(.effort(e)) { return .effort(e) }
+        let order = ReasoningEffort.allCases
+        let rank = order.firstIndex(of: e) ?? 0
+        let efforts = levels.compactMap { level -> ReasoningEffort? in
+            if case .effort(let x) = level { return x }
+            return nil
+        }
+        let near = efforts.first { (order.firstIndex(of: $0) ?? 0) >= rank } ?? efforts.last
+        return near.map(Level.effort)
     }
 
     /// How far round the dial a level sits: empty is Off, full is the model's most. A model with
@@ -96,6 +113,10 @@ struct ThinkingLevels {
         guard n > 1 else { return 1 }
         return levels.first == .off ? CGFloat(i) / CGFloat(n - 1) : CGFloat(i + 1) / CGFloat(n)
     }
+
+    /// Where the message box's dial points: at the level in use, or, for a model left to think at
+    /// its own level, halfway round, since it thinks all the same.
+    var dial: CGFloat { selected.map { fraction(of: $0) } ?? 0.5 }
 
     /// The word beside the dial in the message box.
     var word: String {

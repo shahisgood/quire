@@ -34,11 +34,11 @@ struct ComposerView: View {
     /// + has just been held: the tap it ends in is the hold's, not a tap to open the list.
     @State private var plusHeld = false
     /// The photo grid under the box, in the keyboard's place, and what's ticked in it: each photo
-    /// goes into the message as it's ticked and comes out as it's unticked, so each picker id
-    /// keeps the attachment it became ("" while it loads).
+    /// goes into the message as it's ticked and comes out as it's unticked. Each tick is kept by
+    /// picker id while the grid is up (see `GridPick`).
     @State private var photoGrid = false
     @State private var gridItems: [PhotosPickerItem] = []
-    @State private var gridPicked: [String: String] = [:]
+    @State private var gridPicked: [String: GridPick] = [:]
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var attachNote: String? = nil
@@ -122,6 +122,8 @@ struct ComposerView: View {
         // Put away with a tap anywhere else (see `ChatView`), and with the chat.
         .onChange(of: photoRow) { _, up in chrome.photoRow = up }
         .onChange(of: chrome.photoRow) { _, up in if !up && photoRow { closeRow() } }
+        .onChange(of: photoGrid) { _, up in chrome.photoGrid = up }
+        .onChange(of: chrome.photoGrid) { _, up in if !up && photoGrid { closeGrid() } }
         .onChange(of: gridItems) { _, items in syncGrid(items) }
         .onDisappear { if photoRow { closeRow() } }
     }
@@ -237,6 +239,9 @@ struct ComposerView: View {
         .onAppear {
             text = session.draft
             controlsShown = !collapsed
+            // Said again whenever the box is seen, as after Camera or the writing space, which
+            // cover the chat for a while.
+            onFocusChange(wide)
         }
         // A passage quoted from a message: the box opens on it, ready for the question.
         .onChange(of: session.quote) { _, quote in
@@ -611,35 +616,49 @@ struct ComposerView: View {
     /// ticked ones go in.
     private func syncGrid(_ items: [PhotosPickerItem]) {
         let ticked = Set(items.compactMap(\.itemIdentifier))
-        for (pid, aid) in gridPicked where !ticked.contains(pid) {
+        for (pid, pick) in gridPicked where pick.wanted && !ticked.contains(pid) {
+            pick.wanted = false
+            // Still loading, it stays listed, so ticked again before it lands it's simply wanted
+            // again rather than loaded twice.
+            guard let aid = pick.attachment else { continue }
             gridPicked[pid] = nil
-            if !aid.isEmpty {
-                withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == aid } }
-            }
+            withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == aid } }
         }
         for item in items {
-            guard let pid = item.itemIdentifier, gridPicked[pid] == nil else { continue }
-            gridPicked[pid] = ""
-            Task { await addFromGrid(item, id: pid) }
+            guard let pid = item.itemIdentifier else { continue }
+            if let pick = gridPicked[pid] {
+                pick.wanted = true
+                continue
+            }
+            let pick = GridPick()
+            gridPicked[pid] = pick
+            Task { await addFromGrid(item, id: pid, pick: pick) }
         }
     }
 
-    private func addFromGrid(_ item: PhotosPickerItem, id pid: String) async {
+    private func addFromGrid(_ item: PhotosPickerItem, id pid: String, pick: GridPick) async {
         let made = await add {
             guard let data = try await item.loadTransferable(type: Data.self) else { throw AttachmentMaker.Failure.unreadable("That photo") }
             return try await AttachmentMaker.image(data, name: "photo.jpg")
         }
+        // Still the grid's own tick, if the grid is the one it was ticked in.
+        let current = gridPicked[pid] === pick
         guard let made else {
-            gridPicked[pid] = nil
+            // It couldn't be read (the note says so): unticked, so the grid shows what's in the
+            // message.
+            if current {
+                gridPicked[pid] = nil
+                gridItems.removeAll { $0.itemIdentifier == pid }
+            }
             return
         }
-        // Unticked, or the grid put away, while it loaded: it isn't wanted after all, unless the
-        // grid has gone (what was ticked then stays).
-        if gridPicked[pid] == nil, photoGrid {
+        guard pick.wanted else {
+            // Unticked while it loaded, in this grid or before it was put away.
+            if current { gridPicked[pid] = nil }
             withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == made.id } }
-        } else if photoGrid {
-            gridPicked[pid] = made.id
+            return
         }
+        pick.attachment = made.id
     }
 
     // MARK: Model and thinking
@@ -689,7 +708,7 @@ struct ComposerView: View {
             } label: {
                 HStack(spacing: 5) {
                     if t.budget == nil {
-                        ThinkingDial(fraction: t.fraction(of: t.selected), size: 18)
+                        ThinkingDial(fraction: t.dial, size: 18)
                     }
                     Text(t.word)
                         .font(.footnote.weight(.semibold))
@@ -861,7 +880,7 @@ struct ComposerView: View {
                 attachNote = nil
             }
             // Taken out here, it's unticked in the grid too.
-            if let pid = gridPicked.first(where: { $0.value == a.id })?.key {
+            if let pid = gridPicked.first(where: { $0.value.attachment == a.id })?.key {
                 gridPicked[pid] = nil
                 gridItems.removeAll { $0.itemIdentifier == pid }
             }
@@ -1062,4 +1081,13 @@ private struct PillSurface: ViewModifier {
             .overlay { Capsule().strokeBorder(Color.qInk.opacity(open ? 0.1 : 0.05), lineWidth: 1) }
             .contentShape(.capsule)
     }
+}
+
+/// A photo ticked in the grid, on its way into the message: wanted until it's unticked, and the
+/// attachment it became once loaded. Its load holds it too, so the load knows as it lands whether
+/// the photo is still wanted, even with the grid put away (or opened again) meanwhile: a quick
+/// untick and tick again neither doubles a photo nor drops one.
+private final class GridPick {
+    var wanted = true
+    var attachment: String? = nil
 }

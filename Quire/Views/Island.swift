@@ -71,6 +71,8 @@ final class ChromeState {
     /// The strip of photos is up over the box: the circle goes soft beside it, and a tap anywhere
     /// else puts the strip away.
     var photoRow = false
+    /// The photo grid is open under the box. A swipe back puts it away, as it does the keyboard.
+    var photoGrid = false
 }
 
 // MARK: - Island
@@ -92,14 +94,21 @@ struct Island: View, Animatable {
     @Environment(ChatStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var touch = IslandTouch()
+    /// A finger is on the bar, as SwiftUI keeps it: false again however the touch ends, including
+    /// a touch the system takes away, which `onEnded` never hears of.
+    @GestureState private var touching = false
     @State private var homeInset = HomeIndicator.inset
 
     private typealias M = ChromeMetrics
 
     /// The bar's own share of the move: it folds over the first part and is done by the end.
     private var fold: CGFloat { reduceMotion ? clamp(progress) : clamp(progress / 0.82) }
-    /// The places fade quickly as the bar starts to fold, and come back only as it finishes opening.
-    private var placesShown: CGFloat { 1 - clamp(progress / (reduceMotion ? 0.5 : 0.2)) }
+    /// How far into the move the places have gone: they fade quickly as the bar starts to fold,
+    /// and come back only as it finishes opening.
+    private var placesGone: CGFloat { reduceMotion ? 0.5 : 0.2 }
+    private var placesShown: CGFloat { 1 - clamp(progress / placesGone) }
+    /// Below this New chat is still a circle: the stretch into the box starts here (see `morph`).
+    private static let stretchStart: CGFloat = 0.18
     private var foldedShown: CGFloat { clamp((progress - 0.35) / 0.4) }
 
     /// Inside a chat, by what's been asked for rather than by how far the move has come, so a tap
@@ -138,6 +147,8 @@ struct Island: View, Animatable {
         .ignoresSafeArea()
         .background { HomeIndicator.Probe(inset: $homeInset) }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.quick, value: touch.recents)
+        // A touch set aside ends with the finger, even one the system took away.
+        .onChange(of: touching) { _, down in if !down { touch.ignoring = false } }
         // Leaving for a chat, or search, or selecting, lets go of anything a finger left up.
         .onChange(of: app.chatInFront) { dismissRecents() }
         .onChange(of: steppedDown) { _, down in if down { dismissRecents() } }
@@ -246,15 +257,20 @@ struct Island: View, Animatable {
     /// last, so the two never cross.
     @ViewBuilder
     private func newChat(width w: CGFloat, top: CGFloat) -> some View {
-        let atRest = progress < 0.001
-        if !atRest && !reduceMotion {
+        // Until the stretch starts the circle is New chat itself, so coming back from a chat it
+        // takes a tap as soon as it's a circle again, not once it has quite settled.
+        let circle = progress < Self.stretchStart
+        // Nothing stretches with Reduce Motion, nor while the box goes with its chat (see
+        // `ChatStage.boxRides`): the circle simply fades as the chat comes and goes.
+        let plain = reduceMotion || stage.boxRides
+        if !circle && !plain {
             morph(width: w, top: top)
         }
         NewChatButton(projectId: projectInFront, style: .circle)
             .offset(x: w - M.side - M.height, y: top + (steppedDown ? M.height + 40 : 0))
-            // With Reduce Motion it simply fades as the chat does; otherwise the stretching circle
-            // stands in for it the moment the move begins.
-            .opacity(steppedDown ? 0 : (reduceMotion ? 1 - progress : (atRest ? 1 : 0)))
+            // Otherwise the stretching circle stands in for it once the stretch starts, drawn
+            // exactly as it is until then.
+            .opacity(steppedDown ? 0 : (plain ? 1 - progress : (circle ? 1 : 0)))
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.5, bounce: 0), value: steppedDown)
             .allowsHitTesting(!inChat && !steppedDown)
             .accessibilityHidden(inChat)
@@ -262,7 +278,7 @@ struct Island: View, Animatable {
 
     /// New chat on its way to being the message box, `progress` of the way there.
     private func morph(width w: CGFloat, top: CGFloat) -> some View {
-        let m = smoothstep(clamp((progress - 0.18) / 0.82))
+        let m = smoothstep(clamp((progress - Self.stretchStart) / (1 - Self.stretchStart)))
         let boxHeight = max(M.height, chrome.boxHeight)
         let circle = CGRect(x: w - M.side - M.height, y: top, width: M.height, height: M.height)
         let box = CGRect(x: M.besideCircle, y: top + M.height - boxHeight,
@@ -360,16 +376,34 @@ struct Island: View, Animatable {
     /// chats.
     private func press(unfoldedX: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($touching) { _, down, _ in down = true }
             .onChanged { v in
+                if touch.ignoring { return }
+                if touch.phase == nil, !inChat, progress > placesGone {
+                    // Landing as the island opens out of a chat, before its places are back, it's
+                    // a second tap on the way back: the move goes on, and the touch does nothing.
+                    touch.ignoring = true
+                    return
+                }
                 if inChat {
                     if touch.phase == nil { begin(at: v.startLocation.x, folded: true, origin: unfoldedX) }
-                    if touch.phase == .down, abs(v.translation.width) > 12 || abs(v.translation.height) > 12 { touch.cancel() }
+                    if touch.phase == .down, abs(v.translation.width) > 12 || abs(v.translation.height) > 12 {
+                        // Moved off the circle: not a tap after all, to the end of the touch.
+                        touch.cancel()
+                        touch.ignoring = true
+                    }
                     return
                 }
                 if touch.phase == nil { begin(at: v.startLocation.x, folded: false, origin: unfoldedX) }
                 move(to: v.location.x, translation: v.translation.width, origin: unfoldedX)
             }
-            .onEnded { _ in end() }
+            .onEnded { _ in
+                if touch.ignoring {
+                    touch.ignoring = false
+                    return
+                }
+                end()
+            }
     }
 
     /// `origin` is where the open island starts across the screen, for the recent items to grow
@@ -428,6 +462,8 @@ struct Island: View, Animatable {
             // The finger lifts from a hold and the recent items stay up, to be picked from.
             break
         case .down, .press, .slide:
+            // A place chosen, or the way back, puts away recent items an earlier hold left up.
+            dismissRecents()
             if inChat { goBack() } else { choose(Place.allCases[index]) }
         }
     }
@@ -479,7 +515,8 @@ struct ArrivingBox<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        content.modifier(BoxArrival(progress: stage.progress, width: stage.width, reduceMotion: reduceMotion))
+        content.modifier(BoxArrival(progress: stage.progress, width: stage.width,
+                                    withChat: reduceMotion || stage.boxRides))
     }
 }
 
@@ -491,7 +528,9 @@ struct BoxArrival: ViewModifier, Animatable {
 
     var progress: CGFloat
     let width: CGFloat
-    let reduceMotion: Bool
+    /// The box comes and goes with its chat instead: with Reduce Motion, when nothing slides, or
+    /// when it was raised as a swipe back began (see `ChatStage.boxRides`).
+    let withChat: Bool
 
     var animatableData: CGFloat {
         get { progress }
@@ -499,10 +538,9 @@ struct BoxArrival: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        // With Reduce Motion nothing slides, and the box comes and goes with its chat.
         content
-            .offset(x: reduceMotion ? 0 : -(1 - progress) * width)
-            .opacity(reduceMotion ? 1 : Double(clamp((progress - Self.handover) / (1 - Self.handover))))
+            .offset(x: withChat ? 0 : -(1 - progress) * width)
+            .opacity(withChat ? 1 : Double(clamp((progress - Self.handover) / (1 - Self.handover))))
     }
 }
 
@@ -525,6 +563,8 @@ final class IslandTouch {
     /// The lens stretches a little as it's moved quickly, as the system's does.
     var stretch: CGFloat = 1
     var recents: Recents? = nil
+    /// A touch that does nothing, to the end of it (see `Island.press`).
+    @ObservationIgnored var ignoring = false
     @ObservationIgnored private var lastX: CGFloat = 0
     @ObservationIgnored private var lastTime: TimeInterval = 0
     @ObservationIgnored private var timers: [Task<Void, Never>] = []
@@ -790,9 +830,10 @@ final class RecentImages {
         readAt = Date()
     }
 
+    /// Read again if it's been a minute. Only a read that finishes counts (`take` notes the time),
+    /// so one cut short as the card goes leaves the next card to read.
     func refresh(_ app: AppModel) async {
         guard Date().timeIntervalSince(readAt) > 60 else { return }
-        readAt = Date()
         let ids = Set(app.chats.map(\.id))
         await app.store.flush()
         let found = await DrawnImageScan.run(in: app.store.messagesDir, chats: ids, thumbnail: 240)

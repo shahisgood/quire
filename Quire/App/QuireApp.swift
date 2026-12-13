@@ -135,6 +135,7 @@ struct RootView: View {
         .onChange(of: app.chatInFront) { old, new in
             app.clearIncognito()
             chrome.photoRow = false
+            chrome.photoGrid = false
             if new == nil { chrome.boxFocused = false }
             if landed { stage.follow(from: old, to: new) }
         }
@@ -209,6 +210,10 @@ final class ChatStage {
     /// is headed). Noted by the island on each frame it draws, so a swipe that catches the chat on
     /// its way starts from where it is rather than jumping to where it was going.
     @ObservationIgnored var drawn: CGFloat = 0
+    /// A swipe back found the message box raised, over the keyboard or the photo grid: the box goes
+    /// with its chat rather than New chat stretching back out of it, which would wait at the foot
+    /// of the screen while the box was still on its way down. Until the move ends.
+    private(set) var boxRides = false
     /// How wide the screen is, for a swipe to measure its way across.
     @ObservationIgnored var width: CGFloat = 400
     /// The finger's speed as a swipe back let go, in screens a second, for the move that follows.
@@ -225,6 +230,7 @@ final class ChatStage {
         turn += 1
         shown = chat
         progress = chat == nil ? 0 : 1
+        boxRides = false
     }
 
     /// What's in front has changed: the chat slides in, gives way to another, or leaves.
@@ -254,6 +260,7 @@ final class ChatStage {
         withTransaction(still) {
             shown = id
             progress = 0
+            boxRides = false
         }
         let mine = turn
         Task { @MainActor [weak self] in
@@ -269,10 +276,14 @@ final class ChatStage {
         withAnimation(animation) {
             progress = target
         } completion: { [weak self] in
-            guard let self, self.turn == mine, target == 0 else { return }
+            guard let self, self.turn == mine else { return }
             var still = Transaction()
             still.disablesAnimations = true
-            withTransaction(still) { self.shown = nil }
+            withTransaction(still) {
+                // The move is over, so a box that went with its chat is the island's again.
+                if self.boxRides { self.boxRides = false }
+                if target == 0 { self.shown = nil }
+            }
         }
     }
 
@@ -289,12 +300,14 @@ final class ChatStage {
 
     // MARK: Swipe back
 
-    /// A finger moving the chat back toward the place under it, by `x` points so far.
-    func drag(_ x: CGFloat) {
+    /// A finger moving the chat back toward the place under it, by `x` points so far. `boxRaised`
+    /// says whether the message box stood over the keyboard or the photo grid as it began.
+    func drag(_ x: CGFloat, boxRaised: Bool) {
         if !dragging {
             dragging = true
             turn += 1
             dragBase = min(1, max(0, drawn))
+            boxRides = boxRaised
             Haptics.prepare()
             // The keyboard goes as the chat starts to move, not once it's gone.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -343,7 +356,9 @@ private struct PlacesLayer: View {
             // Back from a project's page with a swipe from anywhere, not just the edge.
             .background {
                 StackSwipes(backAllowed: { [app] in
-                    !app.settingsOpen && !app.searchOpen && app.chatInFront == nil && app.path.last?.swipesBackAnywhere == true
+                    // Not while chats are being ticked: the archive's bar of actions is up.
+                    !app.settingsOpen && !app.searchOpen && !app.selectingChats && app.chatInFront == nil
+                        && app.path.last?.swipesBackAnywhere == true
                 })
             }
         }

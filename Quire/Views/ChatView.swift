@@ -137,14 +137,20 @@ struct ChatView: View {
                                         app.chatInFront == chatId && panels.open == nil && !chrome.photoRow
                                             && !app.settingsOpen && !app.searchOpen
                                     },
-                                    changed: { [stage] x in stage.drag(x) },
+                                    changed: { [stage, chrome] x in
+                                        // Raised over the keyboard or the grid, the box goes with
+                                        // the chat; the grid goes as the keyboard does.
+                                        let raised = chrome.boxFocused
+                                        if chrome.photoGrid { chrome.photoGrid = false }
+                                        stage.drag(x, boxRaised: raised)
+                                    },
                                     ended: { [stage, app] x, v in stage.release(x, velocity: v, app: app) }))
         }
         // A window left open doesn't wait for you to come back to the chat, nor stays open as the
-        // chat moves away under a finger.
+        // chat moves away under a finger. (Whether the box is raised is the chat in front's to say:
+        // this also goes under Camera or a picture opened full screen, and comes back.)
         .onDisappear {
             panels.close()
-            chrome.boxFocused = false
             chrome.photoRow = false
         }
         .onChange(of: app.chatInFront) { _, front in
@@ -243,7 +249,9 @@ struct ChatView: View {
                      onFocus: {},
                      panels: panels,
                      // Typing, the island's circle steps down out of the box's way.
-                     onFocusChange: { [chrome] focused in chrome.boxFocused = focused },
+                     onFocusChange: { [chrome, app, id = session.chat.id] focused in
+                         if app.chatInFront == id, chrome.boxFocused != focused { chrome.boxFocused = focused }
+                     },
                      // The box's height, for New chat to stretch to as it becomes this box.
                      onBoxHeight: { [chrome, app, id = session.chat.id] height in
                          if app.chatInFront == id, chrome.boxHeight != height { chrome.boxHeight = height }

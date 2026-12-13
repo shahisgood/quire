@@ -194,9 +194,6 @@ final class ChatSession {
         return t
     }
 
-    /// Context use including whatever is streaming right now, for the meter.
-    var liveContextTokens: Int { contextTokens + (streamingId == nil ? 0 : streamCompletionTokens + streamReasoningTokens) }
-
     /// What the next request would carry, by kind, estimated from the text. The ring in the bar and
     /// the context window read the same figures, so they always agree. A reply being written counts
     /// as it stands on screen, its thinking included while it thinks.

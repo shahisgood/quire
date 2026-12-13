@@ -157,9 +157,6 @@ extension Color {
     static var qRaised: Color { ThemeStore.shared.palette.raised }
     static var qSunken: Color { ThemeStore.shared.palette.sunken }
     static var qInk: Color { ThemeStore.shared.palette.ink }
-    /// Running text in a reply: a step softer than `qInk`, so bold (in `qInkStrong`) stands out by
-    /// colour as well as weight. In dark mode especially, weight alone barely shows.
-    static var qInkBody: Color { ThemeStore.shared.palette.inkBody }
     static var qInkStrong: Color { ThemeStore.shared.palette.inkStrong }
     static var qInk2: Color { ThemeStore.shared.palette.ink2 }
     static var qRule: Color { ThemeStore.shared.palette.rule }
@@ -550,10 +547,6 @@ enum Motion {
     /// A small spring for things you toggle. A touch of overshoot, never a wobble.
     static let bouncy = Animation.spring(duration: 0.34, bounce: 0.15)
     static let sheet = Animation.spring(response: 0.42, dampingFraction: 0.86)
-    /// Full-screen layers sliding across, like a navigation push. No bounce, so it reads as a
-    /// screen moving rather than a toy; leaving is a touch quicker than arriving.
-    static let drawerIn = Animation.smooth(duration: 0.32)
-    static let drawerOut = Animation.smooth(duration: 0.26)
     /// First arrival of a screen's content on a screen seen now and then (About, an empty list).
     /// Rare, so it can take its time.
     static let entrance = Animation.smooth(duration: 0.42)
@@ -622,13 +615,6 @@ nonisolated enum Radius {
 /// Sizes that recur: the round buttons in bars and the message box.
 nonisolated enum Size {
     static let control: CGFloat = 36
-}
-
-extension View {
-    /// `withAnimation`-style modifier that respects Reduce Motion.
-    func motion<V: Equatable>(_ animation: Animation, value: V, reduce: Bool) -> some View {
-        self.animation(reduce ? .easeInOut(duration: 0.15) : animation, value: value)
-    }
 }
 
 // MARK: - Surfaces

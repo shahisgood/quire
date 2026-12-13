@@ -42,6 +42,14 @@ final class SearchPull {
         }
     }
 
+    /// The list it was pulled on has gone, say for another place chosen as it bounced back: nothing
+    /// is pulled now, whatever it last said.
+    func reset() {
+        holding = false
+        if armed { armed = false }
+        if progress != 0 { progress = 0 }
+    }
+
     /// The finger has lifted. Whether the ring was closed as it did.
     func ended() -> Bool {
         holding = false
@@ -205,7 +213,8 @@ struct PullToSearchProbe: UIViewRepresentable {
             guard let s, s !== scroll else { return }
             detach()
             scroll = s
-            watching = s.observe(\.contentOffset, options: [.new]) { [weak self] view, _ in
+            // From the start, so a list that has just appeared says at once that it isn't pulled.
+            watching = s.observe(\.contentOffset, options: [.initial, .new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.moved(view) }
             }
             s.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
@@ -214,7 +223,10 @@ struct PullToSearchProbe: UIViewRepresentable {
         func detach() {
             watching?.invalidate()
             watching = nil
-            scroll?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+            if let scroll {
+                scroll.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+                pull?.reset()
+            }
             scroll = nil
         }
 

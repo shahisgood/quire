@@ -647,25 +647,6 @@ final class AppModel {
 
     var todayCost: Double { costs.first(where: { $0.day == dayKey() })?.costUsd ?? 0 }
 
-    func costSince(daysAgo: Int) -> Double {
-        let cutoff = dayKey(nowMs() - Double(daysAgo) * 86_400_000)
-        return costs.filter { $0.day >= cutoff }.reduce(0) { $0 + $1.costUsd }
-    }
-
-    /// One point per day for the last `days` days, oldest first, zero-filled.
-    func dailySeries(days: Int) -> [DayPoint] {
-        var byDay: [String: Double] = [:]
-        for c in costs { byDay[c.day, default: 0] += c.costUsd }
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        var out: [DayPoint] = []
-        for back in stride(from: days - 1, through: 0, by: -1) {
-            guard let d = cal.date(byAdding: .day, value: -back, to: today) else { continue }
-            out.append(DayPoint(date: d, cost: byDay[dayKey(d.timeIntervalSince1970 * 1000)] ?? 0))
-        }
-        return out
-    }
-
     /// Apply a cost change to a chat and to today's total. Deltas, not absolutes, so an estimate
     /// later replaced by the authoritative figure never double-counts.
     func applyCostDelta(chatId: String, delta: Double, countMessage: Bool = false) {
@@ -855,12 +836,6 @@ final class AppModel {
         flushBackgroundTask = .invalid
         UIApplication.shared.endBackgroundTask(id)
     }
-}
-
-nonisolated struct DayPoint: Identifiable, Hashable, Sendable {
-    var date: Date
-    var cost: Double
-    var id: Date { date }
 }
 
 /// "deepseek/deepseek-v4-flash" → "deepseek-v4-flash", for ids the catalogue doesn't know.
