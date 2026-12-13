@@ -146,8 +146,9 @@ extension AppModel {
         if replace { dataEpoch += 1 }
         memoryEpoch += 1
         path = []
-        // The chat that was home may not survive the import; land on Chats, where what came in is.
-        home = .chats
+        // The chat in front may not survive the import: back to Chats, where what came in is.
+        chatInFront = nil
+        place = .chats
         await store.flush()
 
         var byChat: [String: [Message]] = [:]
