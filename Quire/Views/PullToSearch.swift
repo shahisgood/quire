@@ -212,12 +212,15 @@ struct PullToSearchProbe: UIViewRepresentable {
         var onSearch: () -> Void = {}
         private weak var scroll: UIScrollView?
         private var watching: NSKeyValueObservation?
+        /// A place's own page, under its header: the one with a pull to search. A page pushed over
+        /// a place has the system's bar, and only tucks the island.
+        private var heads: Bool { pull != nil }
 
         func attach(to s: UIScrollView?) {
             guard let s, s !== scroll else { return }
             detach()
             scroll = s
-            places?.view = s
+            places?.claim(s, heads: heads)
             // From the start, so a list that has just appeared says at once that it isn't pulled.
             watching = s.observe(\.contentOffset, options: [.initial, .new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.moved(view) }
@@ -243,7 +246,7 @@ struct PullToSearchProbe: UIViewRepresentable {
             // gliding, would otherwise speak for the page that replaced it.
             if let places, places.view === s {
                 let end = max(0, s.contentSize.height + inset.top + inset.bottom - s.bounds.height)
-                places.moved(to: y, end: end, byUser: s.isTracking || s.isDecelerating)
+                places.moved(to: y, end: end, byUser: s.isTracking || s.isDecelerating, heads: heads)
             }
             guard enabled else { return }
             pull?.moved(-y)
@@ -252,6 +255,10 @@ struct PullToSearchProbe: UIViewRepresentable {
         @objc private func panned(_ pan: UIPanGestureRecognizer) {
             switch pan.state {
             case .began:
+                // A page left without its reports takes them back as soon as it's scrolled: the
+                // page under it, put back in the window by a swipe back that was then let go,
+                // took them, and gave them up again as it left.
+                if let scroll, let places, places.view !== scroll { places.claim(scroll, heads: heads) }
                 if enabled { pull?.began() }
             case .ended, .cancelled, .failed:
                 if pull?.ended() == true, enabled {

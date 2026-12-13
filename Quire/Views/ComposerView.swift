@@ -32,6 +32,9 @@ struct ComposerView: View {
     /// grow under your finger.
     @State private var photoRow = false
     @State private var rowPicked: [String] = []
+    /// Photos already in the message, unticked in the strip: they come out as the strip goes,
+    /// for the same reason.
+    @State private var rowDropped: [String] = []
     /// The photo in the strip under a finger that has slid up from + (see `attachMenu`).
     @State private var lifted: String? = nil
     @State private var stripFrames = StripFrames()
@@ -39,13 +42,16 @@ struct ComposerView: View {
     @State private var plusHeld = false
     /// A finger is still on + after a hold, sliding: the box keeps hold of it until it lifts.
     @GestureState private var plusDown = false
-    /// The photo grid under the box, in the keyboard's place, and what's ticked in it, by photo,
-    /// in the order ticked: each photo goes into the message as it's ticked and comes out as it's
-    /// unticked. Each tick is kept while the grid is up (see `GridPick`).
+    /// The photo grid under the box, in the keyboard's place: each photo ticked there goes into
+    /// the message at once and comes out as it's unticked.
     @State private var photoGrid = false
     @State private var gridTall = false
-    @State private var gridOrder: [String] = []
-    @State private var gridPicked: [String: GridPick] = [:]
+    /// The photos from the library in the message, or on their way into it, by photo, in the
+    /// order ticked in the strip or the grid. Kept for as long as they're in the message, so the
+    /// grid and the strip show them ticked and numbered however often they're opened, and a photo
+    /// already in goes in only once (see `PhotoPick`).
+    @State private var photoOrder: [String] = []
+    @State private var photoPicks: [String: PhotoPick] = [:]
     /// Apple's own picker, for its search, or for anyone who'd rather Quire didn't see their photos.
     @State private var applePicker = false
     @State private var appleItems: [PhotosPickerItem] = []
@@ -137,6 +143,8 @@ struct ComposerView: View {
         .onChange(of: photoGrid) { _, up in chrome.photoGrid = up }
         .onChange(of: chrome.photoGrid) { _, up in if !up && photoGrid { closeGrid() } }
         .onDisappear { if photoRow { closeRow() } }
+        // A touch on + that the system took away ends without a lift: no photo stays raised.
+        .onChange(of: plusDown) { _, down in if !down, lifted != nil { lifted = nil } }
         // Typed into while the strip is up (the keyboard can stay), the strip goes.
         .onChange(of: text) { if photoRow { closeRow() } }
         .photosPicker(isPresented: $applePicker, selection: $appleItems, maxSelectionCount: 10,
@@ -483,7 +491,13 @@ struct ComposerView: View {
                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                 .updating($plusDown) { _, down, _ in down = true }
                 .onChanged { value in
-                    if case .second(true, let drag?) = value { slide(to: drag.location) }
+                    switch value {
+                    // A new touch on +: whatever an earlier hold left behind, this touch's tap is
+                    // its own. (A hold's lift can end outside the button, with no tap to swallow.)
+                    case .first(true): if plusHeld { plusHeld = false }
+                    case .second(true, let drag?): slide(to: drag.location)
+                    default: break
+                    }
                 }
                 .onEnded { value in
                     if case .second(true, _) = value { dropOnStrip() }
@@ -533,9 +547,11 @@ struct ComposerView: View {
 
     /// The strip that rises above the box while + is held: your latest photos, to tick, or to slide
     /// onto from + (see `PhotoStrip`). What's ticked goes into the message as the strip goes, with
-    /// a tap anywhere else; meanwhile the box and the circle beside it go soft.
+    /// a tap anywhere else; meanwhile the box and the circle beside it go soft. Photos already in
+    /// the message show ticked, and come out as the strip goes if they're unticked.
     private var photoRowView: some View {
-        PhotoStrip(picked: rowPicked, lifted: lifted, frames: stripFrames, toggle: toggleRow,
+        PhotoStrip(picked: photoOrder.filter { !rowDropped.contains($0) } + rowPicked, lifted: lifted,
+                   frames: stripFrames, toggle: toggleRow,
                    pickFromPhotos: {
                        closeRow()
                        applePicker = true
@@ -554,7 +570,7 @@ struct ComposerView: View {
     /// The photo grid under the box, in the keyboard's place (see `PhotoGridPanel`).
     private var photoGridView: some View {
         PhotoGridPanel(tall: $gridTall, restHeight: Self.gridHeight, tallHeight: gridTallHeight, bottomInset: homeInset,
-                       picked: gridOrder, full: gridOrder.count >= Self.photoLimit,
+                       picked: photoOrder, full: photoOrder.count >= Self.photoLimit,
                        toggle: toggleGrid, close: closeGrid, searchPhotos: { applePicker = true })
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Photos")
@@ -582,33 +598,63 @@ struct ComposerView: View {
         panels.close()
         if photoGrid { closeGrid() }
         rowPicked = []
+        rowDropped = []
         lifted = nil
         PhotoLibrary.shared.refresh()
         photoRow = true
     }
 
-    /// The strip goes, and what was ticked in it goes into the message, in the order ticked.
-    private func closeRow() {
-        plusHeld = false
+    /// The strip goes, and what was ticked in it goes into the message, in the order ticked, and
+    /// what was unticked comes out. Gone as a finger lifts from a slide onto a photo, the hold
+    /// still has the tap that lift may end in to swallow; gone any other way, + is itself again.
+    private func closeRow(lifting: Bool = false) {
+        if !lifting { plusHeld = false }
         lifted = nil
         guard photoRow else { return }
         let ids = rowPicked
+        let dropped = rowDropped
         rowPicked = []
+        rowDropped = []
         photoRow = false
-        if !ids.isEmpty { Task { await loadAssets(ids) } }
+        for id in dropped { takeOut(id) }
+        var loads: [(String, PhotoPick)] = []
+        for id in ids where !photoOrder.contains(id) {
+            photoOrder.append(id)
+            if let pick = photoPicks[id] {
+                // Unticked a moment ago and still on its way: simply wanted again.
+                pick.wanted = true
+            } else {
+                let pick = PhotoPick()
+                photoPicks[id] = pick
+                loads.append((id, pick))
+            }
+        }
+        guard !loads.isEmpty else { return }
+        let queued = loads
+        // One after another, so they arrive in the order ticked.
+        Task {
+            for (id, pick) in queued { await addPhoto(id, pick: pick) }
+        }
     }
 
+    /// How many photos the message will hold as the strip goes.
+    private var stripCount: Int { photoOrder.count - rowDropped.count + rowPicked.count }
+
+    /// A photo in the strip ticked or unticked, to go in or come out as the strip goes, so the box
+    /// doesn't change under your finger.
     private func toggleRow(_ asset: PHAsset) {
         let id = asset.localIdentifier
         if let i = rowPicked.firstIndex(of: id) {
             rowPicked.remove(at: i)
-            Haptics.selection()
-        } else if rowPicked.count < Self.photoLimit {
-            rowPicked.append(id)
-            Haptics.selection()
+        } else if photoOrder.contains(id), !rowDropped.contains(id) {
+            rowDropped.append(id)
+        } else if stripCount < Self.photoLimit {
+            if let i = rowDropped.firstIndex(of: id) { rowDropped.remove(at: i) } else { rowPicked.append(id) }
         } else {
             atLimit()
+            return
         }
+        Haptics.selection()
     }
 
     /// A finger slid up from + after the hold: the photo under it rises to meet it.
@@ -628,25 +674,28 @@ struct ComposerView: View {
             return
         }
         lifted = nil
-        if !rowPicked.contains(id), rowPicked.count < Self.photoLimit { rowPicked.append(id) }
-        closeRow()
+        let ticked = rowPicked.contains(id) || (photoOrder.contains(id) && !rowDropped.contains(id))
+        if !ticked {
+            if stripCount < Self.photoLimit {
+                if let i = rowDropped.firstIndex(of: id) { rowDropped.remove(at: i) } else { rowPicked.append(id) }
+            } else {
+                atLimit()
+            }
+        }
+        closeRow(lifting: true)
     }
 
     private func openGrid() {
         focus(false)
-        gridPicked = [:]
-        gridOrder = []
         gridTall = false
         PhotoLibrary.shared.refresh()
         photoGrid = true
     }
 
-    /// Put away, the grid leaves what was ticked in the message.
+    /// Put away, the grid leaves what was ticked in the message, ticked still for the next time
+    /// it's opened.
     private func closeGrid() {
         guard photoGrid else { return }
-        // Forgotten first, so clearing the ticks takes nothing out.
-        gridPicked = [:]
-        gridOrder = []
         photoGrid = false
         gridTall = false
     }
@@ -655,65 +704,83 @@ struct ComposerView: View {
     /// it comes out.
     private func toggleGrid(_ asset: PHAsset) {
         let id = asset.localIdentifier
-        if let i = gridOrder.firstIndex(of: id) {
+        if photoOrder.contains(id) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : Motion.quick) { _ = gridOrder.remove(at: i) }
-            guard let pick = gridPicked[id] else { return }
-            pick.wanted = false
-            // Still loading, it stays listed, so ticked again before it lands it's simply wanted
-            // again rather than loaded twice.
-            guard let aid = pick.attachment else { return }
-            gridPicked[id] = nil
-            withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == aid } }
+            takeOut(id)
             return
         }
-        guard gridOrder.count < Self.photoLimit else {
+        guard photoOrder.count < Self.photoLimit else {
             atLimit()
             return
         }
-        withAnimation(reduceMotion ? nil : Motion.quick) { gridOrder.append(id) }
-        if let pick = gridPicked[id] {
+        withAnimation(reduceMotion ? nil : Motion.quick) { photoOrder.append(id) }
+        if let pick = photoPicks[id] {
+            // Unticked and ticked again before it had landed: simply wanted again.
             pick.wanted = true
             return
         }
-        let pick = GridPick()
-        gridPicked[id] = pick
-        Task { await addFromGrid(id, pick: pick) }
+        let pick = PhotoPick()
+        photoPicks[id] = pick
+        Task { await addPhoto(id, pick: pick) }
     }
 
-    private func addFromGrid(_ id: String, pick: GridPick) async {
+    /// A photo unticked comes out of the message: at once if it has landed, or as it lands if it's
+    /// still on its way, its record kept until then so that ticking it again meanwhile doesn't load
+    /// it twice.
+    private func takeOut(_ id: String) {
+        withAnimation(reduceMotion ? nil : Motion.quick) { photoOrder.removeAll { $0 == id } }
+        guard let pick = photoPicks[id] else { return }
+        pick.wanted = false
+        guard let aid = pick.attachment else { return }
+        photoPicks[id] = nil
+        withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == aid } }
+    }
+
+    /// A photo ticked in the strip or the grid, into the message, in its place among the others in
+    /// the order ticked, however long each takes to load (from iCloud, say).
+    private func addPhoto(_ id: String, pick: PhotoPick) async {
         let made = await add { try await PhotoLibrary.attachment(for: id) }
-        // Still the grid's own tick, if the grid is the one it was ticked in.
-        let current = gridPicked[id] === pick
+        // Still the record of this tick, as it should be while the photo is on its way.
+        let current = photoPicks[id] === pick
         guard let made else {
-            // It couldn't be read (the note says so): unticked, so the grid shows what's in the
-            // message.
+            // It couldn't be read (the note says so): unticked, so the strip and the grid show
+            // what's in the message.
             if current {
-                gridPicked[id] = nil
-                gridOrder.removeAll { $0 == id }
+                photoPicks[id] = nil
+                withAnimation(reduceMotion ? nil : Motion.quick) { photoOrder.removeAll { $0 == id } }
             }
             return
         }
         guard pick.wanted else {
-            // Unticked while it loaded, in this grid or before it was put away.
-            if current { gridPicked[id] = nil }
+            // Unticked while it loaded.
+            if current { photoPicks[id] = nil }
             withAnimation(reduceMotion ? nil : Motion.quick) { attachments.removeAll { $0.id == made.id } }
             return
         }
         pick.attachment = made.id
+        keepTickOrder()
+    }
+
+    /// Photos from the library sit in the message in the order they were ticked, as their numbers
+    /// say: one that took longer to load than a photo ticked after it is put back in its place,
+    /// and anything else in the message keeps its own.
+    private func keepTickOrder() {
+        var rank: [String: Int] = [:]
+        for (i, id) in photoOrder.enumerated() {
+            if let a = photoPicks[id]?.attachment { rank[a] = i }
+        }
+        let slots = attachments.indices.filter { rank[attachments[$0].id] != nil }
+        let inOrder = slots.map { attachments[$0] }.sorted { rank[$0.id, default: 0] < rank[$1.id, default: 0] }
+        guard zip(slots, inOrder).contains(where: { attachments[$0].id != $1.id }) else { return }
+        withAnimation(reduceMotion ? nil : Motion.quick) {
+            for (slot, a) in zip(slots, inOrder) { attachments[slot] = a }
+        }
     }
 
     /// Ten at once: the rest wait for the next message.
     private func atLimit() {
         Haptics.warning()
         app.toasts.show("Up to \(Self.photoLimit) photos at a time", symbol: "photo.on.rectangle")
-    }
-
-    /// Photos from the strip, by id, into the message in the order ticked.
-    private func loadAssets(_ ids: [String]) async {
-        for id in ids {
-            await add { try await PhotoLibrary.attachment(for: id) }
-        }
     }
 
     // MARK: Model and thinking
@@ -934,10 +1001,10 @@ struct ComposerView: View {
                 attachments.removeAll { $0.id == a.id }
                 attachNote = nil
             }
-            // Taken out here, it's unticked in the grid too.
-            if let pid = gridPicked.first(where: { $0.value.attachment == a.id })?.key {
-                gridPicked[pid] = nil
-                gridOrder.removeAll { $0 == pid }
+            // Taken out here, it's unticked in the strip and the grid too.
+            if let pid = photoPicks.first(where: { $0.value.attachment == a.id })?.key {
+                photoPicks[pid] = nil
+                photoOrder.removeAll { $0 == pid }
             }
             Haptics.tap()
         } label: {
@@ -1037,6 +1104,13 @@ struct ComposerView: View {
     }
 
     private func send() {
+        // Photos ticked in the strip go in as it goes, which takes a moment: Return pressed on a
+        // keyboard with the strip up puts them in, rather than sending without them.
+        if photoRow {
+            let ticked = !rowPicked.isEmpty
+            closeRow()
+            if ticked { return }
+        }
         guard canSend else { return }
         guard app.connectivity.online else {
             app.toasts.show("You're offline. Your draft is saved.", symbol: "wifi.slash")
@@ -1048,6 +1122,8 @@ struct ComposerView: View {
         session.quote = nil
         text = ""
         attachments = []
+        photoOrder = []
+        photoPicks = [:]
         attachNote = nil
         if photoGrid { closeGrid() }
     }
@@ -1140,11 +1216,11 @@ private struct PillSurface: ViewModifier {
     }
 }
 
-/// A photo ticked in the grid, on its way into the message: wanted until it's unticked, and the
-/// attachment it became once loaded. Its load holds it too, so the load knows as it lands whether
-/// the photo is still wanted, even with the grid put away (or opened again) meanwhile: a quick
-/// untick and tick again neither doubles a photo nor drops one.
-private final class GridPick {
+/// A photo from the library ticked in the strip or the grid, on its way into the message or in
+/// it: wanted until it's unticked, and the attachment it became once loaded. Its load holds it
+/// too, so the load knows as it lands whether the photo is still wanted: a quick untick and tick
+/// again neither doubles a photo nor drops one.
+private final class PhotoPick {
     var wanted = true
     var attachment: String? = nil
 }

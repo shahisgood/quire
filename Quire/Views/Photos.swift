@@ -141,6 +141,9 @@ struct PhotoSquare: View {
     let asset: PHAsset
     let side: CGFloat
     @State private var image: UIImage? = nil
+    /// The photo the image was made from. A square in the grid is given another photo when the
+    /// library changes under it, and mustn't show the last one's picture under the new one's tick.
+    @State private var madeFrom: String? = nil
     @Environment(\.displayScale) private var scale
 
     var body: some View {
@@ -158,7 +161,13 @@ struct PhotoSquare: View {
             .clipped()
             .animation(.easeOut(duration: 0.18), value: image != nil)
             .task(id: asset.localIdentifier) {
-                image = await PhotoLibrary.thumbnail(asset, side: side * scale)
+                let id = asset.localIdentifier
+                if madeFrom != id { image = nil }
+                let made = await PhotoLibrary.thumbnail(asset, side: side * scale)
+                // Given another photo meanwhile, this one's picture is no longer wanted.
+                guard !Task.isCancelled else { return }
+                image = made
+                madeFrom = id
             }
     }
 }
@@ -207,18 +216,26 @@ struct PhotoAccessPrompt: View {
                 .displayFont { .system(.callout, weight: .semibold, design: $0) }
                 .foregroundStyle(Color.qInk)
                 .multilineTextAlignment(.center)
-            HStack(spacing: Space.s) {
-                if undecided {
-                    pill("Allow", prominent: true) { Task { await PhotoLibrary.shared.ask() } }
-                    pill("Pick from Photos", prominent: false, action: pickFromPhotos)
-                } else {
-                    pill("Pick from Photos", prominent: false, action: pickFromPhotos)
-                    pill("Settings", prominent: false) { PhotoLibrary.openSettings() }
-                }
+            // Side by side, or one above the other at the largest text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.s) { pills }
+                VStack(spacing: Space.s) { pills }
             }
             .padding(.top, Space.xxs)
         }
         .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.l)
+    }
+
+    @ViewBuilder
+    private var pills: some View {
+        if undecided {
+            pill("Allow", prominent: true) { Task { await PhotoLibrary.shared.ask() } }
+            pill("Pick from Photos", prominent: false, action: pickFromPhotos)
+        } else {
+            pill("Pick from Photos", prominent: false, action: pickFromPhotos)
+            pill("Settings", prominent: false) { PhotoLibrary.openSettings() }
+        }
     }
 
     /// A pill filled rather than glass, since it sits on glass already.
@@ -231,7 +248,8 @@ struct PhotoAccessPrompt: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(prominent ? Color.qOnAccent : Color.qInk)
                 .padding(.horizontal, Space.l)
-                .frame(height: 34)
+                .padding(.vertical, Space.xs)
+                .frame(minHeight: 34)
                 .background(prominent ? Color.qAccent : Color.qInk.opacity(0.09), in: .capsule)
                 .contentShape(.capsule)
         }
@@ -315,7 +333,7 @@ struct PhotoStrip: View {
             if !library.readable {
                 PhotoAccessPrompt(undecided: library.access == .undecided, pickFromPhotos: pickFromPhotos)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 132)
+                    .frame(minHeight: 132)
             } else if library.count == 0 && library.access == .full {
                 Text("No photos yet")
                     .font(.subheadline)
@@ -333,17 +351,17 @@ struct PhotoStrip: View {
     }
 
     private var row: some View {
-        let count = min(library.count, Self.limit)
         let limited = library.access == .limited
+        // Each tile is its photo's, so a photo arriving while the strip is up moves the others
+        // along, and where each one is on screen moves with it (see `StripFrames`).
+        let assets = (0..<min(library.count, Self.limit)).compactMap { library.asset(at: $0) }
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 4) {
                 if limited {
                     ChooseMoreTile(side: Self.side, shape: shape(first: true, last: false))
                 }
-                ForEach(0..<count, id: \.self) { i in
-                    if let asset = library.asset(at: i) {
-                        tile(asset, index: i, shape: shape(first: i == 0 && !limited, last: false))
-                    }
+                ForEach(Array(assets.enumerated()), id: \.element.localIdentifier) { i, asset in
+                    tile(asset, index: i, shape: shape(first: i == 0 && !limited, last: false))
                 }
                 allTile
             }
@@ -386,7 +404,7 @@ struct PhotoStrip: View {
         .accessibilityLabel(PhotoLibrary.label(for: asset))
         .accessibilityValue(n.map { "Picked, \($0)" } ?? "")
         .accessibilityAddTraits(n != nil ? .isSelected : [])
-        .accessibilityHint("Goes in the message as the strip goes")
+        .accessibilityHint("Goes in or comes out of the message as the strip goes")
     }
 
     /// The last tile: every photo, in the grid.
@@ -438,6 +456,10 @@ struct PhotoGridPanel: View {
     private let library = PhotoLibrary.shared
     /// How far the handle has been pulled, up being negative.
     @State private var pulled: CGFloat = 0
+    /// A finger is on the handle; and, once it's off, whether it lifted rather than the system
+    /// taking the touch away, which leaves the handle to settle by itself.
+    @GestureState private var dragging = false
+    @State private var letGo = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let radius: CGFloat = 34
@@ -478,6 +500,11 @@ struct PhotoGridPanel: View {
         .padding(.horizontal, 6)
         // Down to the screen's edge, as the keyboard it stands in for is.
         .padding(.bottom, -bottomInset)
+        .onChange(of: dragging) { _, now in
+            guard !now else { return }
+            if !letGo, pulled != 0 { withAnimation(resize) { pulled = 0 } }
+            letGo = false
+        }
     }
 
     private var grid: some View {
@@ -593,15 +620,18 @@ struct PhotoGridPanel: View {
     }
 
     /// The handle follows the finger. Let go, it settles at the nearer of its two heights, by where
-    /// the flick was heading; pulled well down from the shorter, the grid goes.
+    /// the flick was heading; pulled well down from the shorter, or dragged down past it from the
+    /// taller, the grid goes. A flick down from the taller only brings it back to the shorter.
     private var handle: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .updating($dragging) { _, now, _ in now = true }
             .onChanged { v in pulled = v.translation.height }
             .onEnded { v in
+                letGo = true
                 let base = tall ? tallHeight : restHeight
                 let now = base - v.translation.height
                 let heading = base - v.predictedEndTranslation.height
-                if now < restHeight - 60 || heading < restHeight - 180 {
+                if now < restHeight - 60 || (!tall && heading < restHeight - 180) {
                     Haptics.selection()
                     close()
                     return

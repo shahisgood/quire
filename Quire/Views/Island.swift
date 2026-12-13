@@ -157,6 +157,7 @@ struct Island: View, Animatable {
             let top = geo.size.height - M.bottom(homeInset: homeInset) - M.height
             ZStack(alignment: .topLeading) {
                 edge(width: w, height: geo.size.height, top: top)
+                footGuard(width: w, height: geo.size.height, top: top)
                 newChat(width: w, top: top)
                 if touch.recents != nil {
                     Color.qBase.opacity(0.45)
@@ -209,6 +210,19 @@ struct Island: View, Animatable {
         .animation(.easeOut(duration: 0.2), value: steppedDown)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// Beside the open island the foot of the page is all but hidden, and a tap there takes nothing
+    /// under it, as a bar's background doesn't: the rows it would open can't be seen. Tucked away,
+    /// the page shows between the circles and takes its own taps again.
+    private func footGuard(width w: CGFloat, height h: CGFloat, top: CGFloat) -> some View {
+        Color.clear
+            .frame(width: w, height: max(0, h - top))
+            .contentShape(.rect)
+            .onTapGesture {}
+            .offset(y: top)
+            .allowsHitTesting(!inChat && !tucked && !steppedDown)
+            .accessibilityHidden(true)
     }
 
     /// The glass behind the place you're on: a pill in the open island, under the finger as it

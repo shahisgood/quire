@@ -9,9 +9,11 @@ import SwiftUI
 /// Where the ghost is: in its button in the corner, in the middle of the empty chat, or between.
 @Observable
 final class IncognitoFlight {
-    /// The ghost's place in the corner button and in the middle of the empty chat, on screen:
-    /// watched, so a ghost in the air keeps to where they are if either moves under it.
+    /// The ghost's place in the corner button, on screen: watched, so a ghost in the air keeps to
+    /// it if it moves.
     var corner: CGRect? = nil
+    /// Where the ghost last stood in the middle of the empty chat, on screen. Kept once that ghost
+    /// has gone, since one flying home from there still needs to know where it set off from.
     private(set) var middle: CGRect? = nil
     /// Between the two: neither end shows its own ghost.
     private(set) var flying = false
@@ -21,15 +23,31 @@ final class IncognitoFlight {
     private(set) var t: CGFloat = 0
     /// Counted, for the ghost in the middle to settle with a little bounce as it lands.
     private(set) var landings = 0
+    /// The ghost standing in the middle now, by a name of its own: one still fading out as another
+    /// arrives mustn't take the newcomer's place away as it goes.
+    @ObservationIgnored private var standing: UUID? = nil
     @ObservationIgnored private var turn = 0
 
     /// The ghost has left, or is leaving, its button.
     var away: Bool { flying || waiting }
 
-    /// The middle ghost has been laid out, has moved, or has gone.
-    func laidOut(_ frame: CGRect?) {
+    /// A ghost in the middle has been laid out, or has moved.
+    func laidOut(_ frame: CGRect, by ghost: UUID) {
+        standing = ghost
         middle = frame
-        if waiting, frame != nil { launch(to: 1) }
+        if waiting {
+            launch(to: 1)
+        } else if !flying, t != 1 {
+            // It's there already, as far as the flight knows, so a flight home starts from it.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { t = 1 }
+        }
+    }
+
+    /// A ghost in the middle has gone. Where it stood is kept, for one flying home from there.
+    func gone(_ ghost: UUID) {
+        if standing == ghost { standing = nil }
     }
 
     /// Incognito on: the ghost sets off for the middle as soon as the middle has room for it.
@@ -44,28 +62,37 @@ final class IncognitoFlight {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, self.turn == mine, self.waiting else { return }
-            var still = Transaction()
-            still.disablesAnimations = true
-            withTransaction(still) {
-                self.waiting = false
-                self.flying = false
-            }
+            self.putAway()
         }
     }
 
-    /// Incognito off: the ghost leaves the middle for its button.
+    /// Incognito off: the ghost leaves the middle, or wherever it is in the air, for its button.
     func goOut() {
-        waiting = false
-        guard corner != nil, middle != nil else { return }
-        launch(to: 0)
+        if corner != nil, middle != nil, standing != nil || flying {
+            launch(to: 0)
+        } else {
+            // Nothing in the middle to fly home from (a small screen with the keyboard up): the
+            // button's own ghost simply comes back.
+            putAway()
+        }
     }
 
-    /// Another chat: whatever was in the air is put away.
+    /// Another chat: whatever was in the air is put away. The ghosts in the middle say for
+    /// themselves when they come and go.
     func reset() {
+        putAway()
+    }
+
+    /// Nothing in the air, and the ghost at home as far as the flight knows.
+    private func putAway() {
         turn += 1
-        flying = false
-        waiting = false
-        middle = nil
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            waiting = false
+            flying = false
+            t = 0
+        }
     }
 
     private func launch(to target: CGFloat) {
@@ -88,15 +115,27 @@ final class IncognitoFlight {
                 self.t = target
             } completion: { [weak self] in
                 guard let self, self.turn == mine else { return }
-                var still = Transaction()
-                still.disablesAnimations = true
-                withTransaction(still) {
-                    self.flying = false
-                    if target == 1 { self.landings += 1 }
-                }
-                Haptics.soft()
+                self.land(at: target)
             }
         }
+    }
+
+    /// Down at either end. In the middle the ghost there takes over unseen, being the same ghost
+    /// in the same place; at home the button's own ghost pops up out of the small one as it fades.
+    private func land(at target: CGFloat) {
+        if target == 1 {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                flying = false
+                landings += 1
+            }
+        } else {
+            // The button's ghost pops on its own spring (see `IncognitoToggle`); this one only
+            // fades, since a bouncing fade would flicker back.
+            withAnimation(.easeOut(duration: 0.2)) { flying = false }
+        }
+        Haptics.soft()
     }
 }
 
@@ -106,9 +145,15 @@ struct IncognitoFlightLayer: View {
 
     var body: some View {
         GeometryReader { geo in
-            if flight.flying, let from = flight.corner, let to = flight.middle {
+            // Always there once the button has been laid out, and seen only in the air: so a
+            // flight sets off from where the ghost was last drawn, even when it's shown and sent
+            // on its way in the same moment.
+            if let from = flight.corner {
                 let o = geo.frame(in: .global).origin
-                FlyingGhost(t: flight.t, from: from.offsetBy(dx: -o.x, dy: -o.y), to: to.offsetBy(dx: -o.x, dy: -o.y))
+                FlyingGhost(t: flight.t,
+                            from: from.offsetBy(dx: -o.x, dy: -o.y),
+                            to: (flight.middle ?? from).offsetBy(dx: -o.x, dy: -o.y))
+                    .opacity(flight.flying ? 1 : 0)
             }
         }
         .ignoresSafeArea()
@@ -138,7 +183,10 @@ private struct FlyingGhost: View, Animatable {
                          y: u * u * a.y + 2 * u * t * c.y + t * t * b.y)
         // The spring carries it a touch past either end; the puff and the sway keep to the way.
         let s = min(max(t, 0), 1)
-        let size = max(8, from.width + (to.width - from.width) * t)
+        // At the corner it's half the button's ghost, the size that ghost shrinks to as this one
+        // leaves and pops up from as this one lands.
+        let near = from.width * 0.5
+        let size = max(8, near + (to.width - near) * t)
         MarkView(.ghost, size: size, filled: true)
             .foregroundStyle(Color.qInk)
             .scaleEffect(1 + 0.16 * sin(.pi * s))

@@ -37,14 +37,19 @@ final class PlaceScroll {
     private static let returnAfter: CGFloat = 14
 
     /// Where the scroll view is: `y` from its top, `end` the furthest it goes, and whether a finger
-    /// or the fling after one is moving it, rather than its content changing.
-    func moved(to y: CGFloat, end: CGFloat, byUser: Bool) {
+    /// or the fling after one is moving it, rather than its content changing. `heads`: the page is
+    /// a place's own, under its header. A page pushed over a place has the system's bar instead,
+    /// and leaves the header of the place beneath it as it was, so going there and back moves
+    /// nothing in it.
+    func moved(to y: CGFloat, end: CGFloat, byUser: Bool, heads: Bool) {
         let delta = y - lastY
         lastY = y
-        let tuck = y > PlaceTitle.tuckAt
-        if tuck != tucked { tucked = tuck }
-        let under = y > 1
-        if under != underHeader { underHeader = under }
+        if heads {
+            let tuck = y > PlaceTitle.tuckAt
+            if tuck != tucked { tucked = tuck }
+            let under = y > 1
+            if under != underHeader { underHeader = under }
+        }
         if pinned {
             travel = 0
             return
@@ -66,10 +71,31 @@ final class PlaceScroll {
         }
     }
 
+    /// A scroll view coming in front takes over the reports, from where it stands: the header
+    /// shows at once how far down it is, with nothing to animate from the page before, and the
+    /// distance toward tucking the island away counts from here.
+    func claim(_ s: UIScrollView, heads: Bool) {
+        view = s
+        let y = s.contentOffset.y + s.adjustedContentInset.top
+        lastY = y
+        travel = 0
+        if heads { settleHeader(tucked: y > PlaceTitle.tuckAt, under: y > 1) }
+    }
+
     /// The island whole again, from a tap on it or from going somewhere else.
     func expand() {
         travel = 0
+        // A list still gliding from a fling stops, as a tap on the list itself would stop it:
+        // otherwise it would tuck the island away again a moment later.
+        if let v = view, v.isDecelerating { v.setContentOffset(v.contentOffset, animated: false) }
         if collapsed { collapsed = false }
+    }
+
+    /// Another place, which starts at its top: its header starts there too, rather than from the
+    /// last place's scrolling, and the island stands whole.
+    func arrived() {
+        settleHeader(tucked: false, under: false)
+        expand()
     }
 
     /// A place with nothing to scroll: its title in full, nothing under the header, the island
@@ -78,9 +104,20 @@ final class PlaceScroll {
         view = nil
         lastY = 0
         travel = 0
-        if tucked { tucked = false }
-        if underHeader { underHeader = false }
+        settleHeader(tucked: false, under: false)
         if collapsed { collapsed = false }
+    }
+
+    /// The header as a page comes in front: set at once, since it's the page's own state rather
+    /// than a scroll to follow.
+    private func settleHeader(tucked t: Bool, under u: Bool) {
+        guard t != tucked || u != underHeader else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            if t != tucked { tucked = t }
+            if u != underHeader { underHeader = u }
+        }
     }
 
     /// Back to the top of the place in front, as a tap on the place you're on asks.
@@ -148,6 +185,10 @@ struct PlaceHeader<Leading: View, Trailing: View>: View {
         }
         .padding(.horizontal, Space.l)
         .frame(height: Self.height)
+        // The strip takes its own touches, as a bar does: a row passing under it, hidden by the
+        // fade, can't be opened through it.
+        .contentShape(.rect)
+        .onTapGesture {}
         // The page fades out under the header, up to the very top of the screen, once anything
         // runs beneath it: at the top of a page it stands on the page's own background.
         .background {
@@ -193,7 +234,7 @@ struct MagnifierCircle: View {
     @Environment(SearchPull.self) private var pull
 
     var body: some View {
-        HeaderCircle(label: "Search", hint: "Or pull the page down past its top") {
+        HeaderCircle(label: "Search", hint: "Finds projects, chats and what was said in them") {
             Haptics.selection()
             app.openSearch()
         } content: {

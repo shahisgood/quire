@@ -140,12 +140,13 @@ struct RootView: View {
             chrome.photoGrid = false
             // The chat coming in says for itself whether its box is raised, as it appears.
             chrome.boxFocused = false
-            // Back from a chat, the island opens out whole, whatever the list under it last did.
-            if new == nil { places.expand() }
+            // Back from a chat, the island stays as the list under it left it: opening out then
+            // would take over the island's own move back with the chat (see `IslandLayer`).
             if landed { stage.follow(from: old, to: new) }
         }
-        // Somewhere else, the island stands whole again: another place, or a page on or off it.
-        .onChange(of: app.place) { places.expand() }
+        // Another place starts at its top, with its header and the island whole; a page on or off
+        // a place brings the island back whole.
+        .onChange(of: app.place) { places.arrived() }
         .onChange(of: app.path.count) { places.expand() }
         // Nor at DuckDuckGo's icon service or in the icon cache: the sites it cites aren't looked up.
         .onChange(of: app.incognitoInFront, initial: true) { _, incognito in Favicons.shared.quiet = incognito }
@@ -377,7 +378,9 @@ private struct PlacesLayer: View {
 }
 
 /// The island, given how far the chat has come and how far the place under it has tucked the
-/// island away. Its own view, so the tucking redraws this and not the root.
+/// island away. Its own view, so the tucking redraws this and not the root. The tucking's spring
+/// takes over everything the island does in the moment it's asked for, the two being one value to
+/// the island, so it's never asked for in the same moment as a chat's move.
 private struct IslandLayer: View {
     @Environment(ChatStage.self) private var stage
     @Environment(PlaceScroll.self) private var places

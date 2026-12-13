@@ -436,15 +436,16 @@ private struct IncognitoToggle: View {
             ZStack {
                 MarkView(.ghost, size: 23)
                     .foregroundStyle(Color.qInk)
-                    // Back from the middle, it drops into its button with a little pop.
-                    .scaleEffect(on || away ? 0.5 : 1)
+                    // Back from the middle, it drops into its button with a little pop. With
+                    // Reduce Motion, it and the X only cross-fade.
+                    .scaleEffect(on || away ? (reduceMotion ? 1 : 0.5) : 1)
                     .opacity(on || away ? 0 : 1)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.corner = $0 }
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.qInk)
                     .rotationEffect(.degrees(on || reduceMotion ? 0 : -120))
-                    .scaleEffect(on ? 1 : 0.3)
+                    .scaleEffect(on || reduceMotion ? 1 : 0.3)
                     .opacity(on ? 1 : 0)
             }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.44, bounce: 0.45), value: on)
@@ -467,7 +468,7 @@ private struct EmptyChatView: View {
     let session: ChatSession
     let openSettings: () -> Void
     @Environment(AppModel.self) private var app
-    @Environment(IncognitoFlight.self) private var flight: IncognitoFlight?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
     /// What the mark says for a moment after it's been written out again.
     @State private var egg: String? = nil
@@ -499,21 +500,10 @@ private struct EmptyChatView: View {
     private func content(compact: Bool) -> some View {
         VStack(spacing: 0) {
             if !compact, session.chat.isIncognito {
-                // Off the record, the ghost stands where the mark would, flown in from the corner
-                // (see `IncognitoFlight`): hidden while it's in the air, and settling with a little
-                // bounce as it lands.
-                MarkView(.ghost, size: 48, filled: true)
-                    .foregroundStyle(Color.qInk)
-                    .opacity(flight?.away == true ? 0 : 1)
-                    .phaseAnimator([0, 1, 2], trigger: flight?.landings ?? 0) { ghost, phase in
-                        ghost.scaleEffect(x: phase == 1 ? 1.12 : 1, y: phase == 1 ? 0.88 : 1, anchor: .bottom)
-                    } animation: { phase in
-                        phase == 1 ? Animation.spring(duration: 0.14, bounce: 0) : Animation.spring(duration: 0.42, bounce: 0.55)
-                    }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.laidOut($0) }
-                    .onDisappear { flight?.laidOut(nil) }
+                // Off the record, the ghost stands where the mark would.
+                MiddleGhost()
                     .padding(.bottom, Space.l)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityHidden(true)
             } else if !compact {
                 QuireMark(width: 40, breathing: true, playful: true, onWritten: showEgg)
@@ -636,6 +626,28 @@ private struct EmptyChatView: View {
         }
         .buttonStyle(.pressable)
         .accessibilityHint("Opens chat settings")
+    }
+}
+
+/// The ghost in the middle of an empty incognito chat, flown in from the corner (see
+/// `IncognitoFlight`): hidden while one is in the air, and settling with a little bounce as it
+/// lands. It tells the flight where it stands under a name of its own, so one still fading out as
+/// another arrives can't take the newcomer's place away as it goes.
+private struct MiddleGhost: View {
+    @Environment(IncognitoFlight.self) private var flight: IncognitoFlight?
+    @State private var name = UUID()
+
+    var body: some View {
+        MarkView(.ghost, size: 48, filled: true)
+            .foregroundStyle(Color.qInk)
+            .opacity(flight?.away == true ? 0 : 1)
+            .phaseAnimator([0, 1, 2], trigger: flight?.landings ?? 0) { ghost, phase in
+                ghost.scaleEffect(x: phase == 1 ? 1.12 : 1, y: phase == 1 ? 0.88 : 1, anchor: .bottom)
+            } animation: { phase in
+                phase == 1 ? Animation.spring(duration: 0.14, bounce: 0) : Animation.spring(duration: 0.42, bounce: 0.55)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.laidOut($0, by: name) }
+            .onDisappear { flight?.gone(name) }
     }
 }
 

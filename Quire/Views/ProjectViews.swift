@@ -382,7 +382,7 @@ struct ProjectEditor: View {
                 }
             }
             Spacer(minLength: Space.xxl)
-            TextField("Name it", text: $draft.name)
+            TextField("Project name", text: $draft.name, prompt: Text("Name it"))
                 .displayFont { .system(.title2, weight: .bold, design: $0) }
                 .foregroundStyle(Color.qInk)
                 .focused($nameFocused)
@@ -500,7 +500,7 @@ struct ProjectEditor: View {
     /// Typed straight in, with the whole screen a tap away for something long.
     private var instructionsField: some View {
         VStack(alignment: .trailing, spacing: Space.s) {
-            TextField(ProjectInstructions.placeholder, text: $instructions, axis: .vertical)
+            TextField("Instructions", text: $instructions, prompt: Text(ProjectInstructions.placeholder), axis: .vertical)
                 .font(.body)
                 .foregroundStyle(Color.qInk)
                 .lineLimit(3...10)
