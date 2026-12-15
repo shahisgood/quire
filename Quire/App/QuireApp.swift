@@ -195,6 +195,7 @@ struct RootView: View {
             takeQuickAction()
             stage.place(app.chatInFront)
         }
+        stage.front = { [app] in app.chatInFront }
         savedScreen = app.screen
         try? await Task.sleep(for: .milliseconds(30))
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.22)) { landed = true }
@@ -220,6 +221,7 @@ struct RootView: View {
 /// SwiftUI's `Animatable` view machinery. A tap steps it with a critically damped spring on a
 /// display link; a swipe back moves it under the finger and, let go, carries on at the finger's
 /// speed. Asked to go the other way mid-move, it turns round from its current position and speed.
+/// Whatever happens on the way, a move ends agreeing with the chat in front (see `reconcile`).
 @Observable
 final class ChatStage {
     private(set) var shown: String? = nil
@@ -230,15 +232,21 @@ final class ChatStage {
     private(set) var boxRides = false
     /// How wide the screen is, for a swipe to measure its way across.
     @ObservationIgnored var width: CGFloat = 400
+    /// The chat the app has in front, for the stage to check itself against once a move ends.
+    @ObservationIgnored var front: (() -> String?)? = nil
     /// The finger's speed as a swipe back let go, in screens a second, for the move that follows.
     @ObservationIgnored private var releaseSpeed: CGFloat? = nil
     @ObservationIgnored private var dragging = false
+    /// The chat in front changed while a finger was moving it (another finger tapped the circle,
+    /// say): that finger moves nothing more, and its letting go decides nothing.
+    @ObservationIgnored private var dragDropped = false
     @ObservationIgnored private var dragBase: CGFloat = 1
+    @ObservationIgnored private var reconciling = false
     /// Live spring state in progress units (0...1) and progress units per second.
     @ObservationIgnored private var simValue: Double = 0
     @ObservationIgnored private var velocity: Double = 0
     @ObservationIgnored private var target: Double = 0
-    @ObservationIgnored private var spring = Spring(duration: 0.46, bounce: 0)
+    @ObservationIgnored private var spring = Spring(duration: ChatStage.tapDuration, bounce: 0)
     /// With Reduce Motion, a short fade, eased at both ends, takes the spring's place.
     @ObservationIgnored private var usingFade = false
     @ObservationIgnored private var fadeFrom: Double = 0
@@ -246,6 +254,10 @@ final class ChatStage {
     @ObservationIgnored private var lastTimestamp: CFTimeInterval = 0
     @ObservationIgnored private var displayLink: CADisplayLink? = nil
 
+    /// A tap's move, and the shorter one that carries on from a finger's speed. Brisk enough that a
+    /// chat arrives about as fast as a pushed page does, still with no bounce at the end.
+    private static let tapDuration: Double = 0.38
+    private static let releaseDuration: Double = 0.34
     private static let fadeDuration: TimeInterval = 0.22
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
@@ -253,6 +265,7 @@ final class ChatStage {
     func place(_ chat: String?) {
         stopMotion()
         dragging = false
+        dragDropped = false
         releaseSpeed = nil
         let end: CGFloat = chat == nil ? 0 : 1
         shown = chat
@@ -263,8 +276,13 @@ final class ChatStage {
         boxRides = false
     }
 
-    /// What's in front has changed: the chat slides in, gives way to another, or leaves.
+    /// What's in front has changed: the chat slides in, gives way to another, or leaves. A finger
+    /// still on the chat no longer moves it: what's in front decides now.
     func follow(from old: String?, to new: String?) {
+        if dragging {
+            dragging = false
+            dragDropped = true
+        }
         guard let new else {
             settle(to: 0)
             return
@@ -289,6 +307,7 @@ final class ChatStage {
     private func slideIn(_ id: String) {
         stopMotion()
         dragging = false
+        dragDropped = false
         releaseSpeed = nil
         var still = Transaction()
         still.disablesAnimations = true
@@ -316,9 +335,9 @@ final class ChatStage {
         target = goal
         if let speed {
             velocity = Double(speed)
-            spring = Spring(duration: 0.42, bounce: 0)
+            spring = Spring(duration: Self.releaseDuration, bounce: 0)
         } else {
-            spring = Spring(duration: 0.46, bounce: 0)
+            spring = Spring(duration: Self.tapDuration, bounce: 0)
         }
         usingFade = reduceMotion
         fadeFrom = simValue
@@ -363,6 +382,31 @@ final class ChatStage {
             if boxRides { boxRides = false }
             if end <= 0, shown != nil { shown = nil }
         }
+        reconcileSoon()
+    }
+
+    /// Checks the stage against what's in front once a move has ended, on the next turn of the run
+    /// loop, after any change of chat that's on its way has been followed.
+    private func reconcileSoon() {
+        guard front != nil, !reconciling else { return }
+        reconciling = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            reconciling = false
+            reconcile()
+        }
+    }
+
+    /// At rest, the stage has to agree with what's in front: a chat all the way in with one in
+    /// front, nothing with nothing. Two touches crossing mid-move (a finger on the chat, another on
+    /// the circle) could otherwise leave a chat covering the screen with nothing in front to take
+    /// its touches, the island folded and ignoring them too, and the whole screen still. If they
+    /// disagree, the stage moves to what's in front.
+    private func reconcile() {
+        guard let front, !dragging, displayLink == nil else { return }
+        let wanted = front()
+        let agrees = wanted == nil ? shown == nil : (shown == wanted && progress >= 1)
+        if !agrees { follow(from: shown, to: wanted) }
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
@@ -401,7 +445,9 @@ final class ChatStage {
         // once rather than bouncing back off the screen's edge.
         let passedEnd = (target <= 0 && simValue <= 0.0005 && velocity <= 0)
             || (target >= 1 && simValue >= 0.9995 && velocity >= 0)
-        let settled = abs(target - simValue) < 0.0008 && abs(velocity) < 0.008
+        // Within a point of the end and all but still, it's there: the spring's long last creep
+        // would keep the island and the box waiting for nothing anyone can see.
+        let settled = abs(target - simValue) < 0.002 && abs(velocity) < 0.02
         if passedEnd || settled || motionElapsed > 1.5 {
             finishMotion()
             return
@@ -411,9 +457,17 @@ final class ChatStage {
 
     // MARK: Swipe back
 
+    /// A finger has just set off on the chat: whatever an earlier one left behind is forgotten, so
+    /// a swipe that never heard its own end can't hold this one up.
+    func grab() {
+        dragging = false
+        dragDropped = false
+    }
+
     /// A finger moving the chat back toward the place under it, by `x` points so far. `boxRaised`
     /// says whether the message box stood over the keyboard or the photo grid as it began.
     func drag(_ x: CGFloat, boxRaised: Bool) {
+        guard !dragDropped else { return }
         if !dragging {
             dragging = true
             stopMotion()
@@ -436,6 +490,10 @@ final class ChatStage {
     /// The finger has let go: back to the place if it went far or fast enough, otherwise the chat
     /// settles in front again.
     func release(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
+        if dragDropped {
+            dragDropped = false
+            return
+        }
         guard dragging else { return }
         dragging = false
         let goes = v > 500 || (x > width * 0.33 && v > -200)
@@ -445,8 +503,12 @@ final class ChatStage {
             Haptics.tap()
             settle(to: 0)
             app.closeChat()
-        } else {
+        } else if app.chatInFront == shown {
             settle(to: 1)
+        } else {
+            // Let go some other way while the finger held it: it carries on out, and the stage
+            // then follows whatever is in front.
+            settle(to: 0)
         }
     }
 }

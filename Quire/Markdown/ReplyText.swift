@@ -204,6 +204,11 @@ private struct ReplyTextView: UIViewRepresentable {
         var openURL: OpenURLAction? = nil
         weak var quoteInReply: ChatSession? = nil
 
+        /// Noted for the thread, which carries a selection on as it scrolls under a finger.
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            (textView as? ReplyUITextView)?.selectionChanged()
+        }
+
         /// Links open the way every other link in Quire does (in Safari inside the app).
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             if case .link(let url) = textItem.content, let openURL {
@@ -272,6 +277,81 @@ final class ReplyUITextView: UITextView {
         guard r.length > 0, NSMaxRange(r) <= attributedText.length else { return }
         UIPasteboard.general.string = ReplyDocument.plain(attributedText, range: r)
     }
+
+    // MARK: The selection as it moves
+
+    /// When the selection last changed, and which of its ends moved, for the thread to carry the
+    /// selection on as it scrolls under a finger that holds a handle near its edge.
+    private(set) var selectionChangedAt: CFTimeInterval = 0
+    private(set) var movingStart = false
+    private var lastSelection = NSRange(location: 0, length: 0)
+
+    func selectionChanged() {
+        let now = selectedRange
+        if now.length > 0, lastSelection.length > 0 {
+            if now.location != lastSelection.location, NSMaxRange(now) == NSMaxRange(lastSelection) {
+                movingStart = true
+            } else if now.location == lastSelection.location, NSMaxRange(now) != NSMaxRange(lastSelection) {
+                movingStart = false
+            }
+        } else if now.length > 0 {
+            movingStart = false
+        }
+        lastSelection = now
+        selectionChangedAt = CACurrentMediaTime()
+    }
+
+    // MARK: The selection as drawn
+
+    /// The highlight, and the handles drawn from it, kept to the lines' own height. TextKit counts
+    /// the gap after a paragraph into its last line, and the room above a heading into its first,
+    /// so a selection ending at a paragraph's end ran its highlight and its handle's stem down
+    /// into the empty space below.
+    override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        super.selectionRects(for: range).map { r in
+            let tight = linesOnly(r.rect)
+            return tight == r.rect ? r : TrimmedSelectionRect(r, rect: tight)
+        }
+    }
+
+    override func caretRect(for position: UITextPosition) -> CGRect {
+        linesOnly(super.caretRect(for: position))
+    }
+
+    /// `r` cut down to the used part of the lines at its top and bottom: never into the space a
+    /// paragraph leaves after its last line, or above its first.
+    private func linesOnly(_ r: CGRect) -> CGRect {
+        guard !r.isNull, !r.isInfinite, r.height > 2, layoutManager.numberOfGlyphs > 0 else { return r }
+        let inset = textContainerInset
+        let x = r.midX - inset.left
+        let topGlyph = layoutManager.glyphIndex(for: CGPoint(x: x, y: r.minY - inset.top + 0.5), in: textContainer)
+        let bottomGlyph = layoutManager.glyphIndex(for: CGPoint(x: x, y: r.maxY - inset.top - 0.5), in: textContainer)
+        let topUsed = layoutManager.lineFragmentUsedRect(forGlyphAt: topGlyph, effectiveRange: nil)
+        let bottomUsed = layoutManager.lineFragmentUsedRect(forGlyphAt: bottomGlyph, effectiveRange: nil)
+        let top = max(r.minY, topUsed.minY + inset.top)
+        let bottom = min(r.maxY, bottomUsed.maxY + inset.top)
+        guard bottom - top > 2 else { return r }
+        return CGRect(x: r.minX, y: top, width: r.width, height: bottom - top)
+    }
+}
+
+/// A selection rect with its height cut to the lines (see `ReplyUITextView.linesOnly`), and
+/// otherwise just as UIKit gave it.
+private final class TrimmedSelectionRect: UITextSelectionRect {
+    private let base: UITextSelectionRect
+    private let trimmed: CGRect
+
+    init(_ base: UITextSelectionRect, rect: CGRect) {
+        self.base = base
+        self.trimmed = rect
+        super.init()
+    }
+
+    override var rect: CGRect { trimmed }
+    override var writingDirection: NSWritingDirection { base.writingDirection }
+    override var containsStart: Bool { base.containsStart }
+    override var containsEnd: Bool { base.containsEnd }
+    override var isVertical: Bool { base.isVertical }
 }
 
 // MARK: - Drawn into the text

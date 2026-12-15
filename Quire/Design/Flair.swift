@@ -121,21 +121,42 @@ struct ToggleChip: View {
     }
 }
 
-/// How full the context window is, as a small ring.
+/// How full the context window is, as a ring: a soft track, a stroke for what's used, and, given a
+/// size for it, the share in figures inside. Anything at all in the window shows as a sliver, so a
+/// chat that has begun never reads as empty, and nothing shows as nothing.
 struct ContextRing: View {
     var fraction: Double
     var warn = false
     var lineWidth: CGFloat = 2.5
+    /// The point size of the figure inside the ring; without one, the ring stands alone.
+    var figureSize: CGFloat? = nil
+    /// Puts a per cent sign after the figure, where the ring is big enough to hold it.
+    var percentSign = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let used = min(1, max(0, fraction))
+        let tint = warn ? Color.qWarn : Color.qAccent
+        let percent = Int((used * 100).rounded())
         ZStack {
-            Circle().stroke(Color.qRule, lineWidth: lineWidth)
+            Circle().stroke(Color.qInk.opacity(0.12), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: max(0.03, min(1, fraction)))
-                .stroke(warn ? Color.qWarn : Color.qAccent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .trim(from: 0, to: used > 0 ? max(0.025, used) : 0)
+                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+            if let figureSize, used > 0 {
+                Text(percent < 1 ? (percentSign ? "<1%" : "<1") : (percentSign ? "\(percent)%" : "\(percent)"))
+                    .font(.system(size: figureSize, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(warn ? Color.qWarn : Color.qInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText(value: Double(percent)))
+                    .padding(lineWidth + 1.5)
+            }
         }
-        .animation(Motion.quick, value: fraction)
+        // A spring, so a long reply's worth of context arrives as one sweep rather than a jump.
+        .animation(reduceMotion ? Motion.quick : .spring(duration: 0.5, bounce: 0.12), value: used)
+        .animation(Motion.quick, value: warn)
         .accessibilityHidden(true)
     }
 }

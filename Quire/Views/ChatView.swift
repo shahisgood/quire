@@ -144,7 +144,8 @@ struct ChatView: View {
                                         if chrome.photoGrid { chrome.photoGrid = false }
                                         stage.drag(x, boxRaised: raised)
                                     },
-                                    ended: { [stage, app] x, v in stage.release(x, velocity: v, app: app) }))
+                                    ended: { [stage, app] x, v in stage.release(x, velocity: v, app: app) },
+                                    began: { [stage] in stage.grab() }))
         }
         // A window left open doesn't wait for you to come back to the chat, nor stays open as the
         // chat moves away under a finger. (Whether the box is raised is the chat in front's to say:
@@ -338,13 +339,15 @@ struct ChatView: View {
                     .accessibilityLabel("Incognito chat. It isn't saved, and goes once you leave it")
                 }
             }
-            // How full the context is, in a circle of its own beside the new-chat button.
+            // How full the context is, in a circle of its own beside the new-chat button. The ring
+            // draws that circle itself, so the bar's shared glass is turned off for it.
             if app.settings.ui.showContext && !session.path.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     ContextRingButton(session: session) { panels.toggle(.context) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.context] = $0 }
                         .accessibilityFocused($ringFocused)
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -426,6 +429,9 @@ private struct IncognitoToggle: View {
     var body: some View {
         let on = session.chat.isIncognito
         let away = flight?.away ?? false
+        // Out of sight whenever the ghost in the air stands in for it, from the frame it sets off
+        // to the frame it's back. With Reduce Motion nothing flies, and it and the X cross-fade.
+        let ghostShown = reduceMotion ? !on : !(on || away)
         Button {
             Haptics.selection()
             if !reduceMotion {
@@ -436,20 +442,22 @@ private struct IncognitoToggle: View {
             ZStack {
                 MarkView(.ghost, size: 23)
                     .foregroundStyle(Color.qInk)
-                    // Back from the middle, it drops into its button with a little pop. With
-                    // Reduce Motion, it and the X only cross-fade.
-                    .scaleEffect(on || away ? (reduceMotion ? 1 : 0.5) : 1)
-                    .opacity(on || away ? 0 : 1)
+                    .opacity(ghostShown ? 1 : 0)
+                    // Handed to the ghost in the air and back in a single frame, the two drawn
+                    // alike, so the change itself is never seen.
+                    .transaction { $0.animation = reduceMotion ? .easeOut(duration: 0.15) : nil }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.corner = $0 }
+                // The X spins in and out on a spring, and fades on a plain ease, since a fade that
+                // bounced would flicker the X back after it had gone.
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.qInk)
                     .rotationEffect(.degrees(on || reduceMotion ? 0 : -120))
                     .scaleEffect(on || reduceMotion ? 1 : 0.3)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.44, bounce: 0.45), value: on)
                     .opacity(on ? 1 : 0)
+                    .animation(.easeOut(duration: reduceMotion ? 0.15 : (on ? 0.2 : 0.16)), value: on)
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.44, bounce: 0.45), value: on)
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.36, bounce: 0.5), value: away)
         }
         .accessibilityLabel("Incognito")
         .accessibilityValue(on ? "On" : "Off")
@@ -630,9 +638,10 @@ private struct EmptyChatView: View {
 }
 
 /// The ghost in the middle of an empty incognito chat, flown in from the corner (see
-/// `IncognitoFlight`): hidden while one is in the air, and settling with a little bounce as it
-/// lands. It tells the flight where it stands under a name of its own, so one still fading out as
-/// another arrives can't take the newcomer's place away as it goes.
+/// `IncognitoFlight`): hidden while one is in the air, which lands with its own little bounce and
+/// hands over to this one in the same frame, drawn alike. It tells the flight where it stands
+/// under a name of its own, so one still fading out as another arrives can't take the newcomer's
+/// place away as it goes.
 private struct MiddleGhost: View {
     @Environment(IncognitoFlight.self) private var flight: IncognitoFlight?
     @State private var name = UUID()
@@ -641,11 +650,6 @@ private struct MiddleGhost: View {
         MarkView(.ghost, size: 48, filled: true)
             .foregroundStyle(Color.qInk)
             .opacity(flight?.away == true ? 0 : 1)
-            .phaseAnimator([0, 1, 2], trigger: flight?.landings ?? 0) { ghost, phase in
-                ghost.scaleEffect(x: phase == 1 ? 1.12 : 1, y: phase == 1 ? 0.88 : 1, anchor: .bottom)
-            } animation: { phase in
-                phase == 1 ? Animation.spring(duration: 0.14, bounce: 0) : Animation.spring(duration: 0.42, bounce: 0.55)
-            }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight?.laidOut($0, by: name) }
             .onDisappear { flight?.gone(name) }
     }

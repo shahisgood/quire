@@ -136,7 +136,10 @@ struct ComposerView: View {
             }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.34, bounce: 0.1), value: photoRow)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0), value: photoGrid)
+        // The grid comes and goes on the box's own springs, the ones the chat above follows a
+        // change of the box's height on, so the box rides the grid down and the chat comes with it
+        // in step, rather than the chat landing first and the grid trailing after.
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : (photoGrid ? Motion.morph : Motion.morphOut), value: photoGrid)
         // Put away with a tap anywhere else (see `ChatView`), and with the chat.
         .onChange(of: photoRow) { _, up in chrome.photoRow = up }
         .onChange(of: chrome.photoRow) { _, up in if !up && photoRow { closeRow() } }
@@ -238,8 +241,17 @@ struct ComposerView: View {
         // along the foot) puts the strip away.
         .blur(radius: photoRow && !reduceMotion ? 5 : 0)
         .opacity(photoRow ? 0.55 : 1)
-        // Up to the finger that raised the strip, still on +, sliding up onto a photo.
-        .allowsHitTesting(!photoRow || plusDown)
+        // Soft, the box takes a tap only to put the strip away, once the finger that raised the
+        // strip has lifted. A cover does that rather than turning the box's touches off, which
+        // took the keyboard with them and folded an open box down under the strip.
+        .overlay {
+            if photoRow && !plusDown {
+                Color.clear
+                    .contentShape(.rect(cornerRadius: Radius.composer, style: .continuous))
+                    .onTapGesture { closeRow() }
+                    .accessibilityHidden(true)
+            }
+        }
         .padding(.leading, wide ? Self.inset : ChromeMetrics.besideCircle)
         .padding(.trailing, wide ? Self.inset : ChromeMetrics.side)
         .padding(.bottom, bottomSpace)
@@ -693,11 +705,11 @@ struct ComposerView: View {
     }
 
     /// Put away, the grid leaves what was ticked in the message, ticked still for the next time
-    /// it's opened.
+    /// it's opened. It goes at the height it had: made short again on its way out, it shrank as it
+    /// fell. It opens short whatever it was (see `openGrid`).
     private func closeGrid() {
         guard photoGrid else { return }
         photoGrid = false
-        gridTall = false
     }
 
     /// A photo in the grid ticked or unticked: ticked, it goes into the message at once; unticked,

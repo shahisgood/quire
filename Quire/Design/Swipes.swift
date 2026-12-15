@@ -28,6 +28,8 @@ struct StackSwipes: UIViewRepresentable {
         var allowed: () -> Bool
         var changed: (_ translation: CGFloat) -> Void
         var ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+        /// The swipe has just been recognised, before its first `changed`.
+        var began: (() -> Void)? = nil
     }
 
     /// A pull that works on the stack's first screen.
@@ -120,6 +122,9 @@ struct StackSwipes: UIViewRepresentable {
         }
 
         func detach() {
+            // A pull still under way ends here, so what it was moving isn't left where the finger
+            // last had it.
+            if pullPan.state == .began || pullPan.state == .changed { pull?.ended(0, 0) }
             nav?.interactivePopGestureRecognizer?.removeTarget(self, action: #selector(wentBack(_:)))
             pullPan.view?.removeGestureRecognizer(pullPan)
             backPan.view?.removeGestureRecognizer(backPan)
@@ -155,7 +160,10 @@ struct StackSwipes: UIViewRepresentable {
         @objc private func pulled(_ pan: UIPanGestureRecognizer) {
             guard let pull else { return }
             switch pan.state {
-            case .began, .changed:
+            case .began:
+                pull.began?()
+                pull.changed(pan.translation(in: nil).x)
+            case .changed:
                 pull.changed(pan.translation(in: nil).x)
             case .ended:
                 pull.ended(pan.translation(in: nil).x, pan.velocity(in: nil).x)
@@ -378,7 +386,8 @@ struct KeyboardTap: UIGestureRecognizerRepresentable {
 
 /// A quick tap that never stands in anything else's way.
 final class TapAwayRecognizer: UITapGestureRecognizer {
-    private var began: TimeInterval = 0
+    /// When the finger came down, on the same clock as `CACurrentMediaTime`.
+    private(set) var began: TimeInterval = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)

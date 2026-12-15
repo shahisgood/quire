@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // The foot of the screen in 2.0: a floating island of glass holding the three places (Chats,
 // Projects, Images), and beside it New chat, an accent circle. Touch the island and the place's name
@@ -99,9 +101,6 @@ struct Island: View {
     @Environment(PlaceScroll.self) private var places
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var touch = IslandTouch()
-    /// A finger is on the island, as SwiftUI keeps it: false again however the touch ends,
-    /// including a touch the system takes away, which `onEnded` never hears of.
-    @GestureState private var touching = false
     @State private var homeInset = HomeIndicator.inset
 
     private typealias M = ChromeMetrics
@@ -173,13 +172,6 @@ struct Island: View {
         .ignoresSafeArea()
         .background { HomeIndicator.Probe(inset: $homeInset) }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.quick, value: touch.recents)
-        // A touch set aside ends with the finger, even one the system took away, and the island is
-        // free to tuck away again.
-        .onChange(of: touching) { _, down in
-            guard !down else { return }
-            touch.ignoring = false
-            places.pinned = false
-        }
         // Leaving for a chat, or search, or selecting, lets go of anything a finger left up.
         .onChange(of: app.chatInFront) { dismissRecents() }
         .onChange(of: steppedDown) { _, down in if down { dismissRecents() } }
@@ -335,7 +327,7 @@ struct Island: View {
         return Color.clear
             .frame(width: rect.width, height: rect.height)
             .contentShape(.rect)
-            .gesture(press(unfoldedX: unfoldedX))
+            .gesture(IslandFinger { finger($0, unfoldedX: unfoldedX) })
             .offset(x: rect.minX, y: rect.minY + drop)
             // Soft, a tap on it falls through to the box's row, which puts the strip away.
             .allowsHitTesting(!steppedDown && !soft)
@@ -478,56 +470,63 @@ struct Island: View {
 
     // MARK: Touch
 
-    /// One gesture for the whole island. Open: a tap chooses, a slide moves the lens with the
-    /// finger, a still hold lists the place's recent items. Tucked away: a tap brings the island
-    /// back, a hold lists the place's recent items. Folded beside a chat: a tap goes back, a hold
-    /// lists recent chats.
-    private func press(unfoldedX: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-            .updating($touching) { _, down, _ in down = true }
-            .onChanged { v in
-                if touch.ignoring { return }
-                if touch.phase == nil {
-                    if !inChat, progress > placesGone {
-                        // Landing as the island opens out of a chat, before its places are back,
-                        // it's a second tap on the way back: the move goes on, and the touch does
-                        // nothing.
-                        touch.ignoring = true
-                        return
-                    }
-                    // The island holds its shape under the finger, whatever the list does.
-                    places.pinned = true
-                    begin(at: v.startLocation.x, mode: inChat ? .folded : (tucked ? .tucked : .open), origin: unfoldedX)
-                }
-                if touch.mode != .open {
-                    if touch.phase == .down, abs(v.translation.width) > 12 || abs(v.translation.height) > 12 {
-                        // Moved off the circle: not a tap after all, to the end of the touch.
-                        touch.cancel()
-                        touch.ignoring = true
-                    }
-                    return
-                }
-                move(to: v.location.x, translation: v.translation.width, origin: unfoldedX)
+    /// One finger for the whole island (see `IslandFinger`). Open: a tap chooses, a slide moves the
+    /// lens with the finger, a still hold lists the place's recent items. Tucked away: a tap brings
+    /// the island back, a hold lists the place's recent items. Folded beside a chat: a tap goes
+    /// back, a hold lists recent chats.
+    private func finger(_ f: IslandFinger.Event, unfoldedX: CGFloat) {
+        switch f.phase {
+        case .began:
+            // Each touch starts afresh, whatever became of the one before.
+            touch.ignoring = false
+            if !inChat, progress > placesGone {
+                // Landing as the island opens out of a chat, before its places are back, it's a
+                // second tap on the way back: the move goes on, and the touch does nothing.
+                touch.ignoring = true
+                return
             }
-            .onEnded { _ in
-                places.pinned = false
-                if touch.ignoring {
-                    touch.ignoring = false
-                    return
+            // The island holds its shape under the finger, whatever the list does.
+            places.pinned = true
+            begin(at: f.start.x, mode: inChat ? .folded : (tucked ? .tucked : .open), origin: unfoldedX, age: f.age)
+        case .moved:
+            guard !touch.ignoring, touch.phase != nil else { return }
+            let dx = f.location.x - f.start.x
+            let dy = f.location.y - f.start.y
+            if touch.mode != .open {
+                if touch.phase == .down, abs(dx) > 12 || abs(dy) > 12 {
+                    // Moved off the circle: not a tap after all, to the end of the touch.
+                    touch.cancel()
+                    touch.ignoring = true
                 }
-                end()
+                return
             }
+            move(to: f.location.x, translation: dx, origin: unfoldedX)
+        case .ended:
+            places.pinned = false
+            if touch.ignoring {
+                touch.ignoring = false
+                return
+            }
+            end()
+        case .cancelled:
+            // Taken away by the system: nothing is chosen, and no name or timer is left behind.
+            // Recent items a hold raised stay up, as they do when the finger lifts.
+            places.pinned = false
+            touch.ignoring = false
+            touch.finish()
+        }
     }
 
     /// `origin` is where the open island starts across the screen, for the recent items to grow
-    /// from the place that was held.
-    private func begin(at x: CGFloat, mode: IslandTouch.Mode, origin: CGFloat) {
+    /// from the place that was held. `age` is how long the finger has already been down: the name
+    /// and the hold are timed from when it landed, not from when the touch was first heard of.
+    private func begin(at x: CGFloat, mode: IslandTouch.Mode, origin: CGFloat, age: TimeInterval) {
         Haptics.prepare()
         touch.begin(at: x, index: mode == .open ? slotIndex(x) : here, mode: mode)
-        touch.after(IslandTouch.nameDelay) { t in
+        touch.after(max(0, IslandTouch.nameDelay - age)) { t in
             if t.phase == .down, t.mode == .open { t.phase = .press }
         }
-        touch.after(IslandTouch.holdDelay) { [self] t in
+        touch.after(max(0, IslandTouch.holdDelay - age)) { [self] t in
             guard t.phase == .down || t.phase == .press else { return }
             t.phase = .held
             Haptics.tap()
@@ -750,6 +749,111 @@ final class IslandTouch {
         phase = nil
         stretch = 1
     }
+}
+
+// MARK: - The finger
+
+/// The island's touch, straight from UIKit. It begins the moment a finger lands, rather than once
+/// SwiftUI has seen it move (a still thumb, held for recent items, can rest a long while before
+/// it stirs), follows that one finger until it lifts, and says plainly when the system takes the
+/// touch away. It also says how long the finger had been down by the time the touch reached the
+/// island, so a touch that took a moment on its way in still counts its whole hold.
+struct IslandFinger: UIGestureRecognizerRepresentable {
+    enum Phase { case began, moved, ended, cancelled }
+
+    struct Event {
+        let phase: Phase
+        /// Where the finger is, and where it landed, in the island's touch area.
+        let location: CGPoint
+        let start: CGPoint
+        /// How long the finger has been down, by the touch's own clock.
+        let age: TimeInterval
+    }
+
+    let handle: (Event) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> FingerRecognizer {
+        let finger = FingerRecognizer()
+        finger.cancelsTouchesInView = false
+        finger.delaysTouchesBegan = false
+        finger.delaysTouchesEnded = false
+        return finger
+    }
+
+    func handleUIGestureRecognizerAction(_ finger: FingerRecognizer, context: Context) {
+        let at = context.converter.localLocation
+        let phase: Phase
+        switch finger.state {
+        case .began:
+            finger.start = at
+            phase = .began
+        case .changed: phase = .moved
+        case .ended: phase = .ended
+        case .cancelled, .failed: phase = .cancelled
+        default: return
+        }
+        handle(Event(phase: phase, location: at, start: finger.start, age: finger.age))
+    }
+}
+
+/// One finger, from landing to lifting, in nobody's way: a second finger is ignored, and nothing
+/// else is held up or cancelled by it.
+final class FingerRecognizer: UIGestureRecognizer {
+    /// Where the finger landed, in the island's touch area (see `IslandFinger`).
+    var start: CGPoint = .zero
+    private weak var finger: UITouch?
+    /// When the finger landed, on the same clock as `CACurrentMediaTime`.
+    private var landed: TimeInterval = 0
+
+    /// How long the finger has been down.
+    var age: TimeInterval {
+        guard landed > 0 else { return 0 }
+        return min(1, max(0, CACurrentMediaTime() - landed))
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        for t in touches {
+            if finger == nil, state == .possible {
+                finger = t
+                landed = t.timestamp
+                state = .began
+            } else if t !== finger {
+                ignore(t, for: event)
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let finger, touches.contains(finger), state == .began || state == .changed else { return }
+        state = .changed
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        guard let finger, touches.contains(finger), state == .began || state == .changed else { return }
+        state = .ended
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        guard let finger, touches.contains(finger), state == .began || state == .changed else { return }
+        state = .cancelled
+    }
+
+    override func reset() {
+        super.reset()
+        finger = nil
+        landed = 0
+    }
+
+    override func location(in view: UIView?) -> CGPoint {
+        finger?.location(in: view) ?? super.location(in: view)
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 }
 
 // MARK: - Recent items

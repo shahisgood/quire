@@ -5,6 +5,9 @@ import SwiftUI
 // the colours of what fills them, the way Claude Code shows it, with the figures beside.
 
 /// The ring in the bar. Shown only once something has been said; at nothing it has nothing to say.
+/// It draws its own circle of glass, the size of the bar's other buttons: the bar's shared glass
+/// fits itself around what it holds, and around a ring with room to breathe it came out a little
+/// wider than tall.
 struct ContextRingButton: View {
     let session: ChatSession
     let action: () -> Void
@@ -14,11 +17,13 @@ struct ContextRingButton: View {
         let limit = session.model?.contextLength ?? 0
         let fraction = limit > 0 ? Double(used) / Double(limit) : 0
         Button(action: action) {
-            ContextRing(fraction: fraction, warn: fraction > 0.85, lineWidth: 2.5)
-                .frame(width: 18, height: 18)
-                .frame(width: 30, height: 30)
+            ContextRing(fraction: fraction, warn: fraction > 0.85, lineWidth: 2.5, figureSize: limit > 0 ? 9 : nil)
+                .frame(width: 25, height: 25)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
                 .contentShape(.circle)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Context window")
         .accessibilityValue(limit > 0
                             ? "\(Int((fraction * 100).rounded())) percent full, \(Fmt.tokens(used)) of \(Fmt.tokens(limit)) tokens"
@@ -68,7 +73,7 @@ struct ContextPanel: View {
     }
 
     private func header(_ use: ContextUse, limit: Int, fraction: Double) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+        HStack(alignment: .center, spacing: Space.s) {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text("CONTEXT WINDOW")
                     .font(.caption2.weight(.semibold))
@@ -85,17 +90,14 @@ struct ContextPanel: View {
                 }
             }
             Spacer(minLength: 8)
+            // The ring that opened the window, larger, with the share written in it.
             if limit > 0 {
-                Text(fraction < 0.01 ? "<1%" : "\(Int((fraction * 100).rounded()))%")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(fraction > 0.85 ? Color.qWarn : Color.qAccent)
-                    .padding(.horizontal, Space.s)
-                    .padding(.vertical, Space.xxs)
-                    .background((fraction > 0.85 ? Color.qWarn : Color.qAccent).opacity(0.12), in: .capsule)
-                    .contentTransition(.numericText(value: fraction))
+                ContextRing(fraction: fraction, warn: fraction > 0.85, lineWidth: 3.5, figureSize: 12, percentSign: true)
+                    .frame(width: 46, height: 46)
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(limit > 0 ? "\(Int((fraction * 100).rounded())) percent full" : "")
     }
 
     /// Each kind with what it holds, as tokens and as a share of the window.
