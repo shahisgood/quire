@@ -5,9 +5,10 @@ import SwiftUI
 // the colours of what fills them, the way Claude Code shows it, with the figures beside.
 
 /// The ring in the bar. Shown only once something has been said; at nothing it has nothing to say.
-/// It draws its own circle of glass, the size of the bar's other buttons: the bar's shared glass
-/// fits itself around what it holds, and around a ring with room to breathe it came out a little
-/// wider than tall.
+/// It's the size of the bar's other glyphs, so the bar's own glass sits round it in the same circle
+/// it makes for New chat. With room round it, as until 2.0.4, that glass came out a little wider
+/// than tall; drawing a circle of its own instead, with the bar's glass turned off for it (2.0.5),
+/// brought a hard band across the top of the chat.
 struct ContextRingButton: View {
     let session: ChatSession
     let action: () -> Void
@@ -17,13 +18,10 @@ struct ContextRingButton: View {
         let limit = session.model?.contextLength ?? 0
         let fraction = limit > 0 ? Double(used) / Double(limit) : 0
         Button(action: action) {
-            ContextRing(fraction: fraction, warn: fraction > 0.85, lineWidth: 2.5, figureSize: limit > 0 ? 9 : nil)
-                .frame(width: 25, height: 25)
-                .frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: .circle)
+            ContextRing(fraction: fraction, warn: fraction > 0.85, lineWidth: 2.4, figureSize: limit > 0 ? 9 : nil)
+                .frame(width: 23, height: 23)
                 .contentShape(.circle)
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("Context window")
         .accessibilityValue(limit > 0
                             ? "\(Int((fraction * 100).rounded())) percent full, \(Fmt.tokens(used)) of \(Fmt.tokens(limit)) tokens"

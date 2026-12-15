@@ -339,15 +339,13 @@ struct ChatView: View {
                     .accessibilityLabel("Incognito chat. It isn't saved, and goes once you leave it")
                 }
             }
-            // How full the context is, in a circle of its own beside the new-chat button. The ring
-            // draws that circle itself, so the bar's shared glass is turned off for it.
+            // How full the context is, in a circle of its own beside the new-chat button.
             if app.settings.ui.showContext && !session.path.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     ContextRingButton(session: session) { panels.toggle(.context) }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panels.origins[.context] = $0 }
                         .accessibilityFocused($ringFocused)
                 }
-                .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
             ToolbarItem(placement: .topBarTrailing) {

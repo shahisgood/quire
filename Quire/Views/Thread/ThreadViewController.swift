@@ -220,6 +220,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         cv.automaticallyAdjustsScrollIndicatorInsets = false
         cv.insetsLayoutMarginsFromSafeArea = false
         cv.keyboardDismissMode = .interactive
+        // The chat keeps the soft fade iOS draws under the bar, whatever the bar holds: a hard band
+        // with a line under it sat across the top of the chat like a block (2.0.5).
+        cv.topEdgeEffect.style = .soft
         // Sizes are taken here by hand: UIKit never resizes a row by itself, animated or not.
         cv.selfSizingInvalidation = .disabled
         cv.allowsSelection = false
