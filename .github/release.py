@@ -34,14 +34,39 @@ def version(ipa):
     return found
 
 
+def project_version(commit):
+    """The version project.yml gives at a commit, or None where it gives none."""
+    shown = subprocess.run(["git", "show", f"{commit}:project.yml"], capture_output=True, text=True)
+    found = re.search(r'^\s*MARKETING_VERSION:\s*"?(\d[\d.]*)', shown.stdout, re.MULTILINE)
+    return found.group(1) if found else None
+
+
 def since_last_release():
-    """The commits after the newest version's tag, or only the newest commit before any tag exists."""
+    """The commits after the newest version's tag.
+
+    Before any version has a tag, it's the commits since project.yml last gave another version, so a
+    first release's notes still say what that version changed rather than only what came last.
+    """
     last = subprocess.run(
         ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
         capture_output=True,
         text=True,
     )
-    return f"{last.stdout.strip()}..HEAD" if last.returncode == 0 else "HEAD^!"
+    if last.returncode == 0:
+        return f"{last.stdout.strip()}..HEAD"
+    current = project_version("HEAD")
+    if current is None:
+        return "HEAD^!"
+    changes = subprocess.run(
+        ["git", "log", "--format=%H", "HEAD", "--", "project.yml"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    for commit in changes:
+        if project_version(commit) != current:
+            return f"{commit}..HEAD"
+    return "HEAD"
 
 
 def blocks(body):
