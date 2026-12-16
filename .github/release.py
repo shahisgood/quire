@@ -1,0 +1,109 @@
+"""What the release job in workflows/build.yml reads from the build and the history.
+
+    release.py version IPA      prints the version that the app inside IPA reports
+    release.py notes [RANGE]    prints notes made from the messages of the commits in RANGE,
+                                by default those since the newest version's tag
+"""
+
+import plistlib
+import re
+import subprocess
+import sys
+import zipfile
+
+# Attribution trailers belong to the history, not to the people reading a release.
+TRAILER = re.compile(r"(co-authored-by|signed-off-by|claude-session):", re.IGNORECASE)
+
+# A list item starts a line of its own; any other line carries on the paragraph or item above it.
+# A "+" isn't taken for a bullet, since prose about the + button can wrap to put it first on a line.
+ITEM = re.compile(r"([-*]|\d+[.)])\s")
+
+# In this code a bare @word is a Swift attribute, but in a release GitHub reads it as a mention of
+# whoever holds that name, so it's set as code. The look-behind leaves e-mail addresses alone.
+MENTION = re.compile(r"(?<![\w@])@(\w+)")
+
+
+def version(ipa):
+    """Reads the version from the IPA being published, so a release can't be named for another."""
+    with zipfile.ZipFile(ipa) as archive:
+        info = plistlib.loads(archive.read("Payload/Quire.app/Info.plist"))
+    found = str(info.get("CFBundleShortVersionString", ""))
+    # The version becomes the tag's name, so anything but plain numbers stops the release.
+    if not re.fullmatch(r"\d+(\.\d+)*", found):
+        sys.exit(f"The app reports no usable version: {found!r}")
+    return found
+
+
+def since_last_release():
+    """The commits after the newest version's tag, or only the newest commit before any tag exists."""
+    last = subprocess.run(
+        ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
+        capture_output=True,
+        text=True,
+    )
+    return f"{last.stdout.strip()}..HEAD" if last.returncode == 0 else "HEAD^!"
+
+
+def blocks(body):
+    """Splits a message into its paragraphs and lists, each as a list of lines.
+
+    Commit messages are wrapped at about 72 columns, and GitHub breaks a release's lines wherever the
+    text does, which on a phone leaves every paragraph ragged. So each wrapped line is joined to the
+    paragraph or list item it carries on.
+    """
+    found, lines = [], []
+    for line in body.splitlines():
+        line = line.strip()
+        if TRAILER.match(line):
+            continue
+        if not line:
+            if lines:
+                found.append(lines)
+                lines = []
+        elif lines and not ITEM.match(line):
+            lines[-1] += " " + line
+        else:
+            lines.append(line)
+    if lines:
+        found.append(lines)
+    return found
+
+
+def literal(line):
+    """Keeps GitHub from taking prose for a mention or for HTML. Code spans are left as they are."""
+    parts = line.split("`")
+    for i in range(0, len(parts), 2):
+        parts[i] = MENTION.sub(r"`@\1`", parts[i].replace("<", "&lt;"))
+    return "`".join(parts)
+
+
+def notes(commits):
+    """One section per commit, oldest first: its subject as a heading, then its message."""
+    log = subprocess.run(
+        ["git", "log", "--reverse", "--format=%x1e%s%n%n%b", commits],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    sections = []
+    for record in log.split("\x1e")[1:]:
+        subject, _, body = record.partition("\n")
+        sections.append("### " + literal(subject.strip()))
+        sections += ["\n".join(literal(line) for line in block) for block in blocks(body)]
+    return "\n\n".join(sections)
+
+
+def main(args):
+    if len(args) == 2 and args[0] == "version":
+        print(version(args[1]))
+    elif 1 <= len(args) <= 2 and args[0] == "notes":
+        commits = args[1] if len(args) == 2 else since_last_release()
+        # Said in the job's log, so a release whose notes start in the wrong place can be traced.
+        print(f"Notes from {commits}", file=sys.stderr)
+        print(notes(commits))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

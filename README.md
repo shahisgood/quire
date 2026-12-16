@@ -73,7 +73,7 @@ git push -u origin main
 
 ### 2. Let GitHub build it
 
-Pushing to `main` starts the **Build IPA** workflow (Actions tab). It takes about 5–10 minutes. When it goes green, open the run and download the **Quire-ipa** artifact, a zip containing `Quire.ipa`.
+Pushing to `main` starts the **Build IPA** workflow (Actions tab). It takes about 5–10 minutes. When it goes green, the repository's **Releases** page has the new version, with what changed since the last one and the app attached as `Quire-<version>.ipa`. A release is published only when the version (`MARKETING_VERSION` in `project.yml`) is new, so a push that keeps it leaves that version's release as it was. Every run also keeps its IPA for 30 days as the **Quire-ipa** artifact, a zip containing `Quire.ipa`; a run started by hand on another branch publishes nothing, so that's where its IPA is.
 
 If the build fails, open the run, expand the **Compiler errors** step, and paste what it shows back to Claude. The **build-log** artifact has the full log.
 

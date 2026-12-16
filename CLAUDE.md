@@ -28,7 +28,8 @@ Work on the branch your task names. The owner also runs other agents on their ow
 - **Releases:**
   - bump `MARKETING_VERSION` in `project.yml`;
   - update README for anything a user would notice;
-  - update DECISIONS for any choice with a reason.
+  - update DECISIONS for any choice with a reason;
+  - once a build of `main` with the new version goes green, it publishes a GitHub release whose notes are the commit messages since the last release, so write those for the person installing it.
 - **Where things live:**
   - The OpenRouter client is in `Quire/Core/OpenRouter.swift`.
   - Request settings are in `Quire/Core/Params.swift`: `RequestBuilder`, and `ReasoningStyle`, the table of thinking controls per model family.

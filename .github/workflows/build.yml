@@ -2,7 +2,8 @@ name: Build IPA
 
 # Builds an unsigned Quire.ipa on GitHub's macOS runner. Sign and install it on your iPhone with
 # Sideloadly, AltStore or SideStore (see README). Runs on every push to main, or by hand from the
-# Actions tab ("Run workflow").
+# Actions tab ("Run workflow"). A green build of main whose version has no release yet also
+# publishes one, with the IPA attached.
 
 on:
   push:
@@ -13,7 +14,8 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
-# The job reads the repository and uploads its own artifacts; it needs nothing else.
+# The build reads the repository and uploads its own artifacts; it needs nothing else. Only the
+# release job below asks for more.
 permissions:
   contents: read
 
@@ -85,3 +87,43 @@ jobs:
             errors.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  # Publishes each new version as a release named for it, with the IPA attached and the commit
+  # messages since the last release as its notes. A release stays after the run's artifacts expire.
+  # It's a job of its own so that the build, which installs tools from Homebrew, never holds a token
+  # that can write; this one runs only git, gh and `.github/release.py`.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      # The whole history and its tags, to find where the last release left off.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Publish this version as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name Quire-ipa --dir ipa
+          VERSION=$(python3 .github/release.py version ipa/Quire.ipa)
+          TAG="v$VERSION"
+          # Only a published release counts, so a draft left by a run cancelled partway through
+          # doesn't stop the next run from publishing this version.
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" --silent 2>/dev/null; then
+            echo "Quire $VERSION already has a release, so it's left as it is."
+            exit 0
+          fi
+          python3 .github/release.py notes > notes.md
+          cp ipa/Quire.ipa "Quire-$VERSION.ipa"
+          gh release create "$TAG" "Quire-$VERSION.ipa" \
+            --target "$GITHUB_SHA" \
+            --title "Quire $VERSION" \
+            --notes-file notes.md
