@@ -759,16 +759,22 @@ struct PromptsSettingsView: View {
         }
         .sheet(item: $editing) { p in PersonaEditor(preset: p) }
         .sheet(item: $share) { f in ShareSheet(items: [f.url]).presentationDetents([.medium, .large]) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                let n = try app.importPresets(data)
-                app.toasts.show("Imported \(n) persona\(n == 1 ? "" : "s")", symbol: "person.crop.rectangle.stack")
-            } catch {
-                app.toasts.show(error.localizedDescription, symbol: "exclamationmark.triangle")
+        // Any file, as for a backup: what's inside is checked, and the file is read off the main
+        // thread, fetched first if it's only in the cloud.
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url):
+                Task {
+                    do {
+                        let data = try await PickedFile.read(url)
+                        let n = try app.importPresets(data)
+                        app.toasts.show("Imported \(n) persona\(n == 1 ? "" : "s")", symbol: "person.crop.rectangle.stack")
+                    } catch {
+                        app.toasts.show(error.localizedDescription, symbol: "exclamationmark.triangle")
+                    }
+                }
+            case .failure(let error):
+                app.toasts.show("Couldn't open that file: \(error.localizedDescription)", symbol: "exclamationmark.triangle")
             }
         }
     }
@@ -1630,9 +1636,14 @@ private struct DataSettings: View {
     @Environment(AppModel.self) private var app
     @State private var includeKey = false
     @State private var share: SharedFile? = nil
+    /// Files is up, for a backup to import.
     @State private var importing = false
-    @State private var pendingImport: Data? = nil
-    @State private var showImportChoice = false
+    /// A picked file being read and checked.
+    @State private var reading = false
+    /// A backup read and checked, waiting to be merged or to replace what's here.
+    @State private var pending: PendingBackup? = nil
+    /// Which import is under way.
+    @State private var restoring: Restore? = nil
     @State private var confirmReplace = false
     @State private var confirmWipe = false
     @State private var busy = false
@@ -1642,15 +1653,21 @@ private struct DataSettings: View {
     var body: some View {
         SettingsPage(title: "Data & backup") {
             headline
+            if let pending {
+                pendingGroup(pending)
+                    .transition(.opacity)
+            }
             SettingsGroup(label: "Backup", footer: Text(backupFooter)) {
                 SettingRow("Include the API key",
                            help: "Puts your OpenRouter key in the file, so a restore on another iPhone connects at once. Anyone with the file can then use the key: keep it somewhere private.") {
                     Toggle("Include the API key", isOn: $includeKey).labelsHidden()
                 }
                 Button { importing = true } label: {
-                    ActionRow(title: "Import a backup", detail: "Merge it with what's here, or replace it", symbol: "square.and.arrow.down")
+                    ActionRow(title: "Import a backup", detail: "See what's in it, then merge it with what's here or replace it",
+                              symbol: "square.and.arrow.down", busy: reading)
                 }
                 .buttonStyle(.row)
+                .disabled(reading || restoring != nil)
             }
             SettingsGroup(label: "Maintenance",
                           footer: Text("Erasing removes every chat, persona, memory fact, setting and the key from this iPhone.")) {
@@ -1678,31 +1695,18 @@ private struct DataSettings: View {
         .sheet(item: $share) { f in
             ShareSheet(items: [f.url], onShared: { app.noteBackedUp() }).presentationDetents([.medium, .large])
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let data = try? Data(contentsOf: url) {
-                pendingImport = data
-                showImportChoice = true
-            } else {
-                app.toasts.show("Couldn't read that file", symbol: "exclamationmark.triangle")
+        // Any file, not only those iOS calls JSON: a backup handed on through another app can come
+        // back under another name, and what's inside is checked either way. What's in it is then
+        // set out on this page, with the choice beside it, rather than in a dialog raised as Files
+        // closes, which iOS can decline to show while Files is still on its way out.
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url): read(url)
+            case .failure(let error):
+                app.toasts.show("Couldn't open that file: \(error.localizedDescription)", symbol: "exclamationmark.triangle")
             }
         }
-        .confirmationDialog("Import backup", isPresented: $showImportChoice, titleVisibility: .visible) {
-            Button("Merge with what's here") { runImport(replace: false) }
-            Button("Replace everything", role: .danger) {
-                // Let the dialog finish dismissing before the confirmation sheet comes up.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(350))
-                    confirmReplace = true
-                }
-            }
-            Button("Cancel", role: .cancel) { pendingImport = nil }
-        } message: {
-            Text("Merging adds the file's chats, personas, projects and memory to what's here, updating chats with the same id, and leaves your settings alone. Replacing deletes what's here first and takes the file's settings too, and its API key only if this iPhone has none. A file never changes where requests are sent.")
-        }
-        .sheet(isPresented: $confirmReplace, onDismiss: { if pendingImport != nil { pendingImport = nil } }) {
+        .sheet(isPresented: $confirmReplace) {
             TypedConfirmSheet(title: "Replace everything?",
                               message: "Chats, memory, personas and settings on this iPhone are deleted first, then the backup is restored. Your API key (if you have one here) and API base URL stay as they are.",
                               word: "replace", actionLabel: "Replace") {
@@ -1720,6 +1724,90 @@ private struct DataSettings: View {
 
     private var backupFooter: String {
         "Export everything (above) makes one JSON file of chats, memory, personas, projects and settings, in the Quire web app's format, so backups move between the two in either direction."
+    }
+
+    // MARK: Import
+
+    private enum Restore { case merge, replace }
+
+    /// A picked backup that has been read and checked, waiting on what to do with it.
+    private struct PendingBackup {
+        let name: String
+        let bundle: BackupBundle
+
+        /// What's in it: how much of each kind, when it was made, and anything left out.
+        var contents: String {
+            let b = bundle
+            var kinds = [Self.count(b.chats.count, "chat", "chats"), Self.count(b.messages.count, "message", "messages")]
+            if !b.memory.isEmpty { kinds.append(Self.count(b.memory.count, "fact", "facts")) }
+            if !b.presets.isEmpty { kinds.append(Self.count(b.presets.count, "persona", "personas")) }
+            if !b.folders.isEmpty { kinds.append(Self.count(b.folders.count, "project", "projects")) }
+            var lines = [kinds.joined(separator: ", ")]
+            if b.exportedAt > 0 {
+                lines.append("Made \(Date(timeIntervalSince1970: b.exportedAt / 1000).formatted(date: .abbreviated, time: .shortened))")
+            }
+            if let key = b.settings?.apiKey, !key.isEmpty { lines.append("Holds an API key") }
+            if b.unreadable > 0 {
+                lines.append("\(Self.count(b.unreadable, "entry", "entries")) in it can't be read and will be left out")
+            }
+            return lines.joined(separator: "\n")
+        }
+
+        private static func count(_ n: Int, _ one: String, _ many: String) -> String {
+            "\(n.formatted()) \(n == 1 ? one : many)"
+        }
+    }
+
+    /// The backup that was picked, what's in it, and the choice of what to do with it.
+    private func pendingGroup(_ p: PendingBackup) -> some View {
+        SettingsGroup(label: "Backup to import",
+                      footer: Text("Merging adds the file's chats, personas, projects and memory to what's here, updating chats with the same id, and leaves your settings alone. Replacing deletes what's here first and takes the file's settings too, and its API key only if this iPhone has none. A file never changes where requests are sent.")) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(p.name)
+                    .foregroundStyle(Color.qInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(p.contents)
+                    .font(.footnote)
+                    .foregroundStyle(Color.qInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button { runImport(replace: false) } label: {
+                ActionRow(title: "Merge with what's here", symbol: "arrow.triangle.merge", busy: restoring == .merge)
+            }
+            .buttonStyle(.row)
+            Button { confirmReplace = true } label: {
+                ActionRow(title: "Replace everything", symbol: "arrow.counterclockwise", danger: true, busy: restoring == .replace)
+            }
+            .buttonStyle(.row)
+            Button {
+                withAnimation(Motion.standard) { pending = nil }
+            } label: {
+                ActionRow(title: "Don't import it", symbol: "xmark")
+            }
+            .buttonStyle(.row)
+        }
+        .disabled(restoring != nil)
+    }
+
+    /// Reads and checks the picked file, off the main thread, then sets out what's in it.
+    private func read(_ url: URL) {
+        reading = true
+        Task {
+            defer { reading = false }
+            do {
+                let bundle = try await PickedFile.backup(url)
+                Haptics.selection()
+                withAnimation(Motion.standard) { pending = PendingBackup(name: url.lastPathComponent, bundle: bundle) }
+                UIAccessibility.post(notification: .announcement, argument: "Backup read. Merge it, replace everything with it, or leave it.")
+            } catch {
+                Haptics.warning()
+                app.toasts.show(error.localizedDescription, symbol: "exclamationmark.triangle")
+            }
+        }
     }
 
     // MARK: Headline
@@ -1818,26 +1906,23 @@ private struct DataSettings: View {
     }
 
     private func runImport(replace: Bool) {
-        guard let data = pendingImport else { return }
-        pendingImport = nil
-        confirmReplace = false
+        guard let pending, restoring == nil else { return }
+        restoring = replace ? .replace : .merge
         Task {
-            do {
-                let r = try await app.importBackup(data, replace: replace)
-                Haptics.success()
-                var said = "Imported \(r.chats) chats, \(r.messages) messages, \(r.memory) facts"
-                // What the file asked for and didn't get, so nothing is left a mystery.
-                if let host = r.skippedBaseURL.flatMap({ URL(string: $0)?.host() }) {
-                    said += ". Its API base URL (\(host)) was not applied"
-                } else if r.skippedKey {
-                    said += app.apiKey == nil ? ". The API key in the file was not imported; add yours in Connection" : ". Your own API key was kept"
-                }
-                app.toasts.show(said, symbol: "checkmark")
-                await measure()
-            } catch {
-                Haptics.warning()
-                app.toasts.show(error.localizedDescription, symbol: "exclamationmark.triangle")
+            let r = await app.importBackup(pending.bundle, replace: replace)
+            restoring = nil
+            withAnimation(Motion.standard) { self.pending = nil }
+            Haptics.success()
+            var said = "Imported \(r.chats) chats, \(r.messages) messages, \(r.memory) facts"
+            if r.unreadable > 0 { said += ". \(r.unreadable) entries in the file couldn't be read and were left out" }
+            // What the file asked for and didn't get, so nothing is left a mystery.
+            if let host = r.skippedBaseURL.flatMap({ URL(string: $0)?.host() }) {
+                said += ". Its API base URL (\(host)) was not applied"
+            } else if r.skippedKey {
+                said += app.apiKey == nil ? ". The API key in the file was not imported; add yours in Connection" : ". Your own API key was kept"
             }
+            app.toasts.show(said, symbol: "checkmark")
+            await measure()
         }
     }
 }

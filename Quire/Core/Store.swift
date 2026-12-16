@@ -80,12 +80,6 @@ final class Store {
         return kept
     }
 
-    /// One entry of a list, or nothing where it can't be read.
-    nonisolated private struct Lossy<E: Decodable>: Decodable {
-        let value: E?
-        init(from decoder: Decoder) throws { value = try? E(from: decoder) }
-    }
-
     /// A copy of a damaged file beside the original, under a name nothing else reads.
     private func setAside(_ url: URL) {
         let copy = url.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))")

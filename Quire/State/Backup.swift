@@ -13,6 +13,14 @@ nonisolated struct BackupBundle: Codable, Sendable {
     var memory: [MemoryEntry] = []
     var dayCosts: [DayCost] = []
     var settings: AppSettings? = nil
+    /// What reading a file found, never written to one: whether it has the two lists every backup
+    /// has, and how many entries in its lists couldn't be read and were left out.
+    var hasLists = true
+    var unreadable = 0
+
+    private enum CodingKeys: String, CodingKey {
+        case app, version, exportedAt, chats, messages, folders, presets, memory, dayCosts, settings
+    }
 
     init() {}
 
@@ -21,13 +29,68 @@ nonisolated struct BackupBundle: Codable, Sendable {
         app = c.lenient(.app, "")
         version = c.lenient(.version, 1)
         exportedAt = c.lenient(.exportedAt, 0)
-        chats = try c.decode([Chat].self, forKey: .chats)
-        messages = try c.decode([Message].self, forKey: .messages)
-        folders = c.lenient(.folders, [])
-        presets = c.lenient(.presets, [])
-        memory = c.lenient(.memory, [])
-        dayCosts = c.lenient(.dayCosts, [])
+        // An entry that can't be read costs only itself, never the rest of the file: a backup is
+        // often all that's left of what someone had.
+        let chatList = c.lossyList(.chats, of: Chat.self)
+        let messageList = c.lossyList(.messages, of: Message.self)
+        let folderList = c.lossyList(.folders, of: Folder.self)
+        let presetList = c.lossyList(.presets, of: Preset.self)
+        let memoryList = c.lossyList(.memory, of: MemoryEntry.self)
+        let costList = c.lossyList(.dayCosts, of: DayCost.self)
+        hasLists = chatList != nil && messageList != nil
+        chats = chatList?.kept ?? []
+        messages = messageList?.kept ?? []
+        folders = folderList?.kept ?? []
+        presets = presetList?.kept ?? []
+        memory = memoryList?.kept ?? []
+        dayCosts = costList?.kept ?? []
+        let lost = [chatList?.lost, messageList?.lost, folderList?.lost, presetList?.lost, memoryList?.lost, costList?.lost]
+        unreadable = lost.reduce(0) { $0 + ($1 ?? 0) }
         settings = c.lenient(.settings, nil)
+    }
+
+    /// A backup from a file's contents, or why it isn't one. It's a JSON object, from this app or
+    /// the web app, with its chats and messages in lists.
+    static func read(_ data: Data) throws -> BackupBundle {
+        let b: BackupBundle
+        do {
+            b = try JSONDecoder().decode(BackupBundle.self, from: data)
+        } catch let error as DecodingError {
+            if case .dataCorrupted = error { throw BackupError.notJSON }
+            throw BackupError.notQuire
+        } catch {
+            throw BackupError.notQuire
+        }
+        if b.app == "quire-presets" { throw BackupError.personas }
+        guard b.app == "quire", b.hasLists else { throw BackupError.notQuire }
+        return b
+    }
+}
+
+/// Reading a file picked in Files.
+nonisolated enum PickedFile {
+    /// Its contents, read off the main thread. The read goes through a file coordinator, which has
+    /// the file's provider (iCloud Drive, another app's storage) put it on this iPhone first, so a
+    /// file that's only in the cloud is fetched rather than failing to open.
+    @concurrent
+    static func read(_ url: URL) async throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var problem: NSError?
+        var contents: Result<Data, Error> = .failure(CocoaError(.fileReadUnknown))
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &problem) { readable in
+            contents = Result { try Data(contentsOf: readable) }
+        }
+        if let problem { throw problem }
+        return try contents.get()
+    }
+
+    /// A backup from a picked file, read and checked off the main thread, since a large one takes
+    /// a while and the page should go on answering meanwhile.
+    @concurrent
+    static func backup(_ url: URL) async throws -> BackupBundle {
+        let data = try await read(url)
+        return try BackupBundle.read(data)
     }
 }
 
@@ -48,15 +111,18 @@ struct ImportResult {
     var skippedBaseURL: String? = nil
     /// The file carried an API key that was left aside because this iPhone already has one.
     var skippedKey = false
+    /// Entries in the file that couldn't be read, and so weren't imported.
+    var unreadable = 0
 }
 
 nonisolated enum BackupError: LocalizedError {
-    case notJSON, notQuire, notPersonas
+    case notJSON, notQuire, notPersonas, personas
     var errorDescription: String? {
         switch self {
         case .notJSON: "That file isn't valid JSON."
         case .notQuire: "That file isn't a Quire backup."
         case .notPersonas: "That file isn't a Quire personas file."
+        case .personas: "That's a file of personas, not a backup. Import it in Personas, from the ⋯ menu."
         }
     }
 }
@@ -133,13 +199,9 @@ extension AppModel {
         return try writeTemp(try JSONEncoder().encode(b), name: "\(name).json")
     }
 
-    func importBackup(_ data: Data, replace: Bool) async throws -> ImportResult {
-        guard let probe = JSONValue.parse(data) else { throw BackupError.notJSON }
-        guard probe["app"]?.stringValue == "quire", probe["chats"]?.arrayValue != nil, probe["messages"]?.arrayValue != nil else {
-            throw BackupError.notQuire
-        }
-        let b = try JSONDecoder().decode(BackupBundle.self, from: data)
-
+    /// A backup already read and checked (`PickedFile.backup`), merged with what's here or put
+    /// in its place.
+    func importBackup(_ b: BackupBundle, replace: Bool) async -> ImportResult {
         // Stopped for good: a reply cut off here must not save itself over what's being imported.
         for s in sessions.values { s.markDeleted() }
         sessions = [:]
@@ -203,6 +265,7 @@ extension AppModel {
         store.saveMemory(memory)
 
         var result = ImportResult(chats: b.chats.count, messages: b.messages.count, memory: addedMemory, presets: b.presets.count)
+        result.unreadable = b.unreadable
         // Settings come across only when replacing. Merging a file in (an old backup of your own,
         // a chat someone sent you) adds what it holds and leaves how this Quire is set up alone.
         if replace, var s = b.settings {

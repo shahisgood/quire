@@ -17,6 +17,20 @@ extension KeyedDecodingContainer {
     nonisolated func lenient<T: Decodable>(_ key: Key, _ fallback: @autoclosure () -> T) -> T {
         (try? decodeIfPresent(T.self, forKey: key)) ?? fallback()
     }
+
+    /// A list of which an entry that can't be read costs only that entry: the entries that could
+    /// be read, and how many couldn't. Nil where there's no list under the key at all.
+    nonisolated func lossyList<E: Decodable>(_ key: Key, of type: E.Type) -> (kept: [E], lost: Int)? {
+        guard let all = try? decodeIfPresent([Lossy<E>].self, forKey: key) else { return nil }
+        let kept = all.compactMap(\.value)
+        return (kept, all.count - kept.count)
+    }
+}
+
+/// One entry of a list, or nothing where it can't be read.
+nonisolated struct Lossy<E: Decodable>: Decodable {
+    let value: E?
+    init(from decoder: Decoder) throws { value = try? E(from: decoder) }
 }
 
 // MARK: - Chats and messages
