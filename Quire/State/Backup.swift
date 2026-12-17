@@ -367,5 +367,8 @@ extension AppModel {
         settings = AppSettings()
         path = []
         startNewChat()
+        // Back as it was when first installed, setup and all.
+        SetupRecord.set(nil)
+        beginSetupIfNew()
     }
 }

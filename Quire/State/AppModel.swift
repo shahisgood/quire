@@ -104,6 +104,13 @@ final class AppModel {
     var settingsOpen = false
     var settingsPath: [Route] = []
 
+    /// First-launch setup is showing, over everything.
+    var setupOpen = false
+    /// Quire's picks were applied as this setup began, so they follow the catalogue until it ends
+    /// (see `QuirePicks.reconcile`). Not after a restore, or on a setup run again from About,
+    /// where the settings are already yours.
+    @ObservationIgnored var setupSeeded = false
+
     /// Chats given their one catch-up try at a smart title this launch.
     @ObservationIgnored var titleRetried: Set<String> = []
     /// Goes up when everything is erased or replaced from a backup. Work begun before then (a
@@ -144,6 +151,7 @@ final class AppModel {
         if !store.loadNotes.isEmpty { toasts.show(store.loadNotes.joined(separator: " "), symbol: "exclamationmark.triangle") }
         // Files made for sharing last time and never handed over.
         Exports.sweep()
+        beginSetupIfNew()
     }
 
     func persistSettings() {
@@ -723,6 +731,7 @@ final class AppModel {
         modelsById = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         catalogueFetchedAt = fetchedAt
         reconcileDefaults()
+        if setupSeeded { QuirePicks.reconcile(&settings, with: list) }
     }
 
     func refreshModels(force: Bool = false) async {
@@ -793,6 +802,47 @@ final class AppModel {
 
     func touchRecent(_ id: String) {
         settings.recentModelIds = Array(([id] + settings.recentModelIds.filter { $0 != id }).prefix(8))
+    }
+
+    // MARK: First-launch setup
+
+    /// Nothing in it yet: no chats, memory, personas or projects. Only then does setup offer to
+    /// restore a backup without asking first, since there's nothing here for it to replace.
+    var isEmpty: Bool { chats.isEmpty && memory.isEmpty && presets.isEmpty && folders.isEmpty }
+
+    /// Opens setup on a Quire with nothing in it, as a new install or erasing everything leaves
+    /// it, with Quire's picks applied the first time so the card shows them as they are.
+    func beginSetupIfNew() {
+        switch SetupRecord.decide(stage: SetupRecord.stage, hasKey: apiKey != nil, hasChats: !chats.isEmpty) {
+        case .none:
+            return
+        case .markDone:
+            SetupRecord.set(.done)
+        case .open(let seed):
+            if seed {
+                QuirePicks.apply(to: &settings)
+                SetupRecord.set(.started)
+            }
+            setupSeeded = true
+            QuirePicks.reconcile(&settings, with: models)
+            store.saveSettings(settings)
+            setupOpen = true
+        }
+    }
+
+    /// Setup again, from About: over everything, with your settings as they are.
+    func runSetupAgain() {
+        closeSettings()
+        searchOpen = false
+        setupSeeded = false
+        setupOpen = true
+    }
+
+    /// Setup is over, and from now on Quire opens as it always does.
+    func finishSetup() {
+        SetupRecord.set(.done)
+        setupSeeded = false
+        setupOpen = false
     }
 
     // MARK: Lifecycle

@@ -369,6 +369,17 @@ final class ChatSession {
         } else {
             r.mode = .off
         }
+        r.auto = nil
+        o.reasoning = r
+        setOverrides(o)
+    }
+
+    /// Auto from the composer: nothing asked for, so the model thinks as its maker set it up.
+    /// Stored as this chat's override like a level, with the mode under it left as it was.
+    func setThinkingAuto() {
+        var o = chat.settingsOverride ?? GenerationSettings()
+        var r = effectiveSettings.reasoning ?? ReasoningSettings()
+        r.auto = true
         o.reasoning = r
         setOverrides(o)
     }

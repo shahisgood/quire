@@ -242,31 +242,38 @@ struct ParamsEditor: View {
         let style = ReasoningStyle.detect(model)
         // A model that always thinks shows the level it's sent (Off as its lowest), as effort.
         let level = style.alwaysOnLevel(reasoning)
-        let shownMode = level == nil ? reasoning.mode : .effort
-        var modes: [(value: ReasoningSettings.Mode, label: String)] = []
+        let shown: ThinkingChoice = reasoning.isAuto ? .auto : ThinkingChoice(level == nil ? reasoning.mode : .effort)
+        // Auto first: it asks for nothing, so it suits every model.
+        var modes: [(value: ThinkingChoice, label: String)] = [(.auto, "Auto")]
         if style.canDisable { modes.append((.off, "Off")) }
         modes.append((.effort, "Effort"))
         // A budget only for models that take one (some reason at set levels and nothing else).
-        if style.defaultBudget > 0 || shownMode == .budget { modes.append((.budget, "Budget")) }
+        if style.defaultBudget > 0 || shown == .budget { modes.append((.budget, "Budget")) }
         return SettingsGroup(label: "Reasoning", detail: reasoningSummary(style, level), footer: Text(style.note)) {
             SettingRow("Thinking", detail: reasoningDetail(style, level),
-                       help: "Let the model think before answering. Thinking tokens are billed as output.",
+                       help: "Let the model think before answering. Thinking tokens are billed as output. Auto asks for nothing, so each model thinks as its maker set it up: some don't think unless asked, others think hard.",
                        overridden: isSet(\.reasoning), onInherit: overrideMode ? { target.reasoning = nil } : nil) {
                 EmptyView()
             } below: {
                 VStack(alignment: .leading, spacing: Space.m) {
-                    ChoiceStrip(options: modes, selection: Binding(get: { shownMode }, set: { m in
+                    ChoiceStrip(options: modes, selection: Binding(get: { shown }, set: { choice in
                         setReasoning { r in
+                            guard let m = choice.mode else {
+                                r.auto = true
+                                return
+                            }
+                            r.auto = nil
                             r.mode = m
                             if r.effort == nil { r.effort = .medium }
                             if m == .budget && r.maxTokens == nil { r.maxTokens = style.defaultBudget }
                         }
                     }), label: "Reasoning mode")
-                    if shownMode == .effort {
+                    if shown == .effort {
                         // None means no thinking, which a model that always thinks doesn't offer.
                         ChoiceStrip(options: style.efforts.filter { style.canDisable || $0 != ReasoningEffort.none }.map { (value: $0, label: shortLabel($0)) },
                                     selection: Binding(get: { level ?? reasoning.effort ?? .medium }, set: { e in
                                         setReasoning { r in
+                                            r.auto = nil
                                             r.mode = .effort
                                             r.effort = e
                                         }
@@ -274,7 +281,7 @@ struct ParamsEditor: View {
                                     label: "Effort")
                             .transition(.opacity.combined(with: .offset(y: -6)))
                     }
-                    if shownMode == .budget {
+                    if shown == .budget {
                         HStack(spacing: Space.m) {
                             Text("Thinking budget, in tokens")
                                 .font(.subheadline)
@@ -299,6 +306,7 @@ struct ParamsEditor: View {
     }
 
     private func reasoningSummary(_ style: ReasoningStyle, _ level: ReasoningEffort?) -> String {
+        if reasoning.isAuto { return "Auto" }
         if let level { return "\(level.label) effort" }
         return switch reasoning.mode {
         case .off: style.canDisable ? "Off" : "Always on"
@@ -308,6 +316,7 @@ struct ParamsEditor: View {
     }
 
     private func reasoningDetail(_ style: ReasoningStyle, _ level: ReasoningEffort?) -> String {
+        if reasoning.isAuto { return "Thinks as its maker set it up" }
         if let level { return "Always thinks; at \(level.rawValue) effort" }
         return switch reasoning.mode {
         case .off: style.canDisable ? "Answers straight away" : "This model always reasons"
@@ -591,6 +600,30 @@ struct ParamsEditor: View {
 /// What the sampling settings do to the choice of each next word, drawn on a typical spread of
 /// sixteen candidates, likeliest first: each bar is one word's chance. Temperature sharpens or
 /// flattens the spread; Top P, Top K and Min P take words out of the running, and those fade.
+/// What the editor's thinking strip offers: Auto beside the three modes, since Auto is kept
+/// beside the mode (see `ReasoningSettings.auto`) rather than being one.
+nonisolated private enum ThinkingChoice: Hashable {
+    case auto, off, effort, budget
+
+    init(_ mode: ReasoningSettings.Mode) {
+        switch mode {
+        case .off: self = .off
+        case .effort: self = .effort
+        case .budget: self = .budget
+        }
+    }
+
+    /// The mode it sets, or nil for Auto, which leaves the mode as it was.
+    var mode: ReasoningSettings.Mode? {
+        switch self {
+        case .auto: nil
+        case .off: .off
+        case .effort: .effort
+        case .budget: .budget
+        }
+    }
+}
+
 private struct NextWordOdds: View {
     let temperature: Double
     let topP: Double

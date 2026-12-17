@@ -126,6 +126,9 @@ struct RootView: View {
             .allowsHitTesting(app.searchOpen)
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : Motion.quick, value: app.searchOpen)
         }
+        // Setup covers everything until it's done: nothing under it takes a touch or is read out.
+        .allowsHitTesting(!app.setupOpen)
+        .accessibilityHidden(app.setupOpen)
         .environment(stage)
         .environment(chrome)
         .environment(pull)
@@ -165,6 +168,16 @@ struct RootView: View {
         // rather than whatever is underneath (the island, a sheet).
         .onAppear { ToastWindow.install(app: app) }
         .background(Color.qBase.ignoresSafeArea())
+        // First-launch setup, over everything (a toast aside). At launch it's already there, so
+        // the plain page lifts to show it.
+        .overlay {
+            ZStack {
+                if app.setupOpen {
+                    SetupView(finish: finishSetup)
+                        .transition(.setupLift)
+                }
+            }
+        }
         .overlay {
             if !landed {
                 Color.qBase
@@ -199,6 +212,24 @@ struct RootView: View {
         savedScreen = app.screen
         try? await Task.sleep(for: .milliseconds(30))
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.22)) { landed = true }
+    }
+
+    /// Setup's last step. A fresh chat on the models just chosen goes in front at once, under
+    /// setup, which then lifts away from it. After a restore there's no chat in front (you're in
+    /// Chats, with what came in), and that's where it opens.
+    private func finishSetup() {
+        if app.chatInFront != nil {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                app.startNewChat()
+                stage.place(app.chatInFront)
+            }
+        }
+        Haptics.success()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .timingCurve(0.23, 1, 0.32, 1, duration: 0.42)) {
+            app.finishSetup()
+        }
     }
 
     private func takeQuickAction() {

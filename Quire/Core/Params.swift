@@ -34,10 +34,10 @@ nonisolated struct ReasoningStyle: Sendable {
     /// For a model that turns away a request not to think, the level a setting runs at: Off at the
     /// lowest level the model has, None or a level it lacks at the nearest one above, and a budget,
     /// on a Claude model that takes none, at the setting's level. Nil where the setting is sent as
-    /// it is.
+    /// it is, and for Auto, which sends no level at all.
     func alwaysOnLevel(_ r: ReasoningSettings) -> ReasoningEffort? {
         let levels = efforts.filter { $0 != .none }
-        guard refusesOff, let lowest = levels.first else { return nil }
+        guard !r.isAuto, refusesOff, let lowest = levels.first else { return nil }
         let want: ReasoningEffort
         switch r.mode {
         case .off:
@@ -121,6 +121,9 @@ nonisolated enum RequestBuilder {
 
     static func reasoningPayload(_ r: ReasoningSettings?, model: ORModel?) -> JSONValue? {
         guard let r, let model, model.supportsReasoning else { return nil }
+        // Auto asks for nothing, so the model thinks as its maker set it up: on or off, and as
+        // hard as it likes. Only hiding the trace is still asked for.
+        if r.isAuto { return r.exclude ? ["exclude": true] : nil }
         let style = ReasoningStyle.detect(model)
         // A model that turns away a request not to think is sent a level it has, Off as its lowest.
         if let level = style.alwaysOnLevel(r) {

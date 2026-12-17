@@ -6,12 +6,12 @@ import SwiftUI
 // little dial and a few words on what it costs.
 
 /// The levels a chat's model thinks at, in order: Off first where the model can be told not to
-/// think, or Auto where it can't but keeps a level of its own when told none; the one in use; and
-/// the budget, for a chat that thinks to a token budget instead.
+/// think, then Auto, which asks for nothing, then the model's own levels; the one in use; and the
+/// budget, for a chat that thinks to a token budget instead.
 struct ThinkingLevels {
     nonisolated enum Level: Hashable, Identifiable, Sendable {
         case off
-        /// No level asked for, so the model thinks as hard as it likes.
+        /// Nothing asked for, so the model thinks as its maker set it up, as hard as it likes.
         case auto
         case effort(ReasoningEffort)
 
@@ -69,12 +69,10 @@ struct ThinkingLevels {
         let style = ReasoningStyle.detect(model)
         let efforts = style.efforts.filter { $0 != ReasoningEffort.none }
         var levels: [Level] = []
-        if style.canDisable {
-            levels.append(.off)
-        } else if !style.refusesOff, efforts.count > 1 {
-            // In Off's place, so the model's own level can be had back once another is picked.
-            levels.append(.auto)
-        }
+        if style.canDisable { levels.append(.off) }
+        // Wherever there's a level to choose, so the model's own can be had back once another is
+        // picked.
+        if efforts.count > 1 { levels.append(.auto) }
         levels += efforts.map(Level.effort)
         guard !levels.isEmpty else { return nil }
         self.levels = levels
@@ -82,7 +80,11 @@ struct ThinkingLevels {
         // Asked not to think, a model that can't be told so keeps its own level: its only one, or
         // whichever it likes.
         let unasked: Level = style.canDisable ? .off : (levels.count == 1 ? levels[0] : .auto)
-        if let level = style.alwaysOnLevel(r ?? ReasoningSettings()) {
+        if r?.isAuto == true {
+            // Nothing asked for: the model's own level, or its only one.
+            selected = levels.contains(.auto) ? .auto : levels.last
+            budget = nil
+        } else if let level = style.alwaysOnLevel(r ?? ReasoningSettings()) {
             // A model that always thinks shows the level it's sent, Off included.
             selected = .effort(level)
             budget = nil
@@ -117,14 +119,16 @@ struct ThinkingLevels {
     }
 
     /// How far round the dial a level sits: empty is Off, full is the model's most, and Auto
-    /// halfway, since the model thinks all the same. A model with one level sits full.
+    /// halfway, since the model thinks all the same. Auto isn't a step of its own, so the levels
+    /// sit where they would without it. A model with one level sits full.
     func fraction(of level: Level?) -> CGFloat {
-        guard let level, let i = levels.firstIndex(of: level) else { return 0 }
+        guard let level, levels.contains(level) else { return 0 }
         if level == .auto { return 0.5 }
-        let n = levels.count
+        let steps = levels.filter { $0 != .auto }
+        guard let i = steps.firstIndex(of: level) else { return 0 }
+        let n = steps.count
         guard n > 1 else { return 1 }
-        let ends = levels.first == .off || levels.first == .auto
-        return ends ? CGFloat(i) / CGFloat(n - 1) : CGFloat(i + 1) / CGFloat(n)
+        return steps.first == .off ? CGFloat(i) / CGFloat(n - 1) : CGFloat(i + 1) / CGFloat(n)
     }
 
     /// The word beside the dial in the message box.
@@ -194,8 +198,10 @@ struct ThinkingMenu: View {
 
     var body: some View {
         if let t = ThinkingLevels(session: session) {
-            // More than four rows and they tighten, so six levels still sit in a short window.
-            let rowHeight: CGFloat = t.levels.count + (t.budget == nil ? 0 : 1) > 4 ? 46 : 50
+            // More than four rows and they tighten, and again past six (Off, Auto and five levels),
+            // so the longest list still sits in a short window, never under a finger's 44 points.
+            let rows = t.levels.count + (t.budget == nil ? 0 : 1)
+            let rowHeight: CGFloat = rows > 6 ? 44 : (rows > 4 ? 46 : 50)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Thinking")
                     .font(.footnote.weight(.semibold))
@@ -275,8 +281,8 @@ struct ThinkingMenu: View {
         Haptics.selection()
         withAnimation(reduceMotion ? nil : .spring(duration: 0.5, bounce: 0.18)) {
             switch level {
-            // Off and Auto both ask for nothing: which it is, is the model's.
-            case .off, .auto: session.setThinking(nil)
+            case .off: session.setThinking(nil)
+            case .auto: session.setThinkingAuto()
             case .effort(let e): session.setThinking(e)
             }
         }

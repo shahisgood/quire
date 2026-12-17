@@ -274,9 +274,14 @@ nonisolated struct ReasoningSettings: Codable, Hashable, Sendable {
     var effort: ReasoningEffort?
     var maxTokens: Int?
     var exclude: Bool
+    /// iOS only: Auto, which asks for nothing, so each model thinks as its maker set it up. It sits
+    /// beside the mode rather than being a mode of its own, so the web app and builds before 2.0.8
+    /// read the mode under it as before and never meet a value they don't know. Nil when it's off,
+    /// so a file without Auto is written exactly as it always was.
+    var auto: Bool?
 
-    init(mode: Mode = .off, effort: ReasoningEffort? = .medium, maxTokens: Int? = nil, exclude: Bool = false) {
-        self.mode = mode; self.effort = effort; self.maxTokens = maxTokens; self.exclude = exclude
+    init(mode: Mode = .off, effort: ReasoningEffort? = .medium, maxTokens: Int? = nil, exclude: Bool = false, auto: Bool? = nil) {
+        self.mode = mode; self.effort = effort; self.maxTokens = maxTokens; self.exclude = exclude; self.auto = auto
     }
 
     init(from decoder: Decoder) throws {
@@ -285,7 +290,11 @@ nonisolated struct ReasoningSettings: Codable, Hashable, Sendable {
         effort = c.lenient(.effort, .medium)
         maxTokens = c.lenient(.maxTokens, nil)
         exclude = c.lenient(.exclude, false)
+        auto = c.lenient(.auto, nil)
     }
+
+    /// Nothing is asked of the model about thinking (see `auto`).
+    var isAuto: Bool { auto == true }
 }
 
 nonisolated struct ProviderSettings: Codable, Hashable, Sendable {

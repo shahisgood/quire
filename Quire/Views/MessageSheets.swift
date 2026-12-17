@@ -155,7 +155,9 @@ struct MessageInfoSheet: View {
                     if let m = s.maxTokens { LabeledContent("Max tokens", value: m.formatted()) }
                     if let r = s.reasoning {
                         // A model that always thinks ran at the level it was sent, Off included.
-                        if let level = ReasoningStyle.detect(app.model(message.modelId)).alwaysOnLevel(r) {
+                        if r.isAuto {
+                            LabeledContent("Reasoning", value: "Auto")
+                        } else if let level = ReasoningStyle.detect(app.model(message.modelId)).alwaysOnLevel(r) {
                             LabeledContent("Reasoning", value: level.label)
                         } else if r.mode != .off {
                             LabeledContent("Reasoning", value: r.mode == .effort ? (r.effort ?? .medium).label : "\(r.maxTokens ?? 0) tokens")

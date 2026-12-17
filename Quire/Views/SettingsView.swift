@@ -1336,7 +1336,7 @@ private struct AppearanceSettings: View {
 /// The four themes as paint cards, two by two: each one's colours run dark to light across its
 /// swatch, with its name and what it's made of beneath. The ring slides to the one you pick, and
 /// the app re-colours around you as it does.
-private struct ThemePicker: View {
+struct ThemePicker: View {
     let selection: AppTheme
     let pick: (AppTheme) -> Void
     @Namespace private var ring
@@ -1426,7 +1426,7 @@ private struct ThemePicker: View {
 /// The typeface, chosen from three specimens side by side. Each card sets "Aa" in its own face
 /// over its name and a word for its character; the accent ring slides to the one you pick, and
 /// the whole app changes with it.
-private struct TypefacePicker: View {
+struct TypefacePicker: View {
     let selection: Typeface
     /// Geist's card shows its chosen cut.
     let geist: GeistStyle
@@ -1953,6 +1953,7 @@ private struct AboutView: View {
             kept.entrance(shown, delay: 0.12)
             colophon.entrance(shown, delay: 0.15)
             elsewhere.entrance(shown, delay: 0.15)
+            setupAgain.entrance(shown, delay: 0.15)
             maker.entrance(shown, delay: 0.15)
             closing.entrance(shown, delay: 0.15)
         }
@@ -2226,6 +2227,22 @@ private struct AboutView: View {
             web("Credits", "Your balance, and topping it up", "https://openrouter.ai/settings/credits")
             web("Models", "Everything you can talk to, with prices", "https://openrouter.ai/models")
             web("Privacy policy", "How OpenRouter handles what you send", "https://openrouter.ai/privacy")
+        }
+    }
+
+    // MARK: Setup
+
+    /// The first-launch setup once more: OpenRouter, then the one card of choices, showing your
+    /// settings as they are rather than Quire's picks.
+    private var setupAgain: some View {
+        SettingsGroup(footer: Text("Goes through connecting to OpenRouter and the main choices again, starting from your settings as they are now.")) {
+            Button {
+                Haptics.tap()
+                withAnimation(Motion.standard) { app.runSetupAgain() }
+            } label: {
+                ActionRow(title: "Run setup again", symbol: "sparkles")
+            }
+            .buttonStyle(.row)
         }
     }
 

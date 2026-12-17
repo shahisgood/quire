@@ -14,6 +14,11 @@ struct QuireMark: View {
     var width: CGFloat = 64
     var breathing = false
     var playful = false
+    /// Starts blank and writes itself out once, as it first appears (setup's welcome).
+    var writesOnAppear = false
+    /// While it writes itself out, whether it's still in front: once it isn't, the pen's ticks
+    /// are no longer felt.
+    var active = true
     var onWritten: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var written: CGFloat = 3
@@ -21,18 +26,61 @@ struct QuireMark: View {
     @State private var caret: CGFloat = 0
     @State private var writing = false
     @State private var stamp = false
+    /// The writing on appearing has begun, so the blank page it starts from has been left.
+    @State private var begun = false
+    @State private var hushed = false
 
     var body: some View {
-        let mark = MarkDrawing(width: width, written: written, caret: caret,
+        // Blank, with the caret ready, until the writing begins: never drawn whole first and then
+        // wiped. Under Reduce Motion it's simply there, written.
+        let blank = writesOnAppear && !begun && !reduceMotion
+        let mark = MarkDrawing(width: width, written: blank ? 0 : written, caret: blank ? 1 : caret,
                                breathes: breathing && !writing && !reduceMotion)
             .scaleEffect(stamp ? 1.08 : 1)
             .accessibilityHidden(true)
-        if playful {
-            mark
-                .contentShape(.rect)
-                .onTapGesture(count: 3, perform: write)
-        } else {
-            mark
+        Group {
+            if playful {
+                mark
+                    .contentShape(.rect)
+                    .onTapGesture(count: 3, perform: write)
+            } else {
+                mark
+            }
+        }
+        .onAppear(perform: writeIn)
+        .onChange(of: active) { _, now in if !now { hushed = true } }
+    }
+
+    /// The first writing, from a blank page: a beat to settle, the three lines at a writing pace,
+    /// a soft tick as each one ends, then the caret squares up into the mark's cursor.
+    private func writeIn() {
+        guard writesOnAppear, !begun, !reduceMotion else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            written = 0
+            caret = 1
+            begun = true
+        }
+        writing = true
+        let rest = 0.35, pen = 2.1
+        withAnimation(.linear(duration: pen).delay(rest)) { written = 3 } completion: {
+            if !hushed { Haptics.tap() }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) {
+                caret = 0
+                stamp = true
+            } completion: {
+                withAnimation(Motion.bouncy) { stamp = false }
+            }
+            writing = false
+            onWritten()
+        }
+        for line in 0..<3 {
+            let at = rest + pen * (Double(line) + MarkDrawing.lineShare) / 3
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(at))
+                if !hushed { Haptics.soft() }
+            }
         }
     }
 
