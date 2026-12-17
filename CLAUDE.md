@@ -1,6 +1,6 @@
 # Quire
 
-Quire is an iPhone chat client for OpenRouter, written in SwiftUI for iOS 26. Each person installs it on their own phone from an unsigned IPA. README.md says what the app does and how to install it; DECISIONS.md says why it works the way it does and lists what hasn't been checked. Read the DECISIONS.md section for any area before changing it.
+Quire is an iPhone chat client for OpenRouter, written in SwiftUI for iOS 26. Each person installs it on their own phone from an unsigned IPA. README.md says what the app is and how to install it, FEATURES.md goes through everything it does, and DECISIONS.md says why it works the way it does and lists what hasn't been checked. Read the DECISIONS.md section for any area before changing it.
 
 ## Branches
 
@@ -27,7 +27,7 @@ Work on the branch your task names. The owner also runs other agents on their ow
 - **Comments:** they say why, in plain full sentences, and so do README and DECISIONS. Match that voice, including the British spelling.
 - **Releases:**
   - bump `MARKETING_VERSION` in `project.yml`;
-  - update README for anything a user would notice;
+  - update README and FEATURES for anything a user would notice;
   - update DECISIONS for any choice with a reason;
   - once a build of `main` with the new version goes green, it publishes a GitHub release whose notes are the commit messages since the last release. A cloud session isn't permitted to create or edit a release (the request is refused with a 403), and only the owner can change the notes afterwards, so write those messages for the person installing it.
 - **Where things live:**
