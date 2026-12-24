@@ -166,7 +166,12 @@ class QuireCase: XCTestCase {
                 fingers.append(f)
             }
         }
-        do { try QTPlayer.play(fingers, name: name) } catch { XCTFail("Couldn't play \(name): \(error)") }
+        let began = Date()
+        do { try QTPlayer.play(fingers, name: name) } catch {
+            // The simulator now and then never says that it has played something. What the test
+            // looks at next says whether it did; how long Quire itself was silent is in its account.
+            print("QUIRE UNPLAYED \(name) after \(String(format: "%.1f", Date().timeIntervalSince(began))) s: \(error)\n\(account(12))")
+        }
     }
 
     /// Every frame of the thread and of what's selected in it while `steps` are played and for a

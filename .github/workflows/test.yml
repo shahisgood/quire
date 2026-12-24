@@ -122,7 +122,9 @@ jobs:
 
       - name: Collect pictures
         if: always()
-        run: xcrun xcresulttool export attachments --path result.xcresult --output-path pictures || true
+        run: |
+          mkdir -p accounts && cp /tmp/quire-test/accounts/*.txt /tmp/quire-test/account.txt accounts/ || true
+          xcrun xcresulttool export attachments --path result.xcresult --output-path pictures || true
 
       - name: Keep what it saw
         if: always()
@@ -133,5 +135,6 @@ jobs:
             test.log
             pictures
             stuck
+            accounts
           if-no-files-found: ignore
           retention-days: 7

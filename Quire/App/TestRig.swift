@@ -116,6 +116,10 @@ enum TestRig {
     nonisolated private static let account: FileHandle? = {
         let file = shared.appendingPathComponent("account.txt")
         try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        // The last run's account is kept beside it, to be read whole once the tests are over.
+        let kept = shared.appendingPathComponent("accounts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: file, to: kept.appendingPathComponent("\(Int(Date().timeIntervalSince1970)).txt"))
         FileManager.default.createFile(atPath: file.path, contents: nil)
         return try? FileHandle(forWritingTo: file)
     }()
