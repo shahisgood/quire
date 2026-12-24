@@ -251,24 +251,11 @@ struct ComposerView: View {
         // Soft, the box takes a tap only to put the strip away, once the finger that raised the
         // strip has lifted. A cover does that rather than turning the box's touches off, which
         // took the keyboard with them and folded an open box down under the strip.
-        .overlay {
-            if photoRow && !plusDown {
-                Color.clear
-                    .contentShape(.rect(cornerRadius: Radius.composer, style: .continuous))
-                    .onTapGesture { closeRow() }
-                    .accessibilityHidden(true)
-            }
-        }
+        .overlay { TapCover(active: photoRow && !plusDown) { closeRow() } }
         .padding(.leading, wide ? Self.inset : ChromeMetrics.besideCircle)
         .padding(.trailing, wide ? Self.inset : ChromeMetrics.side)
         .padding(.bottom, bottomSpace)
-        .background {
-            if photoRow {
-                Color.clear
-                    .contentShape(.rect)
-                    .onTapGesture { closeRow() }
-            }
-        }
+        .background { TapCover(active: photoRow) { closeRow() } }
         .background { HomeIndicator.Probe(inset: $homeInset) }
         .animation(Self.focusAnimation(opening: !collapsed, reduceMotion: reduceMotion), value: collapsed)
         .animation(Self.focusAnimation(opening: focused, reduceMotion: reduceMotion), value: focused)
@@ -405,16 +392,9 @@ struct ComposerView: View {
                 .allowsHitTesting(expandable)
                 .animation(reduceMotion ? nil : Motion.quick, value: expandable)
         }
-        .overlay {
-            // The text takes its own touches, so while a window is open something else stands over
-            // it: a tap there closes the window and leaves the keyboard as it was.
-            if panels.open != nil {
-                Color.clear
-                    .contentShape(.rect)
-                    .onTapGesture { panels.close() }
-                    .accessibilityHidden(true)
-            }
-        }
+        // The text takes its own touches, so while a window is open something else stands over it: a
+        // tap there closes the window and leaves the keyboard as it was.
+        .overlay { TapCover(active: panels.open != nil) { panels.close() } }
         // Open, the text starts a standard space in from the box's edge.
         .padding(.horizontal, collapsed ? Space.xxs : Space.l - Self.inset)
         .padding(.bottom, collapsed ? 0 : Space.m)

@@ -18,7 +18,7 @@ Work on the branch your task names. The owner also runs other agents on their ow
   - the upload step finding no `errors.txt` on a build that succeeded.
   
   Any other warning is something to fix.
-- The Tests workflow (`.github/workflows/test.yml`) runs on every push to a `claude/` branch: it builds Quire for a simulated iPhone, runs the unit tests in `Tests/`, and drives Quire by touch in `UITests/`. Each part's log and pictures are kept with the run (`saw-<part>`). `Quire/App/TestRig.swift` gives the tests a Quire of their own, with made-up chats and stand-in models, and is only in debug builds. A new push cancels a run still going.
+- The Tests workflow (`.github/workflows/test.yml`) runs on every push to a `claude/` branch: it builds Quire for a simulated iPhone, runs the unit tests in `Tests/`, and drives Quire by touch in `UITests/`. Which tests a push runs, and which only run when the workflow is started by hand, is in `.github/test-parts.py`. Each part's log and pictures are kept with the run (`saw-<part>`). `Quire/App/TestRig.swift` gives the tests a Quire of their own, with made-up chats and stand-in models, and is only in debug builds. A new push cancels a run still going.
 - A simulator can't show how something feels. The owner tests on the phone, so finish each change with a short list of what to try there.
 
 ## Code

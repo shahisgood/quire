@@ -30,11 +30,19 @@ final class SelectionTests: QuireCase {
         let end = probe()?.offset ?? 0
         for _ in 0..<8 where end - (probe()?.offset ?? 0) < 700 {
             play([.drag([CGPoint(x: x, y: size.height * 0.3), CGPoint(x: x, y: size.height * 0.62)], at: 0, lasting: 1, rest: 0.3)])
-            pause(0.5)
+            threadAtRest()
         }
+        threadAtRest()
         print("QUIRE reading \(Int(end - (probe()?.offset ?? 0))) above the end")
         if end - (probe()?.offset ?? 0) < 300 { print(account(30)) }
         pause(0.6)
+    }
+
+    private func nothingPicked() {
+        print(account(25))
+        if silent { print("QUIRE SILENT\n\(dump())") }
+        shot("nothing picked")
+        XCTFail("nothing picked")
     }
 
     private var middle: CGPoint { CGPoint(x: size.width * 0.45, y: size.height * 0.42) }
@@ -62,7 +70,7 @@ final class SelectionTests: QuireCase {
         reading()
         play([.press(middle, at: 0, held: 0.7)])
         pause(0.8)
-        guard let before = probe(), let end = before.handles?.last, let foot = before.foot else { return XCTFail("nothing picked") }
+        guard let before = probe(), let end = before.handles?.last, let foot = before.foot else { return nothingPicked() }
         let grip = CGPoint(x: end[0], y: end[2] + 6)
         let frames = traced([.drag([grip, CGPoint(x: size.width * 0.5, y: foot - 90), CGPoint(x: size.width * 0.55, y: foot - 14)],
                                    at: 0, lasting: 0.9, rest: 2.2, held: 0.12)], name: "end handle at the foot")
@@ -81,7 +89,7 @@ final class SelectionTests: QuireCase {
         reading()
         play([.press(middle, at: 0, held: 0.7)])
         pause(0.8)
-        guard let before = probe(), let start = before.handles?.first else { return XCTFail("nothing picked") }
+        guard let before = probe(), let start = before.handles?.first else { return nothingPicked() }
         let grip = CGPoint(x: start[0], y: start[1] - 6)
         let frames = traced([.drag([grip, CGPoint(x: size.width * 0.5, y: 200), CGPoint(x: size.width * 0.45, y: 128)],
                                    at: 0, lasting: 0.9, rest: 2.2, held: 0.12)], name: "start handle at the top")
@@ -136,7 +144,7 @@ final class SelectionTests: QuireCase {
         tell("held over the keyboard", frames)
         let ys = frames.map(\.offset)
         XCTAssertLessThan((ys.max() ?? 0) - (ys.min() ?? 0), 2, "the words stay under the finger")
-        XCTAssertGreaterThan(probe()?.selected ?? 0, 0)
+        XCTAssert(waitFor(2) { ($0.selected ?? 0) > 0 }, "the word is picked")
         shot("held over the keyboard")
     }
 
@@ -146,7 +154,7 @@ final class SelectionTests: QuireCase {
         play([.press(middle, at: 0, held: 0.7)])
         pause(0.8)
         // The start handle dragged to the start of a line: its knob stands in the margin.
-        guard let start = probe()?.handles?.first else { return XCTFail("nothing picked") }
+        guard let start = probe()?.handles?.first else { return nothingPicked() }
         play([.drag([CGPoint(x: start[0], y: start[1] - 6), CGPoint(x: 21, y: start[1] - 4)], at: 0, lasting: 0.5, rest: 0.2, held: 0.12)])
         pause(0.6)
         guard let edge = probe()?.handles?.first, let length = probe()?.selected else { return XCTFail("let go") }

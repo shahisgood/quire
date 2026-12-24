@@ -105,14 +105,7 @@ struct ChatView: View {
                 }
             }
             // While the strip of photos is up over the box, a tap anywhere else puts it away.
-            .overlay {
-                if chrome.photoRow {
-                    Color.clear
-                        .contentShape(.rect)
-                        .onTapGesture { chrome.photoRow = false }
-                        .accessibilityHidden(true)
-                }
-            }
+            .overlay { TapCover(active: chrome.photoRow) { chrome.photoRow = false } }
             // Outside the keyboard's tap and swipe, so working a window never puts the keyboard away.
             .overlay {
                 PanelLayer(panels: panels) { panel in

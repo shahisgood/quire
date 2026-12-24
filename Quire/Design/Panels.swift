@@ -406,6 +406,23 @@ struct PanelCard<Content: View>: View {
 
 // MARK: - Pieces
 
+/// Takes every tap over what it covers while it's `active`, and none from that moment on. Always
+/// there, and only ever switched on and off: added and taken away with what it's for, it went on
+/// catching taps for as long as that took to fade, up to half a second in which the button under
+/// it did nothing (2.0.9).
+struct TapCover: View {
+    let active: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Color.clear
+            .contentShape(.rect)
+            .onTapGesture(perform: onTap)
+            .allowsHitTesting(active)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A row lights up the moment the finger lands, as a menu's does.
 struct PanelRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {

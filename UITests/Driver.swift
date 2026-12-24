@@ -162,6 +162,13 @@ class QuireCase: XCTestCase {
                                            y: points[i].y + (points[i + 1].y - points[i].y) * u), time: t)
                     }
                 }
+                // A finger that rests still trembles. Without that, the last thing seen of it is it
+                // moving, and a scroll it lets go of flies on.
+                if rest > 0.05, let end = points.last {
+                    for n in 1...max(1, Int(rest / 0.016)) {
+                        f.move(to: CGPoint(x: end.x, y: end.y + (n % 2 == 0 ? 0.2 : -0.2)), time: t + Double(n) * 0.016 * 0.98)
+                    }
+                }
                 f.lift(at: t + max(rest, 0.004))
                 fingers.append(f)
             }
@@ -205,6 +212,20 @@ class QuireCase: XCTestCase {
             pause(0.2)
         }
     }
+
+    /// Waits for the thread to stop where it is.
+    func threadAtRest() {
+        var last: Double? = nil
+        for _ in 0..<40 {
+            let now = probe()?.offset
+            if now != nil, now == last { return }
+            last = now
+            pause(0.25)
+        }
+    }
+
+    /// Quire hasn't written its note for two seconds: its main thread has stopped.
+    var silent: Bool { (probe().map { Date().timeIntervalSince1970 - $0.time } ?? 99) > 2 }
 
     func open(_ title: String) {
         tap(row(title))

@@ -2,8 +2,8 @@ name: Tests
 
 # Builds Quire once for a simulated iPhone, then runs its tests side by side: the code that isn't
 # about the screen (Tests/), and Quire itself driven by touch (UITests/). Runs on every push to a
-# working branch, or by hand. What each part saw is kept with the run: the pictures it took, and
-# its log.
+# working branch, or by hand, when it runs the long hunts too (see test-parts.py). What each part saw
+# is kept with the run: the pictures it took, its log, and Quire's own account of what it did.
 
 on:
   push:
@@ -21,8 +21,14 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 30
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Choose the tests
+        id: parts
+        run: python3 .github/test-parts.py "${{ github.event_name }}" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -66,22 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: leaving
-            phone: iPhone 11
-            only: -only-testing:QuireUITests/LeavingTests/testInAndOutOverAndOver -only-testing:QuireUITests/LeavingTests/testCircleSoonAfterOpening -only-testing:QuireUITests/LeavingTests/testSwipeSoonAfterOpening
-          - part: leaving-at-random
-            phone: iPhone 11
-            only: -only-testing:QuireUITests/LeavingTests/testTouchesWhileLeaving -only-testing:QuireUITests/LeavingTests/testLeavingWithTheKeyboard -only-testing:QuireUITests/LeavingTests/testThumbsAtRandom
-          - part: leaving-more
-            phone: iPhone 11
-            only: -only-testing:QuireUITests/LeavingTests/testMoreThumbsAtRandom -only-testing:QuireUITests/LeavingTests/testThumbsWhileTheScreenIsRead
-          - part: logic-box-and-selection
-            phone: iPhone 11
-            only: -only-testing:QuireTests -only-testing:QuireUITests/BoxTests -only-testing:QuireUITests/SelectionTests
-          - part: long-chats-and-looks
-            phone: iPhone 17 Pro
-            only: -only-testing:QuireUITests/LongChatTests -only-testing:QuireUITests/LookTests
+        include: ${{ fromJSON(needs.build.outputs.parts) }}
     steps:
       - uses: actions/checkout@v5
 
@@ -107,6 +98,8 @@ jobs:
           # Quire sees the simulated iPhone's photos without asking, for the strip and the grid.
           xcrun simctl install "$UDID" "$(find Products -maxdepth 2 -name Quire.app | head -1)"
           xcrun simctl privacy "$UDID" grant photos app.quire.ios || true
+          # Opened once before anything is timed: the first time, the simulator is still loading.
+          xcrun simctl launch "$UDID" app.quire.ios -quire-test && sleep 8; xcrun simctl terminate "$UDID" app.quire.ios || true
 
       - name: Test
         run: |

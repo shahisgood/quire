@@ -236,10 +236,8 @@ struct ThinkingMenu: View {
                     Text(about)
                         .font(.caption)
                         .foregroundStyle(Color.qInk2)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
                 }
-                .multilineTextAlignment(.leading)
                 Spacer(minLength: Space.s)
                 Image(systemName: "checkmark")
                     .font(.subheadline.weight(.semibold))

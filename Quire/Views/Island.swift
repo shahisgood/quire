@@ -151,21 +151,23 @@ struct Island: View {
                 edge(width: w, height: geo.size.height, top: top)
                 footGuard(width: w, height: geo.size.height, top: top)
                 newChat(width: w, top: top)
-                if touch.recents != nil {
-                    Color.qBase.opacity(0.45)
-                        .frame(width: w, height: geo.size.height)
-                        .contentShape(.rect)
-                        .onTapGesture { dismissRecents() }
-                        .transition(.opacity)
-                        .accessibilityLabel("Close")
-                        .accessibilityAddTraits(.isButton)
-                }
+                // Always here, and clear until there's something to put away: fading out, it takes
+                // no taps (see `TapCover`).
+                Color.qBase.opacity(touch.recents != nil ? 0.45 : 0)
+                    .frame(width: w, height: geo.size.height)
+                    .contentShape(.rect)
+                    .onTapGesture { dismissRecents() }
+                    .allowsHitTesting(touch.recents != nil)
+                    .accessibilityLabel("Close")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHidden(touch.recents == nil)
                 lens(width: w, top: top)
                 marks(width: w, top: top)
                 folded(top: top)
                 touchArea(width: w, top: top)
                 namePill(width: w, top: top)
-                recents(width: w, top: top)
+                ZStack { recents(width: w, top: top) }
+                    .allowsHitTesting(touch.recents != nil)
             }
             .frame(width: w, height: geo.size.height, alignment: .topLeading)
         }

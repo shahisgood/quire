@@ -350,23 +350,25 @@ final class ReplyUITextView: UITextView {
     /// into the empty space below.
     override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
         super.selectionRects(for: range).map { r in
-            let tight = linesOnly(r.rect)
+            // (The two ends come as rects with no width of their own, one line each.)
+            let tight = linesOnly(r.rect, one: r.rect.width < 1)
             return tight == r.rect ? r : TrimmedSelectionRect(r, rect: tight)
         }
     }
 
     override func caretRect(for position: UITextPosition) -> CGRect {
-        linesOnly(super.caretRect(for: position))
+        linesOnly(super.caretRect(for: position), one: true)
     }
 
     /// `r` cut down to the used part of the lines at its top and bottom: never into the space a
-    /// paragraph leaves after its last line, or above its first.
-    private func linesOnly(_ r: CGRect) -> CGRect {
+    /// paragraph leaves after its last line, or above its first. `one`: it stands on a single line,
+    /// so its foot is that line's, even where the gap below belongs to the paragraph after.
+    private func linesOnly(_ r: CGRect, one: Bool = false) -> CGRect {
         guard !r.isNull, !r.isInfinite, r.height > 2, layoutManager.numberOfGlyphs > 0 else { return r }
         let inset = textContainerInset
         let x = r.midX - inset.left
         let topGlyph = layoutManager.glyphIndex(for: CGPoint(x: x, y: r.minY - inset.top + 0.5), in: textContainer)
-        let bottomGlyph = layoutManager.glyphIndex(for: CGPoint(x: x, y: r.maxY - inset.top - 0.5), in: textContainer)
+        let bottomGlyph = one ? topGlyph : layoutManager.glyphIndex(for: CGPoint(x: x, y: r.maxY - inset.top - 0.5), in: textContainer)
         let topUsed = layoutManager.lineFragmentUsedRect(forGlyphAt: topGlyph, effectiveRange: nil)
         let bottomUsed = layoutManager.lineFragmentUsedRect(forGlyphAt: bottomGlyph, effectiveRange: nil)
         let top = max(r.minY, topUsed.minY + inset.top)

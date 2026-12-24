@@ -10,7 +10,8 @@ final class LookTests: QuireCase {
         // Long enough for whatever is opening to have opened, on a slow Mac too.
         pause(1.5)
         shot(name)
-        guard audit else { return }
+        // Apple's audit takes some minutes, so it's asked for by hand (see test.yml).
+        guard audit, ProcessInfo.processInfo.environment["AUDIT"] == "1" else { return }
         do {
             try app.performAccessibilityAudit(for: [.dynamicType, .hitRegion, .sufficientElementDescription, .elementDetection, .trait, .textClipped]) { issue in
                 let what = "\(name): \(issue.compactDescription) \(issue.element?.debugDescription.split(separator: "\n").first(where: { $0.contains("→") || $0.contains("label") }) ?? "")"
