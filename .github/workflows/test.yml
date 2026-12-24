@@ -67,17 +67,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: logic
-            only: -only-testing:QuireTests
           - part: leaving
-            only: -only-testing:QuireUITests/LeavingTests/testCircleSoonAfterOpening -only-testing:QuireUITests/LeavingTests/testSwipeSoonAfterOpening
+            only: -only-testing:QuireUITests/LeavingTests/testInAndOutOverAndOver -only-testing:QuireUITests/LeavingTests/testCircleSoonAfterOpening -only-testing:QuireUITests/LeavingTests/testSwipeSoonAfterOpening
           - part: leaving-at-random
             only: -only-testing:QuireUITests/LeavingTests/testTouchesWhileLeaving -only-testing:QuireUITests/LeavingTests/testLeavingWithTheKeyboard -only-testing:QuireUITests/LeavingTests/testThumbsAtRandom
-          - part: box-and-selection
-            only: -only-testing:QuireUITests/BoxTests -only-testing:QuireUITests/SelectionTests
+          - part: logic-box-and-selection
+            only: -only-testing:QuireTests -only-testing:QuireUITests/BoxTests -only-testing:QuireUITests/SelectionTests
           - part: long-chats-and-looks
             only: -only-testing:QuireUITests/LongChatTests -only-testing:QuireUITests/LookTests
     steps:
+      - uses: actions/checkout@v5
+
       - uses: actions/download-artifact@v6
         with:
           name: products
@@ -100,6 +100,9 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
+          # Beside the tests: samples a Quire that has stopped answering.
+          bash .github/watch-for-a-standstill.sh > /dev/null 2>&1 &
+          trap "kill $! || true" EXIT
           xcodebuild test-without-building -xctestrun "$(ls Products/*.xctestrun | head -1)" \
             -destination "id=$UDID" -resultBundlePath result.xcresult ${{ matrix.only }} \
             -parallel-testing-enabled NO 2>&1 | tee test.log | grep -E "QUIRE|Test Case|error:|Executed|\*\*"
@@ -116,5 +119,6 @@ jobs:
           path: |
             test.log
             pictures
+            stuck
           if-no-files-found: ignore
           retention-days: 7

@@ -62,12 +62,13 @@ class QuireCase: XCTestCase {
 
     /// Opens Quire on its seeded chats, at Chats unless told otherwise.
     func launch(land: String = "chats", extra: [String] = []) {
-        for file in ["probe.json", "dump.txt", "ask"] { try? FileManager.default.removeItem(at: Self.shared.appendingPathComponent(file)) }
+        for file in ["probe.json", "dump.txt", "ask", "standstill", "sampled"] { try? FileManager.default.removeItem(at: Self.shared.appendingPathComponent(file)) }
         app.terminate()
         app.launchArguments = ["-quire-test", "-quire-land", land, "-ApplePersistenceIgnoreState", "YES"] + extra
         app.launch()
         _ = waitFor(8) { _ in true }
         pause(0.5)
+        size = app.frame.size
     }
 
     // MARK: Reading
@@ -99,7 +100,18 @@ class QuireCase: XCTestCase {
             pause(0.05)
             if let s = try? String(contentsOf: file, encoding: .utf8) { return s }
         }
-        return "no answer from the main thread"
+        // The Mac it runs on takes a sample of what Quire is stuck in (see `watch-for-a-standstill.sh`).
+        let sampled = Self.shared.appendingPathComponent("sampled")
+        FileManager.default.createFile(atPath: Self.shared.appendingPathComponent("standstill").path, contents: Data())
+        for _ in 0..<300 where !FileManager.default.fileExists(atPath: sampled.path) { pause(0.1) }
+        try? FileManager.default.removeItem(at: sampled)
+        return "NO ANSWER from the main thread"
+    }
+
+    /// The last of what Quire says it did.
+    func account(_ lines: Int = 40) -> String {
+        let all = (try? String(contentsOf: Self.shared.appendingPathComponent("account.txt"), encoding: .utf8)) ?? ""
+        return all.split(separator: "\n").suffix(lines).map { "    " + $0 }.joined(separator: "\n")
     }
 
     func shot(_ name: String) {
@@ -111,7 +123,8 @@ class QuireCase: XCTestCase {
 
     // MARK: Places on the screen
 
-    var size: CGSize { app.frame.size }
+    /// Asked for once a launch: every question to Quire takes a moment of its main thread.
+    private(set) var size = CGSize(width: 402, height: 874)
     var circle: CGPoint { CGPoint(x: 43, y: size.height - 53) }
     var newChat: CGPoint { CGPoint(x: size.width - 43, y: size.height - 53) }
     var box: CGPoint { CGPoint(x: size.width * 0.55, y: size.height - 53) }

@@ -185,7 +185,10 @@ struct StackSwipes: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard allowed(g), let view = touch.view, !Self.claims(view) else { return false }
+            guard allowed(g), let view = touch.view, !Self.claims(view) else {
+                if g === pullPan { rigNote("pull turned away: allowed \(allowed(g)), on \(touch.view.map { "\(type(of: $0))" } ?? "nothing")") }
+                return false
+            }
             touched = view
             return true
         }
@@ -200,9 +203,15 @@ struct StackSwipes: UIViewRepresentable {
             let d = hypot(v.x, v.y) > 80 ? v : pan.translation(in: view)
             // Clearly sideways and the right way; anything steeper is scrolling.
             guard d.x * direction > 0, abs(d.x) > abs(d.y) * 1.4 else { return false }
-            if let touched, Self.scrollsSideways(from: touched, direction: direction) { return false }
+            if let touched, Self.scrollsSideways(from: touched, direction: direction) {
+                rigNote("swipe left to what scrolls sideways under it")
+                return false
+            }
             // A row showing its swipe actions closes on a swipe back, as it always has.
-            if let screen = nav?.topViewController?.view, Self.rowActionsOpen(in: screen) { return false }
+            if let screen = nav?.topViewController?.view, Self.rowActionsOpen(in: screen) {
+                rigNote("swipe left to a row's actions")
+                return false
+            }
             return true
         }
 

@@ -1,3 +1,13 @@
+import Foundation
+
+/// A line for the automatic tests' account of what happened (see `TestRig.note`). In a release
+/// build it's nothing at all: the words aren't even put together.
+nonisolated func rigNote(_ line: @autoclosure () -> String) {
+    #if DEBUG
+    if TestRig.active { TestRig.note(line()) }
+    #endif
+}
+
 #if DEBUG
 import SwiftUI
 import UIKit
@@ -102,6 +112,19 @@ enum TestRig {
     }
 
     // MARK: What the tests see
+
+    nonisolated private static let account: FileHandle? = {
+        let file = shared.appendingPathComponent("account.txt")
+        try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        return try? FileHandle(forWritingTo: file)
+    }()
+
+    /// What Quire did and when, written out as it happens, so that it's there to be read even once
+    /// the main thread has stopped.
+    nonisolated static func note(_ line: String) {
+        account?.write(Data(String(format: "%.3f  %@\n", CACurrentMediaTime(), line).utf8))
+    }
 
     private static var beat = 0
     private static var ticker: Timer?

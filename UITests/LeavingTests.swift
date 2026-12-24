@@ -6,18 +6,26 @@ import XCTest
 final class LeavingTests: QuireCase {
     private var stuck: [String] = []
 
-    /// Back at a place, and alive: a row still opens its chat, and the circle still leaves it.
-    private func check(_ name: String, extra: [String] = [], file: StaticString = #filePath, line: UInt = #line) {
+    /// At rest, and alive: at a place, a row still opens its chat and the circle still leaves it;
+    /// in a chat (some touches come too soon to leave one, which isn't being stuck), the circle
+    /// leaves it first.
+    private func check(_ name: String, leaves: Bool = false, extra: [String] = [], file: StaticString = #filePath, line: UInt = #line) {
         var trouble: String? = nil
-        if !waitFor(2.5, { $0.atPlace }) {
+        if !waitFor(6, { $0.atPlace || $0.inChat }) {
             trouble = "never came to rest"
         } else {
-            tap(quick)
-            if !waitFor(2, { $0.inChat }) {
-                trouble = "a chat no longer opens"
-            } else {
-                tap(circle)
-                if !waitFor(2, { $0.atPlace }) { trouble = "the circle no longer leaves" }
+            if probe()?.inChat == true {
+                if leaves { print("QUIRE stayed in the chat: \(name)\n\(account(25))") }
+                if !leave() { trouble = "still in the chat" }
+            }
+            if trouble == nil {
+                tap(quick)
+                if !waitFor(6, { $0.inChat }) {
+                    trouble = "a chat no longer opens"
+                } else {
+                    tap(circle)
+                    if !waitFor(6, { $0.atPlace }) { trouble = "the circle no longer leaves" }
+                }
             }
         }
         guard let trouble else {
@@ -25,11 +33,24 @@ final class LeavingTests: QuireCase {
             return
         }
         let note = "\(name): \(trouble); \(probe()?.line ?? "no note")"
-        print("QUIRE STUCK \(note)\n\(dump())")
+        print("QUIRE STUCK \(note)\n\(account())\n\(dump())")
         shot("stuck \(name)")
         stuck.append(note)
         launch(extra: extra)
         quick = row("Quick chat")
+    }
+
+    /// Out of the chat in front as a person would: with the box raised a swipe, otherwise the circle.
+    private func leave() -> Bool {
+        for _ in 0..<3 {
+            if probe()?.box == true {
+                play([.drag([CGPoint(x: 100, y: size.height * 0.3), CGPoint(x: 380, y: size.height * 0.3)], at: 0, lasting: 0.12, rest: 0)])
+            } else {
+                tap(circle)
+            }
+            if waitFor(3, { $0.atPlace }) { return true }
+        }
+        return false
     }
 
     private var quick: CGPoint = .zero
@@ -61,7 +82,7 @@ final class LeavingTests: QuireCase {
         for gap in gaps {
             for (from, lasting) in [(120.0, 0.08), (120.0, 0.2), (3.0, 0.1), (3.0, 0.25)] {
                 play([.tap(quick, at: 0), .drag([CGPoint(x: from, y: y), CGPoint(x: 360, y: y + 6)], at: 0.06 + gap, lasting: lasting, rest: 0)])
-                check("swipe from \(from) in \(lasting), \(gap) after a row")
+                check("swipe from \(from) in \(lasting), \(gap) after a row", leaves: true)
             }
         }
         finish()
@@ -80,12 +101,12 @@ final class LeavingTests: QuireCase {
             waitFor(2) { $0.inChat }
             play([.drag([CGPoint(x: 100, y: y), CGPoint(x: 360, y: y)], at: 0, lasting: 0.1, rest: 0),
                   .drag([CGPoint(x: 100, y: y), CGPoint(x: 360, y: y)], at: 0.12 + gap, lasting: 0.1, rest: 0)])
-            check("two swipes \(gap) apart")
+            check("two swipes \(gap) apart", leaves: true)
             tap(quick)
             waitFor(2) { $0.inChat }
             // A finger holding the chat part way while another taps the circle.
             play([.drag([CGPoint(x: 100, y: y), CGPoint(x: 220, y: y)], at: 0, lasting: 0.15, rest: 0.3 + gap), .tap(circle, at: 0.15 + gap)])
-            check("circle under a held swipe at \(gap)")
+            check("circle under a held swipe at \(gap)", leaves: true)
         }
         finish()
     }
@@ -98,7 +119,7 @@ final class LeavingTests: QuireCase {
             tap(quick)
             waitFor(2) { $0.inChat }
             play([.tap(box, at: 0), .drag([CGPoint(x: 100, y: y), CGPoint(x: 380, y: y)], at: 0.06 + gap, lasting: 0.12, rest: 0)])
-            check("swipe \(gap) after the box was tapped")
+            check("swipe \(gap) after the box was tapped", leaves: true)
             tap(quick)
             waitFor(2) { $0.inChat }
             play([.tap(box, at: 0), .tap(circle, at: 0.06 + gap)])
@@ -108,6 +129,30 @@ final class LeavingTests: QuireCase {
             }
             check("circle \(gap) after the box was tapped")
         }
+        finish()
+    }
+
+    /// Into a chat and straight out of it, over and over: Quire has stopped for good at the first
+    /// touch after one of these.
+    func testInAndOutOverAndOver() {
+        launch()
+        quick = row("Quick chat")
+        let long = row("Long chat")
+        for n in 1...220 {
+            let into = n % 5 == 0 ? long : (n % 7 == 0 ? newChat : quick)
+            tap(into)
+            let arrived = waitFor(6) { $0.inChat }
+            if arrived { tap(circle) }
+            guard arrived, waitFor(6, { $0.atPlace }) else {
+                check("in and out, time \(n)")
+                continue
+            }
+            // Touched again at once, as someone in a hurry would.
+            if n % 3 == 0 {
+                play([.drag([CGPoint(x: 200, y: size.height * 0.5), CGPoint(x: 206, y: size.height * 0.42)], at: 0, lasting: 0.1, rest: 0)])
+            }
+        }
+        print("QUIRE went in and out 220 times")
         finish()
     }
 

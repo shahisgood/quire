@@ -477,8 +477,10 @@ struct Island: View {
     private func finger(_ f: IslandFinger.Event, unfoldedX: CGFloat) {
         switch f.phase {
         case .began:
+            rigNote("island down, in chat \(inChat), progress \(progress)")
             // Each touch starts afresh, whatever became of the one before.
             touch.ignoring = false
+            stage.agree()
             if !inChat, progress > placesGone {
                 // Landing as the island opens out of a chat, before its places are back, it's a
                 // second tap on the way back: the move goes on, and the touch does nothing.
@@ -504,6 +506,7 @@ struct Island: View {
             }
             move(to: f.location.x, translation: dx, origin: unfoldedX)
         case .ended:
+            rigNote("island up, ignoring \(touch.ignoring), \(touch.phase.map { "\($0)" } ?? "over")")
             places.pinned = false
             if touch.ignoring {
                 touch.ignoring = false

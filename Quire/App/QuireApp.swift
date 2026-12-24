@@ -147,15 +147,8 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
                 .presentationBackground(Color.qBase)
         }
-        // An incognito chat leaves no trace once you've left it, whichever way you went.
         .onChange(of: app.chatInFront) { old, new in
-            app.clearIncognito()
-            chrome.photoRow = false
-            chrome.photoGrid = false
-            // The chat coming in says for itself whether its box is raised, as it appears.
-            chrome.boxFocused = false
-            // Back from a chat, the island stays as the list under it left it.
-            if landed { stage.follow(from: old, to: new) }
+            rigNote("SwiftUI heard \(old ?? "none") > \(new ?? "none")")
         }
         // Another place starts at its top, with its header and the island whole; a page on or off
         // a place brings the island back whole.
@@ -166,7 +159,10 @@ struct RootView: View {
         // (In the app switcher, a plain page stands in for it: see the toast window, which is above
         // everything and so covers sheets too.) Back in front, the toast window is checked.
         .onChange(of: phase) { _, now in
-            if now == .active { ToastWindow.install(app: app) }
+            if now == .active {
+                ToastWindow.install(app: app)
+                stage.agree()
+            }
             if now == .background { stage.finishIfMoving() }
         }
         // Toasts live in a window of their own above everything, so their buttons get the tap
@@ -220,6 +216,17 @@ struct RootView: View {
             stage.place(app.chatInFront)
         }
         stage.front = { [app] in app.chatInFront }
+        // From here on the chat layer is told of every change the moment it's made.
+        app.frontChanged = { [app, stage, chrome] old, new in
+            rigNote("front \(old ?? "none") > \(new ?? "none")")
+            // An incognito chat leaves no trace once you've left it, whichever way you went.
+            app.clearIncognito()
+            chrome.photoRow = false
+            chrome.photoGrid = false
+            // The chat coming in says for itself whether its box is raised, as it appears.
+            chrome.boxFocused = false
+            stage.follow(from: old, to: new)
+        }
         savedScreen = app.screen
         try? await Task.sleep(for: .milliseconds(30))
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.22)) { landed = true }
@@ -263,7 +270,7 @@ struct RootView: View {
 /// SwiftUI's `Animatable` view machinery. A tap steps it with a critically damped spring on a
 /// display link; a swipe back moves it under the finger and, let go, carries on at the finger's
 /// speed. Asked to go the other way mid-move, it turns round from its current position and speed.
-/// Whatever happens on the way, a move ends agreeing with the chat in front (see `reconcile`).
+/// Whatever happens on the way, a move ends agreeing with the chat in front (see `agree`).
 @Observable
 final class ChatStage {
     private(set) var shown: String? = nil
@@ -323,6 +330,7 @@ final class ChatStage {
     /// What's in front has changed: the chat slides in, gives way to another, or leaves. A finger
     /// still on the chat no longer moves it: what's in front decides now.
     func follow(from old: String?, to new: String?) {
+        rigNote("follow \(new ?? "none") at \(progress), dragging \(dragging), moving \(displayLink != nil)")
         if dragging {
             dragging = false
             dragDropped = true
@@ -413,6 +421,7 @@ final class ChatStage {
 
     private func finishMotion(at goal: Double? = nil) {
         let end = goal ?? target
+        rigNote("move over at \(end)")
         stopMotion()
         simValue = end
         target = end
@@ -437,7 +446,7 @@ final class ChatStage {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             reconciling = false
-            reconcile()
+            agree()
         }
     }
 
@@ -445,12 +454,16 @@ final class ChatStage {
     /// front, nothing with nothing. Two touches crossing mid-move (a finger on the chat, another on
     /// the circle) could otherwise leave a chat covering the screen with nothing in front to take
     /// its touches, the island folded and ignoring them too, and the whole screen still. If they
-    /// disagree, the stage moves to what's in front.
-    private func reconcile() {
+    /// disagree, the stage moves to what's in front. Asked after every move, as a finger lands on
+    /// the island, and as Quire comes back to the front, so that whatever might part them, the
+    /// next touch puts it right.
+    func agree() {
         guard let front, !dragging, displayLink == nil else { return }
         let wanted = front()
         let agrees = wanted == nil ? shown == nil : (shown == wanted && progress >= 1)
-        if !agrees { follow(from: shown, to: wanted) }
+        guard !agrees else { return }
+        rigNote("stage DISAGREED: shows \(shown ?? "none") at \(progress), front is \(wanted ?? "none")")
+        follow(from: shown, to: wanted)
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
@@ -504,6 +517,7 @@ final class ChatStage {
     /// A finger has just set off on the chat: whatever an earlier one left behind is forgotten, so
     /// a swipe that never heard its own end can't hold this one up.
     func grab() {
+        rigNote("grab at \(progress)")
         dragging = false
         dragDropped = false
     }
@@ -534,6 +548,7 @@ final class ChatStage {
     /// The finger has let go: back to the place if it went far or fast enough, otherwise the chat
     /// settles in front again.
     func release(_ x: CGFloat, velocity v: CGFloat, app: AppModel) {
+        rigNote("release \(Int(x)) at \(Int(v)), dragging \(dragging), dropped \(dragDropped)")
         if dragDropped {
             dragDropped = false
             return

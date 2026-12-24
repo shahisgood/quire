@@ -89,7 +89,15 @@ final class AppModel {
     var path: [Route] = []
     /// The chat in front, over the places, or nil with a place showing. It changes the moment
     /// you ask to go somewhere; the chat sliding in or away only shows it getting there.
-    var chatInFront: String? = nil
+    ///
+    /// What has to follow from it (the chat setting off, an incognito one let go) is told here and
+    /// now, by `frontChanged`, and not left to a view's `onChange`. SwiftUI runs those as it next
+    /// draws and can pass one over when things come quickly; one passed over left a chat covering
+    /// the screen with nothing in front to take its touches, and all of Quire still (2.0.9).
+    var chatInFront: String? = nil {
+        didSet { if chatInFront != oldValue { frontChanged(oldValue, chatInFront) } }
+    }
+    @ObservationIgnored var frontChanged: (_ old: String?, _ new: String?) -> Void = { _, _ in }
 
     /// Search: a screen of its own over everything, its field grown from the magnifier.
     var searchOpen = false
