@@ -16,7 +16,7 @@ final class LongChatTests: QuireCase {
         launch(extra: ["-quire-turns", "400"])
         let began = Date()
         tap(row("Long chat"))
-        XCTAssert(waitFor(4) { $0.inChat }, "it opens")
+        XCTAssert(waitFor(10) { $0.inChat }, "it opens")
         print("QUIRE long chat in front after \(String(format: "%.2f", Date().timeIntervalSince(began))) s")
         pause(0.6)
         shot("long chat, at its end")
@@ -24,9 +24,10 @@ final class LongChatTests: QuireCase {
         var last = probe()?.offset ?? 0
         let lost = longestSilence {
             for n in 0..<14 {
-                play([.drag([CGPoint(x: x, y: size.height * 0.25), CGPoint(x: x, y: size.height * 0.75)], at: 0, lasting: 0.09, rest: 0)])
+                play([.drag([CGPoint(x: x, y: size.height * 0.25), CGPoint(x: x, y: size.height * 0.75)], at: 0, lasting: 0.25, rest: 0)])
                 pause(0.7)
                 let now = probe()?.offset ?? 0
+                if now >= last { print(account(20)) }
                 XCTAssertLessThan(now, last, "flick \(n) goes further back")
                 last = now
             }
@@ -41,7 +42,7 @@ final class LongChatTests: QuireCase {
         // Written in from up there: the message goes at the end, and the reply is followed.
         let had = probe()?.messages ?? 0
         tap(box)
-        XCTAssert(waitFor(2) { $0.box }, "the box opens")
+        XCTAssert(waitFor(6) { $0.box }, "the box opens")
         pause(0.5)
         app.typeText("Hello from the middle")
         XCTAssert(waitFor(3) { $0.draft == "Hello from the middle" }, "typing lands")

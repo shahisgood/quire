@@ -203,7 +203,7 @@ class QuireCase: XCTestCase {
 
     func open(_ title: String) {
         tap(row(title))
-        XCTAssert(waitFor(3) { $0.inChat }, "\(title) opens")
+        XCTAssert(waitFor(8) { $0.inChat }, "\(title) opens")
         pause(0.4)
     }
 

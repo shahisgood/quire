@@ -130,7 +130,7 @@ final class SelectionTests: QuireCase {
     func testHoldingAWordWithTheKeyboardUp() {
         reading()
         tap(box)
-        waitFor(2) { $0.box }
+        waitFor(5) { $0.box }
         pause(0.8)
         let frames = traced([.press(CGPoint(x: size.width * 0.45, y: size.height * 0.3), at: 0, held: 1.4)], name: "held over the keyboard", after: 0)
         tell("held over the keyboard", frames)

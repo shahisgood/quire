@@ -33,7 +33,8 @@ nonisolated enum ChatPanel: Hashable, Sendable {
     var menuWidth: CGFloat? {
         switch self {
         case .attach: 254
-        case .levels: 252
+        // Wide enough for what every level says of its cost, on one line.
+        case .levels: 284
         case .model, .context: nil
         }
     }
@@ -110,6 +111,7 @@ struct PanelLayer<Content: View>: View {
     let panels: ChatPanels
     @ViewBuilder let content: (ChatPanel) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// The windows on screen, oldest first: the open one, and any still folding back into their
     /// buttons after `panels.open` has let them go.
     @State private var shown: [ChatPanel] = []
@@ -221,8 +223,9 @@ struct PanelLayer<Content: View>: View {
         let box = panels.composer
         let lead = box.minX - geo.frame(in: .named(ChatPanels.space)).minX
         guard box.width > 0, lead >= 0, lead + box.width <= full + 0.5 else { return standard }
-        // A menu centres over its button, kept within the box's span.
-        if let menu = panel.menuWidth {
+        // A menu centres over its button, kept within the box's span. In the largest text it takes
+        // the whole span instead, as its words would be cut short in less.
+        if let menu = panel.menuWidth, !typeSize.isAccessibilitySize {
             let width = min(menu, box.width)
             var x = lead
             if let button = panels.origins[panel], !button.isEmpty {

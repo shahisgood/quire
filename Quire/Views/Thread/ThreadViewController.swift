@@ -1281,6 +1281,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ sv: UIScrollView) {
+        rigNote("thread taken at \(Int(sv.contentOffset.y)) of \(Int(bottomOffset))")
         // The finger is scrolling the thread itself now, not carrying a selection.
         stopSelectionScroll()
         followAfterSelection = false
@@ -1313,6 +1314,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         // A line written while it springs back or slows down can't undo it.
         releasedAtEnd = targetContentOffset.pointee.y >= end - 0.5
         endAtRelease = end
+        rigNote("thread let go at \(Int(scrollView.contentOffset.y)) of \(Int(end)), speed \(String(format: "%.2f", velocity.y)), for \(Int(target))")
     }
 
     func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {

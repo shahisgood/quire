@@ -302,14 +302,17 @@ struct Island: View {
             }
         }
         .frame(width: M.height, height: M.height)
+        // The whole circle, for VoiceOver to find under a finger: without it only the mark in its
+        // middle was the button.
+        .contentShape([.interaction, .accessibility], .circle)
         .opacity(foldedShown)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Back to \(app.place.title)")
         .accessibilityValue(waitingElsewhere ? "A new reply" : "")
         .accessibilityAddTraits(.isButton)
-        .accessibilityHidden(!inChat)
         .accessibilityAction { goBack() }
         .accessibilityAction(named: Text("Recent chats")) { showRecents(.chats, anchor: M.side + M.height / 2, centred: false) }
+        .accessibilityHidden(!inChat)
         .offset(x: M.side, y: top + drop)
         .blur(radius: soft && !reduceMotion ? 5 : 0)
         .opacity(steppedDown ? 0 : (soft ? 0.55 : 1))

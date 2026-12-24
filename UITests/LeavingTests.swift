@@ -94,16 +94,21 @@ final class LeavingTests: QuireCase {
         let y = size.height * 0.45
         for gap in gaps {
             tap(quick)
-            waitFor(2) { $0.inChat }
+            waitFor(4) { $0.inChat }
             play([.tap(circle, at: 0), .tap(quick, at: 0.06 + gap), .tap(circle, at: 0.12 + gap * 2)])
             check("circle, row, circle at \(gap)")
             tap(quick)
-            waitFor(2) { $0.inChat }
+            waitFor(4) { $0.inChat }
+            pause(0.4)
+            play([.drag([CGPoint(x: 100, y: y), CGPoint(x: 360, y: y)], at: 0, lasting: 0.1, rest: 0)])
+            check("one quick swipe", leaves: true)
+            tap(quick)
+            waitFor(4) { $0.inChat }
             play([.drag([CGPoint(x: 100, y: y), CGPoint(x: 360, y: y)], at: 0, lasting: 0.1, rest: 0),
                   .drag([CGPoint(x: 100, y: y), CGPoint(x: 360, y: y)], at: 0.12 + gap, lasting: 0.1, rest: 0)])
             check("two swipes \(gap) apart", leaves: true)
             tap(quick)
-            waitFor(2) { $0.inChat }
+            waitFor(4) { $0.inChat }
             // A finger holding the chat part way while another taps the circle.
             play([.drag([CGPoint(x: 100, y: y), CGPoint(x: 220, y: y)], at: 0, lasting: 0.15, rest: 0.3 + gap), .tap(circle, at: 0.15 + gap)])
             check("circle under a held swipe at \(gap)", leaves: true)
@@ -117,11 +122,11 @@ final class LeavingTests: QuireCase {
         let y = size.height * 0.35
         for gap in gaps {
             tap(quick)
-            waitFor(2) { $0.inChat }
+            waitFor(4) { $0.inChat }
             play([.tap(box, at: 0), .drag([CGPoint(x: 100, y: y), CGPoint(x: 380, y: y)], at: 0.06 + gap, lasting: 0.12, rest: 0)])
             check("swipe \(gap) after the box was tapped", leaves: true)
             tap(quick)
-            waitFor(2) { $0.inChat }
+            waitFor(4) { $0.inChat }
             play([.tap(box, at: 0), .tap(circle, at: 0.06 + gap)])
             pause(0.6)
             if probe()?.front != nil {

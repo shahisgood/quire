@@ -43,9 +43,10 @@ struct ComposerTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> ComposerUITextView {
         let tv = ComposerUITextView()
         tv.delegate = context.coordinator
-        tv.font = Self.font(face)
-        context.coordinator.face = face
-        tv.adjustsFontForContentSizeCategory = true
+        tv.face = face
+        tv.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerUITextView, _: UITraitCollection) in
+            view.applyFont()
+        }
         tv.textColor = UIColor(Color.qInk)
         tv.tintColor = UIColor(Color.qAccent)
         context.coordinator.theme = theme
@@ -86,11 +87,7 @@ struct ComposerTextView: UIViewRepresentable {
             tv.textColor = UIColor(Color.qInk)
             tv.tintColor = UIColor(Color.qAccent)
         }
-        if context.coordinator.face != face {
-            context.coordinator.face = face
-            tv.font = Self.font(face)
-            tv.invalidateIntrinsicContentSize()
-        }
+        if tv.face != face { tv.face = face }
         // Text set from outside (sending, a restored draft). Never while the keyboard is
         // composing (Japanese, Chinese, …), which would throw that composition away.
         if tv.text != text, tv.markedTextRange == nil {
@@ -149,17 +146,19 @@ struct ComposerTextView: UIViewRepresentable {
         return (min(max(fitted, ceil(line)), limit), fitted, line)
     }
 
-    /// Body text that follows Dynamic Type, in the system face or a bundled one.
-    static func font(_ face: Face) -> UIFont {
+    /// Body text at the size asked for in Settings, in the system face or a bundled one.
+    static func font(_ face: Face, for traits: UITraitCollection) -> UIFont {
+        // A view not on screen yet has no size of its own to go by, and takes the phone's.
+        let traits = traits.preferredContentSizeCategory == .unspecified
+            ? UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory) : traits
         guard let name = face.postScript, let custom = UIFont(name: name, size: Face.size(of: .body)) else {
-            return UIFont.preferredFont(forTextStyle: .body)
+            return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
         }
-        return UIFontMetrics(forTextStyle: .body).scaledFont(for: custom)
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: custom, compatibleWith: traits)
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerTextView
-        var face: Face = .sfPro
         var theme: AppTheme = .quire
         var lines: CGFloat = 1
 
@@ -230,6 +229,17 @@ final class ComposerUITextView: UITextView {
     var onPasteImage: ((UIImage) -> Void)?
     /// The text has just changed: the next layout brings the caret into view.
     var followCaret = false
+    var face: Face = .sfPro { didSet { applyFont() } }
+
+    /// The font is set here as the text size changes, rather than left to UITextView's own
+    /// adjusting: that missed a change made while the box was empty, and left the box as tall, with
+    /// a caret to match, as the size before.
+    func applyFont() {
+        let wanted = ComposerTextView.font(face, for: traitCollection)
+        guard font != wanted else { return }
+        font = wanted
+        invalidateIntrinsicContentSize()
+    }
 
     // Discardable, as UIKit's own are: an override doesn't inherit the attribute, and the box
     // calls these for their effect alone.

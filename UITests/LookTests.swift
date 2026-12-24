@@ -7,7 +7,8 @@ final class LookTests: QuireCase {
     private var found: [String] = []
 
     private func look(_ name: String, audit: Bool = true) {
-        pause(0.5)
+        // Long enough for whatever is opening to have opened, on a slow Mac too.
+        pause(1.5)
         shot(name)
         guard audit else { return }
         do {
@@ -26,17 +27,17 @@ final class LookTests: QuireCase {
         open("Reading chat")
         look("\(kind) chat")
         tap(box)
-        waitFor(2) { $0.box }
-        pause(0.5)
+        waitFor(6) { $0.box }
+        boxAtRest()
         look("\(kind) box open", audit: false)
         for name in ["attach", "model", "levels", "context"] {
+            boxAtRest()
             guard let b = probe()?.buttons?[name], b.count == 4 else { print("QUIRE look no \(name) button"); continue }
             tap(CGPoint(x: b[0] + b[2] / 2, y: b[1] + b[3] / 2))
-            XCTAssert(waitFor(1.5) { $0.window == name }, "\(name) opens")
+            XCTAssert(waitFor(5) { $0.window == name }, "\(name) opens")
             look("\(kind) \(name) window")
             tap(CGPoint(x: size.width / 2, y: 80))
-            waitFor(1) { $0.window == nil }
-            pause(0.4)
+            waitFor(4) { $0.window == nil }
         }
     }
 

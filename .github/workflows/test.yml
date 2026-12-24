@@ -34,7 +34,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project Quire.xcodeproj -scheme QuireTests \
-            -destination "generic/platform=iOS Simulator" -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=NO SWIFT_OPTIMIZATION_LEVEL=-O \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning:|BUILD|TEST" || true
           grep -q "TEST BUILD SUCCEEDED" build.log
 
@@ -68,12 +68,16 @@ jobs:
       matrix:
         include:
           - part: leaving
+            phone: iPhone 11
             only: -only-testing:QuireUITests/LeavingTests/testInAndOutOverAndOver -only-testing:QuireUITests/LeavingTests/testCircleSoonAfterOpening -only-testing:QuireUITests/LeavingTests/testSwipeSoonAfterOpening
           - part: leaving-at-random
+            phone: iPhone 11
             only: -only-testing:QuireUITests/LeavingTests/testTouchesWhileLeaving -only-testing:QuireUITests/LeavingTests/testLeavingWithTheKeyboard -only-testing:QuireUITests/LeavingTests/testThumbsAtRandom
           - part: logic-box-and-selection
+            phone: iPhone 11
             only: -only-testing:QuireTests -only-testing:QuireUITests/BoxTests -only-testing:QuireUITests/SelectionTests
           - part: long-chats-and-looks
+            phone: iPhone 17 Pro
             only: -only-testing:QuireUITests/LongChatTests -only-testing:QuireUITests/LookTests
     steps:
       - uses: actions/checkout@v5
@@ -85,16 +89,20 @@ jobs:
       - name: Choose an iPhone
         run: |
           mkdir -p Products && tar -xzf products.tgz -C Products
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          # Drawn without much of a graphics card, a phone with half the pixels keeps up with a
+          # finger far better. The pictures are taken on one like the newest.
+          RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c "
           import json, sys
-          found = [(r, d['udid']) for r, ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d['name'] == 'iPhone 17 Pro']
-          print(sorted(found, key=lambda f: [int(n) for n in f[0].split('iOS-')[1].split('-')])[-1][1])")
+          found = [r for r in json.load(sys.stdin)['runtimes'] if r['platform'] == 'iOS']
+          print(max(found, key=lambda r: [int(n) for n in r['version'].split('.')])['identifier'])")
+          UDID=$(xcrun simctl create "Quire" "${{ matrix.phone }}" "$RUNTIME" || xcrun simctl create "Quire" "iPhone 17 Pro" "$RUNTIME")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           # The software keyboard, as on a phone, rather than the Mac's own.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b | tail -1
           # Quire sees the simulated iPhone's photos without asking, for the strip and the grid.
+          xcrun simctl install "$UDID" "$(find Products -maxdepth 2 -name Quire.app | head -1)"
           xcrun simctl privacy "$UDID" grant photos app.quire.ios || true
 
       - name: Test

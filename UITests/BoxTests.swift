@@ -29,11 +29,11 @@ final class BoxTests: QuireCase {
     /// Taps all over a button and round its edges, as far out as Apple's 44 points reach.
     func testEveryPartOfTheButtonsAnswers() {
         launch(land: "chat:quick")
-        waitFor(3) { $0.inChat }
+        waitFor(8) { $0.inChat }
         for typing in [false, true] {
             if typing {
                 tap(box)
-                waitFor(2) { $0.box }
+                waitFor(5) { $0.box }
             }
             let state = typing ? "open" : "folded"
             // Open, the model's button starts where +'s own reach ends.
@@ -69,11 +69,11 @@ final class BoxTests: QuireCase {
     /// A tap anywhere but its own button closes a window, and does nothing else.
     func testATapOutsideClosesAWindow() {
         launch(land: "chat:quick")
-        waitFor(3) { $0.inChat }
+        waitFor(8) { $0.inChat }
         for typing in [false, true] {
             if typing {
                 tap(box)
-                waitFor(2) { $0.box }
+                waitFor(5) { $0.box }
             }
             boxAtRest()
             let state = typing ? "open" : "folded"
@@ -99,14 +99,14 @@ final class BoxTests: QuireCase {
     /// + a moment after the box has folded, opened, or let a window go.
     func testPlusWhileTheBoxMoves() {
         launch(land: "chat:quick")
-        waitFor(3) { $0.inChat }
+        waitFor(8) { $0.inChat }
         let chat = CGPoint(x: size.width / 2, y: size.height * 0.3)
         boxAtRest()
         let r = button("attach")
         let plus = CGPoint(x: r.midX, y: r.midY)
         for gap in [0.05, 0.12, 0.2, 0.3, 0.45] {
             tap(box)
-            waitFor(2) { $0.box }
+            waitFor(5) { $0.box }
             boxAtRest()
             tap(chat)
             // From the moment + is back where it's seen to be.

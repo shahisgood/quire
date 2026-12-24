@@ -170,6 +170,7 @@ private struct AccountCard: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .symbolEffect(.rotate, options: .repeat(.continuous), isActive: refreshing)
+                            .reach(top: 13, leading: 14, bottom: 13, trailing: 14)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Refresh key details")

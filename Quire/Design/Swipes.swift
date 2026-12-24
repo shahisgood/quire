@@ -201,6 +201,7 @@ struct StackSwipes: UIViewRepresentable {
             let direction: CGFloat = g === pullPan ? (pull?.direction ?? 1) : 1
             let v = pan.velocity(in: view)
             let d = hypot(v.x, v.y) > 80 ? v : pan.translation(in: view)
+            rigNote("swipe asks to begin, \(Int(v.x)),\(Int(v.y)) a second, gone \(Int(pan.translation(in: view).x)),\(Int(pan.translation(in: view).y))")
             // Clearly sideways and the right way; anything steeper is scrolling.
             guard d.x * direction > 0, abs(d.x) > abs(d.y) * 1.4 else { return false }
             if let touched, Self.scrollsSideways(from: touched, direction: direction) {

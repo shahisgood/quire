@@ -87,7 +87,7 @@ struct ThinkingLevels {
             case .low: return "Thinks briefly"
             case .medium: return "Thinks it through"
             case .high: return "Thinks hard; costs more"
-            case .xhigh: return "Longer still; costs more again"
+            case .xhigh: return "Harder still; costs more again"
             case .max: return "Longest, and costs most"
             }
         }
@@ -236,8 +236,10 @@ struct ThinkingMenu: View {
                     Text(about)
                         .font(.caption)
                         .foregroundStyle(Color.qInk2)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .multilineTextAlignment(.leading)
                 Spacer(minLength: Space.s)
                 Image(systemName: "checkmark")
                     .font(.subheadline.weight(.semibold))
