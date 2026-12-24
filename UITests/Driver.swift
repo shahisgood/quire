@@ -1,0 +1,148 @@
+import XCTest
+
+/// Where the screen stands, as the app last wrote it down (see `TestRig`).
+struct Probe: Decodable {
+    var beat: Int
+    var time: Double
+    var progress: Double
+    var front: String?
+    var shown: String?
+    var place: String
+    var path: Int
+    var settings: Bool
+    var search: Bool
+    var setup: Bool
+    var box: Bool
+    var strip: Bool
+    var grid: Bool
+    var generating: Bool
+    var toast: String
+    var selected: Int?
+    var messages: Int?
+    var draft: String?
+
+    /// A place is showing, whole, with no chat left over it.
+    var atPlace: Bool { front == nil && shown == nil && progress == 0 }
+    /// A chat is showing, all the way in.
+    var inChat: Bool { front != nil && shown == front && progress == 1 }
+
+    var line: String {
+        "front=\(front.map { String($0.prefix(8)) } ?? "none") shown=\(shown.map { String($0.prefix(8)) } ?? "none") progress=\(String(format: "%.3f", progress)) box=\(box) place=\(place) settings=\(settings) search=\(search) beat=\(beat)"
+    }
+}
+
+/// One step of a performance: a finger, and when it lands.
+enum Step {
+    case tap(CGPoint, at: Double)
+    case press(CGPoint, at: Double, held: Double)
+    /// A finger that lands, moves through the points in `lasting`, rests, and lifts.
+    case drag([CGPoint], at: Double, lasting: Double, rest: Double)
+}
+
+@MainActor
+class QuireCase: XCTestCase {
+    let app = XCUIApplication()
+    private static let shared = URL(fileURLWithPath: "/tmp/quire-test", isDirectory: true)
+
+    override func setUp() async throws {
+        continueAfterFailure = true
+        try? FileManager.default.createDirectory(at: Self.shared, withIntermediateDirectories: true)
+    }
+
+    /// Opens Quire on its seeded chats, at Chats unless told otherwise.
+    func launch(land: String = "chats", extra: [String] = []) {
+        for file in ["probe.json", "dump.txt", "ask"] { try? FileManager.default.removeItem(at: Self.shared.appendingPathComponent(file)) }
+        app.terminate()
+        app.launchArguments = ["-quire-test", "-quire-land", land, "-ApplePersistenceIgnoreState", "YES"] + extra
+        app.launch()
+        _ = waitFor(8) { _ in true }
+        pause(0.5)
+    }
+
+    // MARK: Reading
+
+    func probe() -> Probe? {
+        guard let data = try? Data(contentsOf: Self.shared.appendingPathComponent("probe.json")) else { return nil }
+        return try? JSONDecoder().decode(Probe.self, from: data)
+    }
+
+    @discardableResult
+    func waitFor(_ seconds: Double, _ test: (Probe) -> Bool) -> Bool {
+        let limit = Date().addingTimeInterval(seconds)
+        repeat {
+            // A note written more than a second ago is from a main thread that has stopped.
+            if let p = probe(), Date().timeIntervalSince1970 - p.time < 1, test(p) { return true }
+            pause(0.03)
+        } while Date() < limit
+        return false
+    }
+
+    func pause(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+
+    /// Who answers a touch on each part of the screen, and what's still under way.
+    func dump() -> String {
+        let file = Self.shared.appendingPathComponent("dump.txt")
+        try? FileManager.default.removeItem(at: file)
+        FileManager.default.createFile(atPath: Self.shared.appendingPathComponent("ask").path, contents: Data())
+        for _ in 0..<60 {
+            pause(0.05)
+            if let s = try? String(contentsOf: file, encoding: .utf8) { return s }
+        }
+        return "no answer from the main thread"
+    }
+
+    func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    // MARK: Places on the screen
+
+    var size: CGSize { app.frame.size }
+    var circle: CGPoint { CGPoint(x: 43, y: size.height - 53) }
+    var newChat: CGPoint { CGPoint(x: size.width - 43, y: size.height - 53) }
+    var box: CGPoint { CGPoint(x: size.width * 0.55, y: size.height - 53) }
+    func row(_ title: String) -> CGPoint {
+        let f = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch.frame
+        return CGPoint(x: f.midX, y: f.midY)
+    }
+
+    // MARK: Touching
+
+    func play(_ steps: [Step], name: String = "performance") {
+        var fingers: [QTFinger] = []
+        for step in steps {
+            switch step {
+            case .tap(let p, let at):
+                let f = QTFinger.down(at: p, time: at)
+                f.lift(at: at + 0.06)
+                fingers.append(f)
+            case .press(let p, let at, let held):
+                let f = QTFinger.down(at: p, time: at)
+                f.lift(at: at + held)
+                fingers.append(f)
+            case .drag(let points, let at, let lasting, let rest):
+                guard let first = points.first else { continue }
+                let f = QTFinger.down(at: first, time: at)
+                let legs = points.count - 1
+                let each = max(2, Int((lasting / Double(max(legs, 1))) / 0.008))
+                var t = at
+                for i in 0..<legs {
+                    for n in 1...each {
+                        let u = CGFloat(n) / CGFloat(each)
+                        t += lasting / Double(legs * each)
+                        f.move(to: CGPoint(x: points[i].x + (points[i + 1].x - points[i].x) * u,
+                                           y: points[i].y + (points[i + 1].y - points[i].y) * u), time: t)
+                    }
+                }
+                f.lift(at: t + max(rest, 0.004))
+                fingers.append(f)
+            }
+        }
+        do { try QTPlayer.play(fingers, name: name) } catch { XCTFail("Couldn't play \(name): \(error)") }
+    }
+
+    func tap(_ p: CGPoint) { play([.tap(p, at: 0)], name: "tap") }
+}

@@ -103,7 +103,49 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
 
+  # The automatic tests (see .github/workflows/test.yml). Neither is part of the IPA.
+  QuireTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Quire
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.quire.ios.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Quire.app/Quire
+        BUNDLE_LOADER: $(TEST_HOST)
+
+  QuireUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Quire
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.quire.ios.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_OBJC_BRIDGING_HEADER: UITests/Touch.h
+        TEST_TARGET_NAME: Quire
+
 schemes:
+  # The tests, kept apart from the app's own scheme, which builds the IPA and nothing else.
+  QuireTests:
+    build:
+      targets:
+        Quire: [test, run]
+        QuireTests: [test]
+        QuireUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - QuireTests
+        - QuireUITests
   Quire:
     build:
       targets:

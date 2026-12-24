@@ -1,0 +1,72 @@
+name: Tests
+
+# Builds Quire for a simulated iPhone and runs its tests: the code that isn't about the screen
+# (Tests/), and Quire itself driven by touch (UITests/). Runs on every push to a working branch, or
+# by hand. What it saw is kept with the run: the pictures it took, and the log.
+
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Choose an iPhone
+        run: |
+          xcrun simctl list devices available | grep -E "iPhone|--" | head -40
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          found = [(r, d['udid']) for r, ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d['name'] == 'iPhone 17 Pro']
+          print(sorted(found, key=lambda f: [int(n) for n in f[0].split('iOS-')[1].split('-')])[-1][1])")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          # The software keyboard, as on a phone, rather than the Mac's own.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Quire.xcodeproj -scheme QuireTests \
+            -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning:|BUILD|TEST" || true
+          grep -q "TEST BUILD SUCCEEDED" build.log
+
+      - name: Test
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project Quire.xcodeproj -scheme QuireTests \
+            -destination "id=$UDID" -derivedDataPath build -resultBundlePath result.xcresult \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | grep -E "QUIRE|Test Case|error:|Executed|\*\*"
+
+      - name: Collect pictures
+        if: always()
+        run: xcrun xcresulttool export attachments --path result.xcresult --output-path pictures || true
+
+      - name: Keep what it saw
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results
+          path: |
+            build.log
+            test.log
+            pictures
+          if-no-files-found: ignore
+          retention-days: 7

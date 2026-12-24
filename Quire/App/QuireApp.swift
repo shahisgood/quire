@@ -201,6 +201,12 @@ struct RootView: View {
     private func land() async {
         guard !landed else { return }
         try? await Task.sleep(for: .milliseconds(60))
+        #if DEBUG
+        if TestRig.active {
+            savedScreen = TestRig.value("-quire-land") ?? ""
+            TestRig.watch(app: app, stage: stage, chrome: chrome)
+        }
+        #endif
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {

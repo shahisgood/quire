@@ -131,6 +131,9 @@ final class AppModel {
         settings = store.loadSettings()
         ThemeStore.shared.use(settings.ui.colorTheme)
         apiKey = Keychain.readKey()
+        #if DEBUG
+        if TestRig.active { apiKey = TestRig.fresh ? nil : "test-key" }
+        #endif
         chats = store.loadChats().sorted { $0.updatedAt > $1.updatedAt }
         costs = store.loadCosts()
         presets = store.loadPresets().sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

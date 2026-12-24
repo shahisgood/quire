@@ -36,7 +36,11 @@ final class Store {
     init() {
         let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
             ?? FileManager.default.temporaryDirectory
+        #if DEBUG
+        root = TestRig.active ? TestRig.prepareRoot() : base.appendingPathComponent("Quire", isDirectory: true)
+        #else
         root = base.appendingPathComponent("Quire", isDirectory: true)
+        #endif
         try? FileManager.default.createDirectory(at: messagesDir, withIntermediateDirectories: true)
     }
 

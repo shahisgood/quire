@@ -194,7 +194,13 @@ struct OpenRouterClient {
 
     /// A session that keeps nothing on disk: no cache of responses (some of these requests carry
     /// the key in a header, and a cache can store headers), no cookies.
-    private static let session = URLSession(configuration: .ephemeral)
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        #if DEBUG
+        if TestRig.active { configuration.protocolClasses = [StubOpenRouter.self] }
+        #endif
+        return URLSession(configuration: configuration)
+    }()
 
     private var base: String {
         let b = (baseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
