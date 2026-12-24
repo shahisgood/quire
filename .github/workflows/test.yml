@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: quire-tests-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -70,7 +70,9 @@ jobs:
           - part: logic
             only: -only-testing:QuireTests
           - part: leaving
-            only: -only-testing:QuireUITests/LeavingTests
+            only: -only-testing:QuireUITests/LeavingTests/testCircleSoonAfterOpening -only-testing:QuireUITests/LeavingTests/testSwipeSoonAfterOpening
+          - part: leaving-at-random
+            only: -only-testing:QuireUITests/LeavingTests/testTouchesWhileLeaving -only-testing:QuireUITests/LeavingTests/testLeavingWithTheKeyboard -only-testing:QuireUITests/LeavingTests/testThumbsAtRandom
           - part: box-and-selection
             only: -only-testing:QuireUITests/BoxTests -only-testing:QuireUITests/SelectionTests
           - part: long-chats-and-looks

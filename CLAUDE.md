@@ -18,7 +18,8 @@ Work on the branch your task names. The owner also runs other agents on their ow
   - the upload step finding no `errors.txt` on a build that succeeded.
   
   Any other warning is something to fix.
-- There's no test target. The owner tests on the phone, so finish each change with a short list of what to try there.
+- The Tests workflow (`.github/workflows/test.yml`) runs on every push to a `claude/` branch: it builds Quire for a simulated iPhone, runs the unit tests in `Tests/`, and drives Quire by touch in `UITests/`. Each part's log and pictures are kept with the run (`saw-<part>`). `Quire/App/TestRig.swift` gives the tests a Quire of their own, with made-up chats and stand-in models, and is only in debug builds. A new push cancels a run still going.
+- A simulator can't show how something feels. The owner tests on the phone, so finish each change with a short list of what to try there.
 
 ## Code
 
@@ -32,7 +33,8 @@ Work on the branch your task names. The owner also runs other agents on their ow
   - once a build of `main` with the new version goes green, it publishes a GitHub release whose notes are the commit messages since the last release. A cloud session isn't permitted to create or edit a release (the request is refused with a 403), and only the owner can change the notes afterwards, so write those messages for the person installing it.
 - **Where things live:**
   - The OpenRouter client is in `Quire/Core/OpenRouter.swift`.
-  - Request settings are in `Quire/Core/Params.swift`: `RequestBuilder`, and `ReasoningStyle`, the table of thinking controls per model family.
+  - Request settings are in `Quire/Core/Params.swift`: `RequestBuilder`, and `ReasoningStyle`, the thinking levels OpenRouter lists for a model and how a chat's setting comes out on them.
+  - The record each reply keeps of its request is in `Quire/Core/RequestRecord.swift`.
   - Request assembly and streaming are in `Quire/State/ChatSession.swift`.
   - The memory prompts are in `Quire/Core/Memory.swift`.
   - The chat thread is in `Quire/Views/Thread`. The thread's DECISIONS entry ("Autoscroll follows new text…") explains its layout and its follow rule.

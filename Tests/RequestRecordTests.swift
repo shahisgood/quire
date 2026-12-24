@@ -50,11 +50,13 @@ final class RequestRecordTests: XCTestCase {
         XCTAssertEqual(RequestRecord.text(of: r, before: [u, a, u2]), Old.snapshot(sent))
     }
 
-    func testWhatItCantReadIsLeftAlone() {
+    func testWhatItCantReadIsKeptWordForWord() {
         var m = Message(id: "r", chatId: "c", parentId: nil, role: .assistant, content: "x", status: .complete)
         m.requestSnapshot = "not json at all"
-        XCTAssertEqual(RequestRecord.shrink([m])[0].requestSnapshot, "not json at all")
         XCTAssertEqual(RequestRecord.text(of: m, before: []), "not json at all")
+        let kept = RequestRecord.shrink([m])
+        XCTAssertEqual(RequestRecord.text(of: kept[0], before: []), "not json at all")
+        XCTAssertFalse(RequestRecord.needsShrinking(kept), "tried once, not at every save")
     }
 }
 

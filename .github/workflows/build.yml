@@ -1,7 +1,7 @@
 name: Build IPA
 
 # Builds an unsigned Quire.ipa on GitHub's macOS runner. Sign and install it on your iPhone with
-# Sideloadly, AltStore or SideStore (see README). Runs on every push to main, or by hand from the
+# Sideloadly or AltStore (see README). Runs on every push to main, or by hand from the
 # Actions tab ("Run workflow"). A green build of main whose version has no release yet also
 # publishes one, with the IPA attached.
 

@@ -191,7 +191,10 @@ struct StackSwipes: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let pan = g as? UIPanGestureRecognizer, let view = nav?.view else { return false }
+            // Asked again, since things move between a finger landing and its swipe: a page on its way
+            // in when a pop is begun over it leaves UIKit's own transition with no end, and a chat
+            // that has already gone has nothing to be pulled.
+            guard allowed(g), let pan = g as? UIPanGestureRecognizer, let view = nav?.view else { return false }
             let direction: CGFloat = g === pullPan ? (pull?.direction ?? 1) : 1
             let v = pan.velocity(in: view)
             let d = hypot(v.x, v.y) > 80 ? v : pan.translation(in: view)

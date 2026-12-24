@@ -12,6 +12,9 @@ import Foundation
 /// backup, the web app and older builds as it always did.
 nonisolated enum RequestRecord {
     private static let mark = "quire-request-2 "
+    /// Before an older record that couldn't be read, kept word for word beneath it, so it's tried
+    /// once and not at every save.
+    private static let asItWas = mark + "whole\n"
 
     static func isWhole(_ snapshot: String) -> Bool { !snapshot.hasPrefix(mark) }
 
@@ -141,6 +144,7 @@ nonisolated enum RequestRecord {
     /// The request behind a reply, whole again, as readable JSON.
     static func text(of message: Message, before: [Message]) -> String? {
         guard let s = message.requestSnapshot else { return nil }
+        if s.hasPrefix(asItWas) { return String(s.dropFirst(asItWas.count)) }
         guard !isWhole(s), let kept = parts(s) else { return s }
         var body = kept["request"]?.objectValue ?? [:]
         var out: [JSONValue] = []
@@ -229,7 +233,7 @@ nonisolated enum RequestRecord {
             before.removeSubrange(depth...)
             lines.removeSubrange(depth...)
             if let s = out[at].requestSnapshot, isWhole(s) {
-                autoreleased { if let small = shrink(s, before: before, lines: lines) { out[at].requestSnapshot = small } }
+                autoreleased { out[at].requestSnapshot = shrink(s, before: before, lines: lines) ?? asItWas + s }
             }
             before.append(out[at])
             lines.append(Line(out[at]))
