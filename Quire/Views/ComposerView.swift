@@ -495,6 +495,7 @@ struct ComposerView: View {
             // The tap a hold ends in, with the strip up or gone as the finger lifted. Judged by the
             // strip rather than remembered from the hold, so nothing is left behind to swallow a
             // later tap.
+            rigNote("+ tapped, strip \(photoRow), window \(panels.open.map { "\($0)" } ?? "none")")
             guard !photoRow, CACurrentMediaTime() - rowClosed > 0.25 else { return }
             Haptics.selection()
             panels.toggle(.attach)
@@ -615,6 +616,7 @@ struct ComposerView: View {
     /// + held: the strip of photos rises over the box, and the grid and any window give way. The
     /// box itself stays as it was, keyboard and all, so nothing under the finger moves.
     private func holdPlus() {
+        rigNote("+ held")
         Haptics.tap()
         panels.close()
         if photoGrid { closeGrid() }

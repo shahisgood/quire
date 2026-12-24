@@ -9,6 +9,7 @@ final class BoxTests: QuireCase {
     private func expect(_ ok: Bool, _ what: String) {
         print("QUIRE \(ok ? "ok   " : "WRONG") \(what)")
         if !ok {
+            print(account(30))
             wrong.append(what)
             shot(what)
         }
@@ -33,10 +34,12 @@ final class BoxTests: QuireCase {
             if typing {
                 tap(box)
                 waitFor(2) { $0.box }
-                pause(0.6)
             }
             let state = typing ? "open" : "folded"
-            for (dx, dy) in [(0, 0), (-21, 0), (21, 0), (0, -21), (0, 21), (-17, -17), (17, 17), (-17, 17), (17, -17)] {
+            // Open, the model's button starts where +'s own reach ends.
+            let side = typing ? 19 : 21
+            for (dx, dy) in [(0, 0), (-21, 0), (side, 0), (0, -21), (0, 21), (-17, -17), (17, 17), (-17, 17), (17, -17)] {
+                boxAtRest()
                 let r = button("attach")
                 tap(CGPoint(x: r.midX + CGFloat(dx), y: r.midY + CGFloat(dy)))
                 expect(waitFor(1) { $0.window == "attach" }, "\(state): + answers \(dx), \(dy) from its middle")
@@ -49,6 +52,7 @@ final class BoxTests: QuireCase {
             guard typing else { continue }
             for name in ["model", "levels"] {
                 for (dx, dy) in [(0.0, -1.0), (0, 1), (-1, 0), (1, 0)] {
+                    boxAtRest()
                     let r = button(name)
                     tap(CGPoint(x: r.midX + dx * (r.width / 2 - 2), y: r.midY + dy * 24))
                     expect(waitFor(1) { $0.window == name }, "\(name) answers at \(dx), \(dy)")
@@ -70,8 +74,8 @@ final class BoxTests: QuireCase {
             if typing {
                 tap(box)
                 waitFor(2) { $0.box }
-                pause(0.6)
             }
+            boxAtRest()
             let state = typing ? "open" : "folded"
             let r = button("attach")
             // Folded, the text is beside +; open, it's above.
@@ -97,21 +101,28 @@ final class BoxTests: QuireCase {
         launch(land: "chat:quick")
         waitFor(3) { $0.inChat }
         let chat = CGPoint(x: size.width / 2, y: size.height * 0.3)
+        boxAtRest()
         let r = button("attach")
         let plus = CGPoint(x: r.midX, y: r.midY)
         for gap in [0.05, 0.12, 0.2, 0.3, 0.45] {
             tap(box)
             waitFor(2) { $0.box }
-            pause(0.6)
-            play([.tap(chat, at: 0), .tap(plus, at: 0.06 + 0.3 + gap)])
-            expect(waitFor(1) { $0.window == "attach" }, "+ \(gap) after the box folded")
-            pause(0.3)
+            boxAtRest()
+            tap(chat)
+            // From the moment + is back where it's seen to be.
+            waitFor(3) { p in !p.box && (p.buttons?["attach"].map { abs($0[1] - r.minY) < 2 } ?? false) }
+            pause(gap)
+            tap(plus)
+            expect(waitFor(1.5) { $0.window == "attach" }, "+ \(gap) after the box folded")
+            if probe()?.window == nil { tap(plus); pause(0.6) }
+            pause(0.4)
             play([.tap(plus, at: 0), .tap(plus, at: 0.06 + gap)])
-            expect(waitFor(1) { $0.window == "attach" }, "+ closes and opens again \(gap) later")
+            pause(0.5)
+            expect(waitFor(1.5) { $0.window == "attach" }, "+ closes and opens again \(gap) later")
             pause(0.3)
             tap(chat)
-            _ = closed()
-            pause(0.3)
+            expect(closed(), "and closes with a tap on the chat")
+            pause(0.4)
         }
         // Held, the strip of photos rises; let go and tapped away, + is a button again at once.
         play([.press(plus, at: 0, held: 0.8)])

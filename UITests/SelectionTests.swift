@@ -25,11 +25,15 @@ final class SelectionTests: QuireCase {
         launch(extra: extra)
         open("Reading chat")
         let x = size.width / 2
-        // Up into the last reply, so there's text to go to both ways.
-        for _ in 0..<3 {
-            play([.drag([CGPoint(x: x, y: size.height * 0.3), CGPoint(x: x, y: size.height * 0.62)], at: 0, lasting: 0.35, rest: 0.25)])
-            pause(0.3)
+        // Up into the last reply, so there's text to go to both ways. Slowly, and as often as it
+        // takes to be far enough: how far a drag gets depends on how many frames see it.
+        let end = probe()?.offset ?? 0
+        for _ in 0..<8 where end - (probe()?.offset ?? 0) < 700 {
+            play([.drag([CGPoint(x: x, y: size.height * 0.3), CGPoint(x: x, y: size.height * 0.62)], at: 0, lasting: 1, rest: 0.3)])
+            pause(0.5)
         }
+        print("QUIRE reading \(Int(end - (probe()?.offset ?? 0))) above the end")
+        if end - (probe()?.offset ?? 0) < 300 { print(account(30)) }
         pause(0.6)
     }
 

@@ -103,7 +103,9 @@ jobs:
           # Beside the tests: samples a Quire that has stopped answering.
           bash .github/watch-for-a-standstill.sh > /dev/null 2>&1 &
           trap "kill $! || true" EXIT
-          xcodebuild test-without-building -xctestrun "$(ls Products/*.xctestrun | head -1)" \
+          RUN=$(ls Products/*.xctestrun | head -1)
+          python3 .github/lighter-tests.py "$RUN"
+          xcodebuild test-without-building -xctestrun "$RUN" \
             -destination "id=$UDID" -resultBundlePath result.xcresult ${{ matrix.only }} \
             -parallel-testing-enabled NO 2>&1 | tee test.log | grep -E "QUIRE|Test Case|error:|Executed|\*\*"
 

@@ -190,6 +190,17 @@ class QuireCase: XCTestCase {
         return []
     }
 
+    /// Waits for the message box to come to rest: where its + is, twice running.
+    func boxAtRest() {
+        var last: [Double]? = nil
+        for _ in 0..<40 {
+            let now = probe()?.buttons?["attach"]
+            if now != nil, now == last { return }
+            last = now
+            pause(0.2)
+        }
+    }
+
     func open(_ title: String) {
         tap(row(title))
         XCTAssert(waitFor(3) { $0.inChat }, "\(title) opens")

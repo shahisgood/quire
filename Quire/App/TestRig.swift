@@ -137,14 +137,21 @@ enum TestRig {
         self.stage = stage
         self.chrome = chrome
         guard ticker == nil else { return }
+        _ = watchTouches
         try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
         let t = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
         RunLoop.main.add(t, forMode: .common)
         ticker = t
     }
 
+    private static var tickedAt: CFTimeInterval = 0
+
     private static func tick() {
         guard let app, let stage, let chrome else { return }
+        // A main thread kept busy: touches wait for it, and arrive together once it's free.
+        let now = CACurrentMediaTime()
+        if tickedAt > 0, now - tickedAt > 0.12 { note("main thread busy for \(Int((now - tickedAt) * 1000)) ms") }
+        tickedAt = now
         follow()
         beat += 1
         guard beat % 3 == 0 else { return }
@@ -187,13 +194,33 @@ enum TestRig {
         try? data.write(to: shared.appendingPathComponent("probe.json"), options: .atomic)
     }
 
+    /// Every window's touches go in the account as they land and lift, with how long each took to
+    /// reach the app, so that a touch that did nothing can be told from one that never came.
+    private static let watchTouches: Void = {
+        guard let theirs = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.sendEvent(_:))),
+              let ours = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.rigSendEvent(_:))) else { return }
+        method_exchangeImplementations(theirs, ours)
+    }()
+
+    fileprivate static func saw(_ event: UIEvent, in window: UIWindow) {
+        for t in event.allTouches ?? [] where t.window === window && t.phase != .moved && t.phase != .stationary {
+            let p = t.location(in: window)
+            let name = t.phase == .began ? "down" : (t.phase == .ended ? "up" : "taken away")
+            let on = t.view.map { String(describing: type(of: $0)) } ?? "nothing"
+            let late = Int((CACurrentMediaTime() - t.timestamp) * 1000)
+            note("touch \(name) \(Int(p.x)),\(Int(p.y)), \(late) ms late, \(String(describing: type(of: window))) on \(on.prefix(48))")
+        }
+    }
+
     /// The thread of the chat in front.
     private static func threadView() -> UICollectionView? {
         if let thread, thread.window != nil { return thread }
+        // None while a place is showing, and nothing to look for.
+        guard stage?.shown != nil else { return nil }
         var queue: [UIView] = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         var seen = 0
-        while !queue.isEmpty, seen < 3000 {
-            let v = queue.removeFirst()
+        while seen < queue.count, seen < 3000 {
+            let v = queue[seen]
             seen += 1
             if let cv = v as? ThreadCollectionView {
                 thread = cv
@@ -268,6 +295,14 @@ enum TestRig {
             }
         }
         return out
+    }
+}
+
+private extension UIWindow {
+    /// Stands in for `sendEvent` (the two are exchanged), so the call inside is UIKit's own.
+    @objc func rigSendEvent(_ event: UIEvent) {
+        if event.type == .touches { TestRig.saw(event, in: self) }
+        rigSendEvent(event)
     }
 }
 
