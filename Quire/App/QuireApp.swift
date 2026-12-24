@@ -41,6 +41,11 @@ struct QuireApp: App {
                     if newPhase == .active { Task { await app.refreshModels() } }
                 }
                 .task { await app.refreshModels() }
+                .task {
+                    // Once the opening moments are over, so nothing competes with them.
+                    try? await Task.sleep(for: .seconds(2))
+                    app.shrinkOldChats()
+                }
         }
     }
 }
@@ -274,6 +279,8 @@ final class ChatStage {
     /// The finger's speed as a swipe back let go, in screens a second, for the move that follows.
     @ObservationIgnored private var releaseSpeed: CGFloat? = nil
     @ObservationIgnored private var dragging = false
+    /// A finger has the chat, moving it.
+    var held: Bool { dragging }
     /// The chat in front changed while a finger was moving it (another finger tapped the circle,
     /// say): that finger moves nothing more, and its letting go decides nothing.
     @ObservationIgnored private var dragDropped = false

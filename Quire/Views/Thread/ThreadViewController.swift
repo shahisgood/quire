@@ -31,6 +31,8 @@ final class ThreadCollectionView: UICollectionView {
 /// cancels or stands in the way of anything else.
 final class LiftRecognizer: UIGestureRecognizer {
     var onLift: () -> Void = {}
+    /// The first finger of a touch has just come down, there.
+    var onDown: (CGPoint) -> Void = { _ in }
     /// A finger came down or moved: where it is now, in this recognizer's view's superview, which
     /// doesn't scroll.
     var onMove: (CGPoint) -> Void = { _ in }
@@ -41,9 +43,13 @@ final class LiftRecognizer: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        if !touching { touchedAt = CACurrentMediaTime() }
+        let first = !touching
+        if first { touchedAt = CACurrentMediaTime() }
         touching = true
-        if let t = touches.first { onMove(t.location(in: view?.superview)) }
+        guard let t = touches.first else { return }
+        let point = t.location(in: view?.superview)
+        if first { onDown(point) }
+        onMove(point)
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
@@ -189,6 +195,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// Scrolls the thread while a finger adjusting a selection rests near its top or foot.
     private var selectionLink: CADisplayLink? = nil
     private var selectionTickAt: CFTimeInterval = 0
+    private var selectionScrollBegan: CFTimeInterval = 0
+    /// How the finger that's down holds the selection (see `Grip`).
+    private var grip: Grip? = nil
+    /// The thread was following its end when a passage was selected, which stopped it.
+    private var followAfterSelection = false
     /// How near the top or the foot of what shows a finger adjusting a selection starts to scroll.
     private static let selectionEdgeZone: CGFloat = 56
     /// When the reader last moved the thread with a finger or a fling.
@@ -267,6 +278,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         lift.delaysTouchesBegan = false
         lift.delaysTouchesEnded = false
         lift.onLift = { [weak self] in self?.lifted() }
+        lift.onDown = { [weak self] point in self?.fingerDown(at: point) }
         lift.onMove = { [weak self] point in self?.fingerMoved(to: point) }
         cv.addGestureRecognizer(lift)
 
@@ -721,7 +733,9 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// While following, the end is held after every pass: a reply growing, a row measured, the
     /// keyboard, a rotation. Otherwise the view is only kept inside the thread, never past its end.
     private func keepPinned() {
-        guard loaded, !gliding, !cv.isTracking, !cv.isDecelerating else { return }
+        // (Nor while a finger rests on it or a passage is selected: what's under the finger, and
+        // the selection with its menu, stay where they are.)
+        guard loaded, !gliding, !cv.isTracking, !cv.isDecelerating, !lift.touching, !selectionHeld else { return }
         let target = bottomOffset
         if isFollowing {
             if abs(cv.contentOffset.y - target) > 0.5 { setOffset(target) }
@@ -873,8 +887,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
             liveY = cv.contentOffset.y
         }
 
+        // A finger on the thread, or a passage selected in it, holds the page still: holding a word
+        // puts the keyboard away, and the words have to stay under the finger as it goes.
+        let holding = lift.touching || selectionHeld
         let targetY: CGFloat?
-        if loaded, !cv.isTracking {
+        if loaded, !cv.isTracking, !holding {
             let newBottom = max(-inset.top, layout.height + inset.bottom - cv.bounds.height)
             if isFollowing {
                 targetY = gliding ? nil : newBottom
@@ -950,6 +967,8 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
                     } else {
                         setOffset(liveY)
                     }
+                } else if holding, loaded, !cv.isTracking, abs(cv.contentOffset.y - liveY) > 0.5 {
+                    setOffset(liveY)
                 }
             }
         }
@@ -1038,7 +1057,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         // A passage selected in a reply holds the first responder (the keyboard went away when it
         // took it): dragging its handle down, or scrolling back up, leaves it selected.
         if let held = ReplyUITextView.holder, held.isFirstResponder { return }
-        KeyboardSwipe.handle(pan)
+        if KeyboardSwipe.handle(pan) { thread.putAway?() }
     }
 
     @objc private func keyboardTap(_ tap: TapAwayRecognizer) {
@@ -1048,12 +1067,79 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         // scrolling. A quick touch on a handle, or catching a scroll, used to let it go.
         if tap.state == .ended, let held = ReplyUITextView.holder, held.isFirstResponder, held.selectedRange.length > 0 {
             if tap.began - lastScrolledAt < 0.15 { return }
-            if held.bounds.insetBy(dx: -24, dy: -24).contains(tap.location(in: held)) { return }
+            if held.words.insetBy(dx: -24, dy: -24).contains(tap.location(in: held)) { return }
         }
-        KeyboardTap.handle(tap)
+        if KeyboardTap.handle(tap) { thread.putAway?() }
     }
 
     // MARK: Selection
+
+    /// How a finger holds a selection, from the moment it came down.
+    private struct Grip {
+        let down: CGPoint
+        /// From the finger to each end of what was selected as it landed (the middle of the line
+        /// there). A handle hangs clear of its line, so the words it picks aren't the ones under
+        /// the finger: UIKit keeps that distance while the finger moves, and Quire has to keep the
+        /// same one while the thread does, or the two pull the selection back and forth between
+        /// them, a line apart.
+        var toStart: CGVector? = nil
+        var toEnd: CGVector? = nil
+        /// The word a hold picked under this same finger, with nothing selected before.
+        var word: UITextRange? = nil
+    }
+
+    /// A passage is selected in one of this thread's replies.
+    private var selectionHeld: Bool {
+        guard let held = ReplyUITextView.holder, held.isFirstResponder, held.selectedRange.length > 0 else { return false }
+        return held.isDescendant(of: cv)
+    }
+
+    private func fingerDown(at point: CGPoint) {
+        var g = Grip(down: point)
+        if selectionHeld, let held = ReplyUITextView.holder, let range = held.selectedTextRange {
+            func away(_ at: UITextPosition) -> CGVector {
+                let line = held.convert(held.caretRect(for: at), to: view)
+                return CGVector(dx: line.midX - point.x, dy: line.midY - point.y)
+            }
+            g.toStart = away(range.start)
+            g.toEnd = away(range.end)
+        }
+        grip = g
+    }
+
+    /// The selection in one of the thread's replies has changed, or gone. While there is one it's
+    /// what you're reading: nothing written meanwhile moves the page, and letting it go picks the
+    /// end up again if that's where you are.
+    func selectionMoved(in text: ReplyUITextView) {
+        if text.selectedRange.length > 0 {
+            if lift.touching, grip != nil, grip?.toStart == nil, grip?.word == nil { grip?.word = text.selectedTextRange }
+            if lift.touching, isFollowing {
+                isFollowing = false
+                followAfterSelection = true
+            }
+        } else if !lift.touching {
+            comeToRest()
+        }
+    }
+
+    /// Nothing holds the page any more. Following when the passage was selected, and still at the
+    /// end, it follows again; left past the end by a keyboard that went meanwhile, it comes back to
+    /// it; anywhere else it stays.
+    private func comeToRest() {
+        guard loaded, !isFollowing, !selectionHeld, !lift.touching, !cv.isTracking, !cv.isDecelerating else { return }
+        let gap = bottomOffset - cv.contentOffset.y
+        let follow = followAfterSelection && gap <= 48
+        followAfterSelection = false
+        if follow {
+            isFollowing = true
+            easeToEnd()
+        } else if gap < -0.5 {
+            UIView.animate(withDuration: reduceMotion ? 0 : 0.25, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) { [self] in
+                setOffset(bottomOffset)
+            }
+        }
+    }
 
     /// A finger adjusting a passage selected in a reply, near the top or the foot of what shows,
     /// scrolls the thread on and the selection with it, faster the further in it goes, as Notes
@@ -1080,11 +1166,17 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         let top = given.top
         let bottom = view.bounds.height - given.bottom
         guard bottom - top > zone * 3 else { return nil }
-        let text = held.convert(held.bounds, to: view)
-        if finger.y > bottom - zone, text.maxY > bottom + 1, cv.contentOffset.y < bottomOffset - 0.5 {
+        #if DEBUG
+        if TestRig.plainSelection { return nil }
+        #endif
+        let text = held.convert(held.words, to: view)
+        // Only once the finger has set off that way: a word held near the edge, or a handle taken
+        // hold of there, isn't asking the thread to move.
+        let gone = finger.y - (grip?.down.y ?? finger.y)
+        if finger.y > bottom - zone, gone > 6, text.maxY > bottom + 1, cv.contentOffset.y < bottomOffset - 0.5 {
             return (1, (finger.y - (bottom - zone)) / zone)
         }
-        if finger.y < top + zone, text.minY < top - 1, cv.contentOffset.y > -insets.top + 0.5 {
+        if finger.y < top + zone, gone < -6, text.minY < top - 1, cv.contentOffset.y > -insets.top + 0.5 {
             return (-1, (top + zone - finger.y) / zone)
         }
         return nil
@@ -1097,6 +1189,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         link.add(to: .main, forMode: .common)
         selectionLink = link
         selectionTickAt = 0
+        selectionScrollBegan = CACurrentMediaTime()
     }
 
     private func stopSelectionScroll() {
@@ -1113,8 +1206,11 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
         let now = link.timestamp
         let dt = selectionTickAt > 0 ? min(1.0 / 30.0, max(0, now - selectionTickAt)) : 1.0 / 60.0
         selectionTickAt = now
-        let depth = min(1.2, max(0, edge.depth))
-        let speed = 60 + 840 * depth * depth
+        // Faster the further in, and gathering pace over the first moments rather than setting off
+        // at full speed.
+        let depth = min(1.5, max(0, edge.depth))
+        let pace = min(1, 0.25 + (now - selectionScrollBegan) / 0.4)
+        let speed = (70 + 700 * depth * depth) * pace
         let y = min(max(-insets.top, cv.contentOffset.y + edge.direction * speed * CGFloat(dt)), bottomOffset)
         guard abs(y - cv.contentOffset.y) > 0.01 else { return }
         // The plain setter, as a finger's own scroll: the reader has the thread.
@@ -1127,11 +1223,20 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     private func carrySelection() {
         guard let finger, let held = ReplyUITextView.holder, let range = held.selectedTextRange else { return }
         var p = view.convert(finger, to: held)
-        p.x = min(max(p.x, 0), held.bounds.width)
-        p.y = min(max(p.y, 1), held.bounds.height - 1)
+        // The end a handle moves keeps its distance from the finger. An end taken hold of from
+        // nowhere near it isn't being held by its handle.
+        if let away = held.movingStart ? grip?.toStart : grip?.toEnd, hypot(away.dx, away.dy) < 70 {
+            p.x += away.dx
+            p.y += away.dy
+        }
+        let words = held.words
+        p.x = min(max(p.x, words.minX), words.maxX)
+        p.y = min(max(p.y, words.minY + 1), words.maxY - 1)
         guard let at = held.closestPosition(to: p) else { return }
         let next: UITextRange?
-        if held.movingStart {
+        if let word = grip?.word {
+            next = held.range(from: word, to: at)
+        } else if held.movingStart {
             next = held.compare(at, to: range.end) == .orderedAscending ? held.textRange(from: at, to: range.end) : nil
         } else {
             next = held.compare(at, to: range.start) == .orderedDescending ? held.textRange(from: range.start, to: at) : nil
@@ -1178,6 +1283,7 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     func scrollViewWillBeginDragging(_ sv: UIScrollView) {
         // The finger is scrolling the thread itself now, not carrying a selection.
         stopSelectionScroll()
+        followAfterSelection = false
         // Catching the thread mid-inset-animation holds it right where the finger landed.
         if hasBoundsAnimation, let pres = cv.layer.presentation() {
             let y = min(max(-insets.top, pres.bounds.origin.y), bottomOffset)
@@ -1224,13 +1330,15 @@ final class ThreadViewController: UIViewController, UICollectionViewDelegate {
     /// is taken the rest of the way from wherever it stands.
     private func lifted() {
         finger = nil
+        grip = nil
         stopSelectionScroll()
         let wait = max(0, glideUntil - CACurrentMediaTime())
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             guard let self else { return }
             let caught = self.caughtAtEnd
             self.caughtAtEnd = false
-            guard !self.gliding, !self.cv.isDragging, !self.cv.isDecelerating else { return }
+            guard !self.gliding, !self.cv.isDragging, !self.cv.isDecelerating, !self.lift.touching else { return }
+            self.comeToRest()
             // Caught at the end (judged as it was caught): it follows again however much was
             // written while the finger rested, and easeToEnd covers that.
             if caught, !self.isFollowing {

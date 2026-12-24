@@ -158,6 +158,10 @@ nonisolated enum ORParse {
         let top = r["top_provider"] ?? .object([:])
         func strs(_ v: JSONValue?) -> [String] { v?.arrayValue?.compactMap(\.stringValue) ?? [] }
         func price(_ k: String) -> String { p[k]?.stringValue ?? p[k]?.scalarString ?? "0" }
+        let thinking = r["reasoning"]
+        // No list means no levels to choose from; a null one means the whole scale.
+        var efforts = strs(thinking?["supported_efforts"])
+        if thinking?["supported_efforts"]?.isNull == true { efforts = ReasoningEffort.allCases.map(\.rawValue) }
         let inputs = strs(arch["input_modalities"])
         let outputs = strs(arch["output_modalities"])
         return ORModel(
@@ -177,7 +181,11 @@ nonisolated enum ORParse {
             supportedParameters: strs(r["supported_parameters"]),
             tokenizer: arch["tokenizer"]?.stringValue,
             topContextLength: top["context_length"]?.intValue,
-            reasoningMandatory: r["reasoning"]?["mandatory"]?.boolValue
+            reasoningMandatory: thinking?["mandatory"]?.boolValue,
+            reasoningEfforts: efforts,
+            reasoningDefaultEffort: thinking?["default_effort"]?.stringValue,
+            reasoningDefaultOn: thinking?["default_enabled"]?.boolValue,
+            reasoningTakesBudget: thinking?["supports_max_tokens"]?.boolValue
         )
     }
 }

@@ -62,6 +62,8 @@ struct MessageInfoSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var tab: Tab = .details
+    /// The request behind the reply, put back together from its record as the page opens.
+    @State private var request: String? = nil
 
     nonisolated enum Tab: String, CaseIterable, Identifiable, Hashable {
         case details = "Details", request = "Request", raw = "Raw"
@@ -80,7 +82,7 @@ struct MessageInfoSheet: View {
 
                 switch tab {
                 case .details: details
-                case .request: SelectableTextView(text: message.requestSnapshot ?? "No request was recorded.", monospaced: true)
+                case .request: SelectableTextView(text: request ?? "", monospaced: true)
                 case .raw: SelectableTextView(text: message.content, monospaced: true)
                 }
             }
@@ -91,7 +93,7 @@ struct MessageInfoSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        UIPasteboard.general.string = tab == .request ? (message.requestSnapshot ?? "") : message.content
+                        UIPasteboard.general.string = tab == .request ? (request ?? "") : message.content
                         Haptics.tap()
                     } label: { Label("Copy", systemImage: "square.on.square") }
                     .barGlyph()
@@ -99,6 +101,7 @@ struct MessageInfoSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .task { request = await session.requestText(message) }
     }
 
     private var availableTabs: [Tab] {
@@ -154,13 +157,13 @@ struct MessageInfoSheet: View {
                     if let p = s.topP { LabeledContent("Top P", value: String(format: "%.2f", p)) }
                     if let m = s.maxTokens { LabeledContent("Max tokens", value: m.formatted()) }
                     if let r = s.reasoning {
-                        // A model that always thinks ran at the level it was sent, Off included.
-                        if r.isAuto {
-                            LabeledContent("Reasoning", value: "Auto")
-                        } else if let level = ReasoningStyle.detect(app.model(message.modelId)).alwaysOnLevel(r) {
-                            LabeledContent("Reasoning", value: level.label)
-                        } else if r.mode != .off {
-                            LabeledContent("Reasoning", value: r.mode == .effort ? (r.effort ?? .medium).label : "\(r.maxTokens ?? 0) tokens")
+                        // As the model was sent it: one that always thinks ran at a level, Off included.
+                        switch ReasoningStyle.detect(app.model(message.modelId)).choice(r) {
+                        case .auto: LabeledContent("Reasoning", value: "Auto")
+                        case .off: EmptyView()
+                        case .on: LabeledContent("Reasoning", value: "On")
+                        case .level(let e): LabeledContent("Reasoning", value: e.label)
+                        case .budget(let n): LabeledContent("Reasoning", value: "\(n.formatted()) tokens")
                         }
                     }
                     if s.webSearch?.enabled == true { LabeledContent("Web search", value: "On") }

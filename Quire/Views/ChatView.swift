@@ -93,8 +93,8 @@ struct ChatView: View {
                         .contentShape(.rect)
                         // A swipe down or a tap over the chat (not the message box) puts the
                         // keyboard away. The thread puts the same recognizers on its own UIKit view.
-                        .gesture(KeyboardSwipe())
-                        .gesture(KeyboardTap())
+                        .gesture(KeyboardSwipe { putGridAway() })
+                        .gesture(KeyboardTap { putGridAway() })
                         .transition(.opacity)
                 }
             }
@@ -150,6 +150,12 @@ struct ChatView: View {
         // A window left open doesn't wait for you to come back to the chat, nor stays open as the
         // chat moves away under a finger. (Whether the box is raised is the chat in front's to say:
         // this also goes under Camera or a picture opened full screen, and comes back.)
+        .onAppear {
+            thread.putAway = { [chrome] in if chrome.photoGrid { chrome.photoGrid = false } }
+            #if DEBUG
+            if TestRig.active { TestRig.panels = panels }
+            #endif
+        }
         .onDisappear {
             panels.close()
             chrome.photoRow = false
@@ -386,6 +392,12 @@ struct ChatView: View {
     }
 
     // MARK: Behaviour
+
+    /// The photo grid stands in the keyboard's place, and a tap or a swipe down on the chat puts
+    /// it away the same way.
+    private func putGridAway() {
+        if chrome.photoGrid { chrome.photoGrid = false }
+    }
 
     /// Once the select sheet has closed, so the message box can take the keyboard. The quote opens
     /// the box, so it's set in the box's own animation.

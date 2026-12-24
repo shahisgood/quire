@@ -34,6 +34,9 @@ final class ThreadContext {
     /// Set before the first row is built (its closures write the chat screen's state).
     @ObservationIgnored var actions: MessageActions? = nil
     @ObservationIgnored weak var controller: ThreadViewController? = nil
+    /// Told as a tap or a swipe down on the thread puts the keyboard away, for what stands in the
+    /// keyboard's place (the photo grid) to go too.
+    @ObservationIgnored var putAway: (() -> Void)? = nil
     /// How far the navigation bar reaches over the thread (see `takeTopInset`).
     @ObservationIgnored var topInset: CGFloat = 0
     @ObservationIgnored var hasTopInset = false

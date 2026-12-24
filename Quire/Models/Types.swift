@@ -207,6 +207,8 @@ nonisolated struct Message: Codable, Identifiable, Hashable, Sendable {
     var status: MessageStatus
     var error: MessageError?
     var editedFrom: String?
+    /// Your words in lowercase, which the web app searches by. Written into backups for it, and not
+    /// kept here: search works it out as it reads.
     var lc: String?
     /// iOS only: the sources a reply drew on, from web search.
     var citations: [Citation]?
@@ -215,7 +217,6 @@ nonisolated struct Message: Codable, Identifiable, Hashable, Sendable {
          attachments: [Attachment]? = nil, modelId: String? = nil, createdAt: Double = nowMs(), status: MessageStatus) {
         self.id = id; self.chatId = chatId; self.parentId = parentId; self.role = role; self.content = content
         self.attachments = attachments; self.modelId = modelId; self.createdAt = createdAt; self.status = status
-        self.lc = role == .user ? content.lowercased() : nil
     }
 
     init(from decoder: Decoder) throws {
@@ -262,9 +263,9 @@ nonisolated struct Citation: Codable, Hashable, Sendable {
 
 // MARK: - Generation settings
 
-/// OpenRouter's unified effort scale. Providers accept a subset; OpenRouter maps the rest to the nearest they support.
+/// OpenRouter's effort scale, lowest first. Each model takes some of it (see `ReasoningStyle`).
 nonisolated enum ReasoningEffort: String, Codable, CaseIterable, Hashable, Sendable {
-    case none, minimal, low, medium, high, xhigh
+    case none, minimal, low, medium, high, xhigh, max
     var label: String { self == .xhigh ? "Extra high" : rawValue.capitalized }
 }
 
@@ -291,6 +292,21 @@ nonisolated struct ReasoningSettings: Codable, Hashable, Sendable {
         maxTokens = c.lenient(.maxTokens, nil)
         exclude = c.lenient(.exclude, false)
         auto = c.lenient(.auto, nil)
+        // Max is written as Extra high with a mark beside it, for the same reason as Auto: the web
+        // app and builds before 2.0.9 read Extra high, the most they know, not a word they don't.
+        if effort == .xhigh, c.lenient(.most, false) { effort = .max }
+    }
+
+    private enum CodingKeys: String, CodingKey { case mode, effort, maxTokens, exclude, auto, most }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mode, forKey: .mode)
+        try c.encodeIfPresent(effort == .max ? .xhigh : effort, forKey: .effort)
+        try c.encodeIfPresent(maxTokens, forKey: .maxTokens)
+        try c.encode(exclude, forKey: .exclude)
+        try c.encodeIfPresent(auto, forKey: .auto)
+        if effort == .max { try c.encode(true, forKey: .most) }
     }
 
     /// Nothing is asked of the model about thinking (see `auto`).
@@ -657,6 +673,15 @@ nonisolated struct ORModel: Codable, Identifiable, Hashable, Sendable {
     /// Whether OpenRouter says the model's thinking can't be turned off (a request that asks is
     /// refused). Nil where it says nothing, and in a catalogue saved before 1.8.5.
     var reasoningMandatory: Bool? = nil
+    /// The thinking levels the model takes, as OpenRouter lists them. Empty where it lists none, so
+    /// the model only thinks or doesn't; nil in a catalogue saved before 2.0.9.
+    var reasoningEfforts: [String]? = nil
+    /// The level the model thinks at when it isn't asked for one, where OpenRouter says.
+    var reasoningDefaultEffort: String? = nil
+    /// Whether the model thinks when nothing is asked, where OpenRouter says.
+    var reasoningDefaultOn: Bool? = nil
+    /// Whether the model takes a thinking budget in tokens.
+    var reasoningTakesBudget: Bool? = nil
 
     var provider: String { id.split(separator: "/", maxSplits: 1).first.map(String.init) ?? "" }
     var shortName: String {

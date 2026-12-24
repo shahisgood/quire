@@ -12,6 +12,10 @@ enum TestRig {
     /// First-launch setup is what's being tested: nothing is seeded, and there's no key.
     nonisolated static let fresh = arguments.contains("-quire-fresh")
 
+    /// Text selected as UIKit alone would have it, without the thread scrolling on under a handle:
+    /// something to measure Quire's own against.
+    nonisolated static let plainSelection = arguments.contains("-quire-plain-selection")
+
     nonisolated static func value(_ name: String) -> String? {
         guard let i = arguments.firstIndex(of: name), i + 1 < arguments.count else { return nil }
         return arguments[i + 1]
@@ -24,6 +28,9 @@ enum TestRig {
     static weak var app: AppModel?
     static weak var stage: ChatStage?
     static weak var chrome: ChromeState?
+    /// The windows of the chat last seen.
+    static weak var panels: ChatPanels?
+    private static weak var thread: UICollectionView?
 
     // MARK: On disk
 
@@ -43,7 +50,9 @@ enum TestRig {
         try? FileManager.default.createDirectory(at: messages, withIntermediateDirectories: true)
         let coder = JSONEncoder()
         var chats: [Chat] = []
-        func make(_ id: String, _ title: String, turns: Int, ago: Double, reply: (Int) -> String) {
+        // `old`: kept as builds up to 2.0.8 kept a chat, every reply with a whole copy of what was
+        // sent for it.
+        func make(_ id: String, _ title: String, turns: Int, ago: Double, old: Bool = false, reply: (Int) -> String) {
             var chat = Chat(id: id, modelId: "test/quick", memoryEnabled: true)
             chat.title = title
             chat.titled = true
@@ -54,8 +63,13 @@ enum TestRig {
             for n in 0..<turns {
                 let ask = Message(id: "\(id)-q\(n)", chatId: id, parentId: parent, role: .user, content: "Question \(n + 1) about \(title.lowercased())",
                                   createdAt: chat.createdAt + Double(n) * 100, status: .complete)
-                let answer = Message(id: "\(id)-a\(n)", chatId: id, parentId: ask.id, role: .assistant, content: reply(n), modelId: "test/quick",
+                var answer = Message(id: "\(id)-a\(n)", chatId: id, parentId: ask.id, role: .assistant, content: reply(n), modelId: "test/quick",
                                      createdAt: chat.createdAt + Double(n) * 100 + 50, status: .complete)
+                if old {
+                    let sent = list.filter { $0.role != .system } + [ask]
+                    let body: JSONValue = ["model": "test/quick", "stream": true, "messages": .array(sent.map(RequestBuilder.param(for:)))]
+                    answer.requestSnapshot = body.text(pretty: true)
+                }
                 list += [ask, answer]
                 parent = answer.id
             }
@@ -66,7 +80,7 @@ enum TestRig {
         }
         make("quick", "Quick chat", turns: 1, ago: 1) { _ in "A short answer, and nothing more." }
         make("reading", "Reading chat", turns: 3, ago: 2) { _ in passage(paragraphs: 14) }
-        make("long", "Long chat", turns: Int(value("-quire-turns") ?? "") ?? 80, ago: 3) { n in
+        make("long", "Long chat", turns: Int(value("-quire-turns") ?? "") ?? 80, ago: 3, old: arguments.contains("-quire-old")) { n in
             "## Part \(n + 1)\n\n" + passage(paragraphs: 3) + "\n\n- one thing\n- **another** thing\n\n```swift\nlet n = \(n)\nprint(n)\n```\n"
         }
         make("pictures", "Fourth chat", turns: 2, ago: 4) { _ in passage(paragraphs: 2) }
@@ -101,14 +115,16 @@ enum TestRig {
         self.chrome = chrome
         guard ticker == nil else { return }
         try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-        let t = Timer(timeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
         RunLoop.main.add(t, forMode: .common)
         ticker = t
     }
 
     private static func tick() {
         guard let app, let stage, let chrome else { return }
+        follow()
         beat += 1
+        guard beat % 3 == 0 else { return }
         let ask = shared.appendingPathComponent("ask")
         if FileManager.default.fileExists(atPath: ask.path) {
             try? FileManager.default.removeItem(at: ask)
@@ -122,13 +138,65 @@ enum TestRig {
         ]
         note["front"] = app.chatInFront
         note["shown"] = stage.shown
-        if let text = ReplyUITextView.holder, text.isFirstResponder { note["selected"] = text.selectedRange.length }
+        if let text = ReplyUITextView.holder, text.isFirstResponder {
+            note["selected"] = text.selectedRange.length
+            if text.selectedRange.length > 0, let range = text.selectedTextRange {
+                note["handles"] = [range.start, range.end].map { p in
+                    let r = text.convert(text.caretRect(for: p), to: nil)
+                    return [Double(r.midX), Double(r.minY), Double(r.maxY)]
+                }
+            }
+        }
+        if let cv = threadView() {
+            note["offset"] = Double(cv.contentOffset.y)
+            note["foot"] = Double(cv.bounds.height - cv.contentInset.bottom + cv.frame.minY)
+        }
+        note["window"] = panels?.open.map { "\($0)" }
+        if let panels {
+            note["buttons"] = Dictionary(uniqueKeysWithValues: panels.origins.map { ("\($0.key)", [$0.value.minX, $0.value.minY, $0.value.width, $0.value.height].map(Double.init)) })
+        }
+        note["long"] = (try? FileManager.default.attributesOfItem(atPath: app.store.messagesDir.appendingPathComponent("long.json").path)[.size]) as? Int
         if let id = app.chatInFront, let s = app.sessions[id] {
             note["messages"] = s.path.count
             note["draft"] = s.draft
         }
         guard let data = try? JSONSerialization.data(withJSONObject: note) else { return }
         try? data.write(to: shared.appendingPathComponent("probe.json"), options: .atomic)
+    }
+
+    /// The thread of the chat in front.
+    private static func threadView() -> UICollectionView? {
+        if let thread, thread.window != nil { return thread }
+        var queue: [UIView] = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        var seen = 0
+        while !queue.isEmpty, seen < 3000 {
+            let v = queue.removeFirst()
+            seen += 1
+            if let cv = v as? ThreadCollectionView {
+                thread = cv
+                return cv
+            }
+            queue += v.subviews
+        }
+        return nil
+    }
+
+    /// While a file called `trace` is there, every frame of the thread and of what's selected in it,
+    /// for a test of how a selection moves. Written out once the file goes.
+    private static var trace: [String]? = nil
+
+    private static func follow() {
+        let asked = FileManager.default.fileExists(atPath: shared.appendingPathComponent("trace").path)
+        if asked {
+            var line = String(format: "%.3f", CACurrentMediaTime())
+            if let cv = threadView() { line += String(format: " %.1f", cv.contentOffset.y) } else { line += " -1" }
+            if let text = ReplyUITextView.holder, text.isFirstResponder { line += " \(text.selectedRange.location) \(text.selectedRange.length)" } else { line += " -1 0" }
+            if trace == nil { trace = [] }
+            if trace?.last.map({ $0.drop(while: { $0 != " " }) }) != line.drop(while: { $0 != " " }) { trace?.append(line) }
+        } else if let lines = trace {
+            trace = nil
+            try? lines.joined(separator: "\n").write(to: shared.appendingPathComponent("trace.txt"), atomically: true, encoding: .utf8)
+        }
     }
 
     /// Everything that decides who gets a touch: what each part of the screen answers with, every

@@ -70,7 +70,7 @@ nonisolated enum SetupRecord {
         /// A Quire already in use from before setup existed: it's marked done, so taking its key
         /// away later never brings setup back.
         case markDone
-        /// An empty Quire: setup opens, with Quire's picks applied first unless they already were.
+        /// An empty Quire, or one whose setup was left part way: setup opens, with Quire's picks applied first unless they already were.
         case open(seed: Bool)
     }
 
@@ -84,10 +84,14 @@ nonisolated enum SetupRecord {
         if let stage { UserDefaults.standard.set(stage.rawValue, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
     }
 
-    /// Setup opens by itself only on a Quire with nothing in it: no key and no chats.
-    static func decide(stage: Stage?, hasKey: Bool, hasChats: Bool) -> Decision {
+    /// Setup opens by itself only on a Quire with nothing in it. A key alone doesn't say it has been
+    /// in use: iOS keeps the Keychain when an app is deleted, so Quire deleted and installed again
+    /// finds its old key and nothing else. A settings file beside the key does say so, since every
+    /// build has written one and deleting the app takes it.
+    static func decide(stage: Stage?, hasKey: Bool, hasChats: Bool, hasSettings: Bool) -> Decision {
         if stage == .done { return .none }
-        if hasKey || hasChats { return .markDone }
-        return .open(seed: stage == nil)
+        if hasChats { return .markDone }
+        if stage == .started { return .open(seed: false) }
+        return hasKey && hasSettings ? .markDone : .open(seed: true)
     }
 }

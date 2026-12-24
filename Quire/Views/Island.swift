@@ -491,10 +491,12 @@ struct Island: View {
         case .moved:
             guard !touch.ignoring, touch.phase != nil else { return }
             let dx = f.location.x - f.start.x
-            let dy = f.location.y - f.start.y
             if touch.mode != .open {
-                if touch.phase == .down, abs(dx) > 12 || abs(dy) > 12 {
-                    // Moved off the circle: not a tap after all, to the end of the touch.
+                // Still a tap for as long as it's on the circle, or near it, however a thumb rolls
+                // on the way: only moved well off it, or taken up by the chat as a swipe back, is
+                // it something else, to the end of the touch.
+                let near = CGRect(x: 0, y: 0, width: M.height, height: M.height).insetBy(dx: -IslandTouch.stray, dy: -IslandTouch.stray)
+                if touch.phase == .down, !near.contains(f.location) || stage.held {
                     touch.cancel()
                     touch.ignoring = true
                 }
@@ -688,6 +690,8 @@ final class IslandTouch {
     /// How far along the island a finger can drift and still be holding still, as UIKit's own
     /// long press allows: a thumb pressing down on a place rolls a few points. Farther, it's sliding.
     static let slop: CGFloat = 10
+    /// How far off the circle a finger can lift and still have tapped it.
+    static let stray: CGFloat = 22
 
     var phase: Phase? = nil
     var mode: Mode = .open

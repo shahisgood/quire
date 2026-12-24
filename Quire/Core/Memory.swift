@@ -8,7 +8,7 @@ nonisolated enum MemoryLogic {
     ]
 
     static func words(_ s: String) -> Set<String> {
-        let parts = s.lowercased().split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0.isNumber)) })
+        let parts = s.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) })
         return Set(parts.map(String.init).filter { $0.count > 2 && !stopWords.contains($0) })
     }
 
@@ -58,6 +58,7 @@ nonisolated enum MemoryLogic {
 
     - Record what the user has said outright about themselves that will still be true in later conversations. The list holds facts about the user only; what they ask for in the moment, and anything about the assistant or the chat itself, stays out of it.
     - Write each entry as one fact in the third person, under 140 characters, for example "Prefers TypeScript over Python for new projects."
+    - In a story or a role-play, the user is writing a character. What the characters say and do is part of the story, and only what the user says as themselves, outside it, is about the user.
     - A fact already in the list, in any wording, stays as it is. When the user adds to or changes one, update that entry. Delete an entry only when the user clearly contradicts or replaces it.
     - Most exchanges hold nothing lasting; for those, return {"operations":[{"op":"none"}]}.
     - Each entry's category is one of identity, preference, project, relationship, context.
@@ -73,8 +74,9 @@ nonisolated enum MemoryLogic {
         var category: String?
     }
 
-    /// Parse whatever the model returned: strips code fences and prose around the JSON object.
-    static func parseOperations(_ raw: String) -> [Operation] {
+    /// Parse whatever the model returned: strips code fences and prose around the JSON object. Nil
+    /// when there's no list of operations in it to read.
+    static func parseOperations(_ raw: String) -> [Operation]? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("```") {
             if let nl = s.firstIndex(of: "\n") { s = String(s[s.index(after: nl)...]) } else { s = "" }
@@ -82,7 +84,7 @@ nonisolated enum MemoryLogic {
         if s.hasSuffix("```") { s = String(s.dropLast(3)) }
         if let start = s.firstIndex(of: "{") { s = String(s[start...]) }
         if let end = s.lastIndex(of: "}") { s = String(s[...end]) }
-        guard let ops = JSONValue.parse(s)?["operations"]?.arrayValue else { return [] }
+        guard let ops = JSONValue.parse(s)?["operations"]?.arrayValue else { return nil }
         return ops.compactMap { o in
             guard let op = o["op"]?.stringValue else { return nil }
             return Operation(op: op, id: o["id"]?.stringValue, text: o["text"]?.stringValue, category: o["category"]?.stringValue)
@@ -93,6 +95,41 @@ nonisolated enum MemoryLogic {
         var user: String
         var assistant: String
         var userId: String
+    }
+
+    /// An exchange worth looking through, or nil for a few words that couldn't hold a fact. Yours
+    /// nearly whole, since facts come from what you say, and enough of the reply to follow it by.
+    static func exchange(user: Message, assistant: Message) -> Exchange? {
+        let said = user.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard said.count >= 12 else { return nil }
+        return Exchange(user: String(said.prefix(4000)), assistant: String(assistant.content.prefix(1000)), userId: user.id)
+    }
+
+    /// The request that looks for facts in a batch. As little thinking as the model allows, with
+    /// room for whatever it insists on, so the answer isn't cut off by it. The list goes along so
+    /// nothing is noted twice: all of it, or for a very long one, the part nearest what was said.
+    /// A fact you've disabled is kept but sent nowhere: not into chats, and not here either.
+    static func extractionBody(modelId: String, model: ORModel?, memory: [MemoryEntry], batch: [Exchange],
+                               routing: ProviderSettings?) -> [String: JSONValue] {
+        let current = plan(memory, userText: batch.map(\.user).joined(separator: " "), budget: 12_000).entries
+        var body: [String: JSONValue] = [
+            "model": .string(modelId),
+            "messages": [
+                ["role": "system", "content": .string(extractionSystem)],
+                ["role": "user", "content": .string(extractionPrompt(current: current, batch: batch))],
+            ],
+            "max_tokens": 800,
+        ]
+        if let quiet = RequestBuilder.quietReasoning(for: model) {
+            body["reasoning"] = quiet
+            body["max_tokens"] = 3000
+        }
+        // Claude models from Opus 4.7 on take no temperature: one the catalogue doesn't list it
+        // for is sent none, as a reply would be.
+        if !RequestBuilder.isClaude(modelId) || RequestBuilder.supports(model, "temperature") { body["temperature"] = 0 }
+        // Routed as your chats are (providers refused, data collection denied if you deny it).
+        if let p = RequestBuilder.provider(routing) { body["provider"] = p }
+        return body
     }
 
     static func extractionPrompt(current: [MemoryEntry], batch: [Exchange]) -> String {

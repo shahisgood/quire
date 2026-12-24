@@ -61,7 +61,7 @@ nonisolated enum SetupThinking: Hashable, Sendable {
             case .low: self = .low
             case .medium: self = .medium
             case .high: self = .high
-            case .minimal, .xhigh: self = .own
+            case .minimal, .xhigh, .max: self = .own
             }
         }
     }
@@ -484,7 +484,7 @@ private struct SetupSearchPage: View {
         SetupChoices(options: [
             SetupOption(value: false, title: "When you ask", detail: "Off to begin with. Turn it on for a chat from + in the message box.",
                         symbol: "hand.tap", pick: true),
-            SetupOption(value: true, title: "In every chat", detail: "Every reply searches the web first, and costs a little more for it.",
+            SetupOption(value: true, title: "In every chat", detail: "The model searches whenever it thinks an answer needs it, and those replies cost a little more.",
                         symbol: "globe"),
         ], selection: app.settings.globalSettings.webSearch?.enabled == true) { on in
             var w = app.settings.globalSettings.webSearch ?? WebSearchSettings()

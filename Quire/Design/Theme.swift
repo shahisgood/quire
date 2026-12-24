@@ -692,6 +692,15 @@ extension ButtonStyle where Self == PressableStyle {
 }
 
 extension View {
+    /// A target larger than what's drawn, for a button smaller than the 44 points a fingertip wants:
+    /// a touch counts this far past the view's edges, and its place in the layout stays its own.
+    /// For the end of a button's label, so the whole target presses.
+    func reach(top: CGFloat = 0, leading: CGFloat = 0, bottom: CGFloat = 0, trailing: CGFloat = 0) -> some View {
+        padding(EdgeInsets(top: top, leading: leading, bottom: bottom, trailing: trailing))
+            .contentShape(.rect)
+            .padding(EdgeInsets(top: -top, leading: -leading, bottom: -bottom, trailing: -trailing))
+    }
+
     /// A glyph button in a bar, in the ink: the bar's buttons are part of the page's furniture and
     /// take its neutral colour, as Claude's do, leaving the accent for what's alive or chosen.
     func barGlyph() -> some View { tint(Color.qInk) }

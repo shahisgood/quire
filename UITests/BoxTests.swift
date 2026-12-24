@@ -1,0 +1,148 @@
+import XCTest
+
+/// The message box's buttons and windows: each answers wherever a thumb lands on it, and a tap
+/// anywhere else puts its window away.
+@MainActor
+final class BoxTests: QuireCase {
+    private var wrong: [String] = []
+
+    private func expect(_ ok: Bool, _ what: String) {
+        print("QUIRE \(ok ? "ok   " : "WRONG") \(what)")
+        if !ok {
+            wrong.append(what)
+            shot(what)
+        }
+    }
+
+    private func finish(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssert(wrong.isEmpty, "\(wrong.count) wrong:\n" + wrong.joined(separator: "\n"), file: file, line: line)
+    }
+
+    private func button(_ name: String) -> CGRect {
+        guard let b = probe()?.buttons?[name], b.count == 4 else { return .zero }
+        return CGRect(x: b[0], y: b[1], width: b[2], height: b[3])
+    }
+
+    private func closed() -> Bool { waitFor(1) { $0.window == nil } }
+
+    /// Taps all over a button and round its edges, as far out as Apple's 44 points reach.
+    func testEveryPartOfTheButtonsAnswers() {
+        launch(land: "chat:quick")
+        waitFor(3) { $0.inChat }
+        for typing in [false, true] {
+            if typing {
+                tap(box)
+                waitFor(2) { $0.box }
+                pause(0.6)
+            }
+            let state = typing ? "open" : "folded"
+            for (dx, dy) in [(0, 0), (-21, 0), (21, 0), (0, -21), (0, 21), (-17, -17), (17, 17), (-17, 17), (17, -17)] {
+                let r = button("attach")
+                tap(CGPoint(x: r.midX + CGFloat(dx), y: r.midY + CGFloat(dy)))
+                expect(waitFor(1) { $0.window == "attach" }, "\(state): + answers \(dx), \(dy) from its middle")
+                pause(0.3)
+                if probe()?.window != nil { tap(CGPoint(x: r.midX, y: r.midY)) }
+                expect(closed(), "\(state): + closes its window")
+                pause(0.35)
+                if probe()?.box != typing { tap(typing ? box : CGPoint(x: size.width / 2, y: size.height * 0.3)); pause(0.6) }
+            }
+            guard typing else { continue }
+            for name in ["model", "levels"] {
+                for (dx, dy) in [(0.0, -1.0), (0, 1), (-1, 0), (1, 0)] {
+                    let r = button(name)
+                    tap(CGPoint(x: r.midX + dx * (r.width / 2 - 2), y: r.midY + dy * 24))
+                    expect(waitFor(1) { $0.window == name }, "\(name) answers at \(dx), \(dy)")
+                    pause(0.3)
+                    tap(CGPoint(x: size.width / 2, y: size.height * 0.16))
+                    expect(closed(), "\(name) closes with a tap on the chat")
+                    pause(0.35)
+                }
+            }
+        }
+        finish()
+    }
+
+    /// A tap anywhere but its own button closes a window, and does nothing else.
+    func testATapOutsideClosesAWindow() {
+        launch(land: "chat:quick")
+        waitFor(3) { $0.inChat }
+        for typing in [false, true] {
+            if typing {
+                tap(box)
+                waitFor(2) { $0.box }
+                pause(0.6)
+            }
+            let state = typing ? "open" : "folded"
+            let r = button("attach")
+            // Folded, the text is beside +; open, it's above.
+            let text = typing ? CGPoint(x: size.width / 2, y: r.minY - 24) : CGPoint(x: size.width * 0.6, y: r.midY)
+            let edge = typing ? CGPoint(x: size.width - 60, y: r.midY) : CGPoint(x: size.width - 26, y: r.midY)
+            for (where_, p) in [("the chat", CGPoint(x: size.width / 2, y: size.height * 0.16)), ("the text", text),
+                                ("the box's empty end", edge), ("the bar", CGPoint(x: size.width / 2, y: 80))] {
+                tap(CGPoint(x: r.midX, y: r.midY))
+                expect(waitFor(1) { $0.window == "attach" }, "\(state): attach opens")
+                pause(0.4)
+                tap(p)
+                expect(closed(), "\(state): a tap on \(where_) closes it")
+                pause(0.4)
+                expect(probe()?.box == typing, "\(state): and leaves the keyboard as it was")
+                expect(probe()?.inChat == true, "\(state): and the chat")
+            }
+        }
+        finish()
+    }
+
+    /// + a moment after the box has folded, opened, or let a window go.
+    func testPlusWhileTheBoxMoves() {
+        launch(land: "chat:quick")
+        waitFor(3) { $0.inChat }
+        let chat = CGPoint(x: size.width / 2, y: size.height * 0.3)
+        let r = button("attach")
+        let plus = CGPoint(x: r.midX, y: r.midY)
+        for gap in [0.05, 0.12, 0.2, 0.3, 0.45] {
+            tap(box)
+            waitFor(2) { $0.box }
+            pause(0.6)
+            play([.tap(chat, at: 0), .tap(plus, at: 0.06 + 0.3 + gap)])
+            expect(waitFor(1) { $0.window == "attach" }, "+ \(gap) after the box folded")
+            pause(0.3)
+            play([.tap(plus, at: 0), .tap(plus, at: 0.06 + gap)])
+            expect(waitFor(1) { $0.window == "attach" }, "+ closes and opens again \(gap) later")
+            pause(0.3)
+            tap(chat)
+            _ = closed()
+            pause(0.3)
+        }
+        // Held, the strip of photos rises; let go and tapped away, + is a button again at once.
+        play([.press(plus, at: 0, held: 0.8)])
+        expect(waitFor(1) { $0.strip }, "a hold raises the photos")
+        expect(probe()?.window == nil, "and opens nothing else")
+        tap(chat)
+        expect(waitFor(1) { !$0.strip }, "a tap on the chat puts them away")
+        pause(0.3)
+        tap(plus)
+        expect(waitFor(1) { $0.window == "attach" }, "+ answers the next tap")
+        // The photo grid, in the keyboard's place, goes with a tap on the chat as the keyboard does.
+        pause(0.4)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Photos'")).firstMatch.tap()
+        expect(waitFor(2) { $0.grid }, "Photos opens the grid")
+        pause(0.6)
+        shot("photo grid")
+        tap(chat)
+        expect(waitFor(1) { !$0.grid }, "a tap on the chat puts the grid away")
+        finish()
+    }
+
+    /// The circle beside the box, under a thumb that rolls as it presses.
+    func testTheCircleAnswersARollingThumb() {
+        launch()
+        for (dx, dy) in [(0.0, 0.0), (14.0, 3.0), (-14.0, 6.0), (4.0, -16.0), (16.0, -10.0)] {
+            open("Quick chat")
+            play([.drag([circle, CGPoint(x: circle.x + dx, y: circle.y + dy)], at: 0, lasting: 0.07, rest: 0.02)])
+            expect(waitFor(1.5) { $0.atPlace }, "the circle answers a thumb that rolls \(dx), \(dy)")
+            if probe()?.atPlace != true { tap(circle); waitFor(2) { $0.atPlace } }
+            pause(0.3)
+        }
+        finish()
+    }
+}

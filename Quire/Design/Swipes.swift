@@ -333,9 +333,14 @@ struct StackSwipes: UIViewRepresentable {
 /// scrolls under the same finger, and buttons, menus and text selection work as before. A pull
 /// that starts upward or sideways is ignored, and each swipe acts once.
 struct KeyboardSwipe: UIGestureRecognizerRepresentable {
+    /// Whatever else stands in the keyboard's place (the photo grid) goes the same way.
+    var also: () -> Void = {}
+
     func makeUIGestureRecognizer(context: Context) -> DownSwipeRecognizer { Self.makeRecognizer() }
 
-    func handleUIGestureRecognizerAction(_ pan: DownSwipeRecognizer, context: Context) { Self.handle(pan) }
+    func handleUIGestureRecognizerAction(_ pan: DownSwipeRecognizer, context: Context) {
+        if Self.handle(pan) { also() }
+    }
 
     /// The recognizer itself, for SwiftUI views (above) and for UIKit views such as the thread.
     static func makeRecognizer() -> DownSwipeRecognizer {
@@ -347,16 +352,19 @@ struct KeyboardSwipe: UIGestureRecognizerRepresentable {
         return pan
     }
 
-    static func handle(_ pan: DownSwipeRecognizer) {
-        guard pan.state == .changed || pan.state == .ended, !pan.fired else { return }
+    /// Puts the keyboard away once the finger has pulled far enough, and says when it has.
+    @discardableResult
+    static func handle(_ pan: DownSwipeRecognizer) -> Bool {
+        guard pan.state == .changed || pan.state == .ended, !pan.fired else { return false }
         // Measured in the window: on a view that scrolls under the finger (the thread), its own
         // coordinates move with the finger and the pull would read as nothing.
         let t = pan.translation(in: nil)
         let v = pan.velocity(in: nil)
         // A decided pull, or a quick flick.
-        guard t.y > 44 || (t.y > 16 && v.y > 650) else { return }
+        guard t.y > 44 || (t.y > 16 && v.y > 650) else { return false }
         pan.fired = true
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        return true
     }
 }
 
@@ -365,9 +373,14 @@ struct KeyboardSwipe: UIGestureRecognizerRepresentable {
 /// opens a link, presses a button or stops a scroll. A press held long enough to become a menu,
 /// or a finger that moves, isn't a tap.
 struct KeyboardTap: UIGestureRecognizerRepresentable {
+    /// Whatever else stands in the keyboard's place (the photo grid) goes the same way.
+    var also: () -> Void = {}
+
     func makeUIGestureRecognizer(context: Context) -> TapAwayRecognizer { Self.makeRecognizer() }
 
-    func handleUIGestureRecognizerAction(_ tap: TapAwayRecognizer, context: Context) { Self.handle(tap) }
+    func handleUIGestureRecognizerAction(_ tap: TapAwayRecognizer, context: Context) {
+        if Self.handle(tap) { also() }
+    }
 
     /// The recognizer itself, for SwiftUI views (above) and for UIKit views such as the thread.
     static func makeRecognizer() -> TapAwayRecognizer {
@@ -378,9 +391,12 @@ struct KeyboardTap: UIGestureRecognizerRepresentable {
         return tap
     }
 
-    static func handle(_ tap: TapAwayRecognizer) {
-        guard tap.state == .ended else { return }
+    /// Puts the keyboard away as the finger lifts, and says when it has.
+    @discardableResult
+    static func handle(_ tap: TapAwayRecognizer) -> Bool {
+        guard tap.state == .ended else { return false }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        return true
     }
 }
 

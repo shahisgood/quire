@@ -118,7 +118,7 @@ final class AppModel {
     /// nothing from before writes itself back afterwards.
     @ObservationIgnored var dataEpoch = 0
     /// The same for memory alone, which can also be cleared on its own.
-    @ObservationIgnored var memoryEpoch = 0
+    @ObservationIgnored var memoryEpoch = 0 { didSet { extractor.forget() } }
     /// Changes each time the app comes back from the background, so new chats share a greeting
     /// until then (or until the hour turns) instead of getting a fresh one every time.
     @ObservationIgnored private(set) var greetingSeed = UUID().uuidString
@@ -141,9 +141,9 @@ final class AppModel {
         folders = store.loadFolders().sorted { $0.order < $1.order }
         if let c = store.loadCatalogue() {
             applyCatalogue(c.models, fetchedAt: c.fetchedAt)
-            // A list saved before 1.8.5 doesn't say which models always think, and asking one of
-            // those not to think is refused, so it's fetched again at once rather than when stale.
-            if !c.models.contains(where: { $0.reasoningMandatory != nil }) { catalogueFetchedAt = 0 }
+            // A list saved before 2.0.9 doesn't say which levels each model thinks at (nor, before
+            // 1.8.5, which always think), so it's fetched again at once rather than when stale.
+            if !c.models.contains(where: { $0.reasoningEfforts != nil }) { catalogueFetchedAt = 0 }
         }
         Haptics.enabled = settings.ui.hapticsEnabled
         // Storage trouble is said out loud, once each: a file that couldn't be read whole (the
@@ -479,6 +479,7 @@ final class AppModel {
             sessions[id] = nil
             store.deleteMessages(id)
         }
+        extractor.forget(ids)
         chats.removeAll { ids.contains($0.id) }
         store.saveChats(chats)
         // A deleted chat in front goes, back to the place under it.
@@ -816,7 +817,8 @@ final class AppModel {
     /// Opens setup on a Quire with nothing in it, as a new install or erasing everything leaves
     /// it, with Quire's picks applied the first time so the card shows them as they are.
     func beginSetupIfNew() {
-        switch SetupRecord.decide(stage: SetupRecord.stage, hasKey: apiKey != nil, hasChats: !chats.isEmpty) {
+        switch SetupRecord.decide(stage: SetupRecord.stage, hasKey: apiKey != nil, hasChats: !chats.isEmpty,
+                                   hasSettings: store.hadSettings) {
         case .none:
             return
         case .markDone:
@@ -850,15 +852,25 @@ final class AppModel {
 
     // MARK: Lifecycle
 
-    /// Notes when you left and what you were on, for the next launch's half-minute rule. Also
-    /// called as the app goes inactive, since closing it from the app switcher may never take it
-    /// as far as the background.
+    /// Chats kept by builds up to 2.0.8 are made smaller, once, in the background (see
+    /// `Store.shrinkChats`). Said only when it gave back enough to notice.
+    func shrinkOldChats() {
+        store.shrinkChats { [weak self] bytes in
+            guard bytes >= 5_000_000 else { return }
+            let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+            self?.toasts.show("Your chats take up \(size) less space now", symbol: "internaldrive")
+        }
+    }
+
     /// Forgets which chat you were last in (when everything is erased).
     func forgetLeaving() {
         UserDefaults.standard.removeObject(forKey: Left.at)
         UserDefaults.standard.removeObject(forKey: Left.chat)
     }
 
+    /// Notes when you left and what you were on, for the next launch's half-minute rule. Also
+    /// called as the app goes inactive, since closing it from the app switcher may never take it
+    /// as far as the background.
     func noteLeaving() {
         let defaults = UserDefaults.standard
         defaults.set(Date().timeIntervalSince1970, forKey: Left.at)
@@ -871,6 +883,7 @@ final class AppModel {
         greetingSeed = UUID().uuidString
         noteLeaving()
         for s in sessions.values { s.flushDraft() }
+        extractor.finish(app: self)
         persistSettings()
         let store = self.store
         endFlushBackgroundTask()

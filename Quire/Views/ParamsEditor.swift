@@ -240,17 +240,17 @@ struct ParamsEditor: View {
 
     private var reasoningGroup: some View {
         let style = ReasoningStyle.detect(model)
-        // A model that always thinks shows the level it's sent (Off as its lowest), as effort.
-        let level = style.alwaysOnLevel(reasoning)
-        let shown: ThinkingChoice = reasoning.isAuto ? .auto : ThinkingChoice(level == nil ? reasoning.mode : .effort)
+        // What's shown is what this model is sent, so a level it lacks shows as the one it runs at.
+        let choice = style.choice(reasoning)
+        let shown = ThinkingChoice(choice)
         // Auto first: it asks for nothing, so it suits every model.
         var modes: [(value: ThinkingChoice, label: String)] = [(.auto, "Auto")]
         if style.canDisable { modes.append((.off, "Off")) }
-        modes.append((.effort, "Effort"))
-        // A budget only for models that take one (some reason at set levels and nothing else).
-        if style.defaultBudget > 0 || shown == .budget { modes.append((.budget, "Budget")) }
-        return SettingsGroup(label: "Reasoning", detail: reasoningSummary(style, level), footer: Text(style.note)) {
-            SettingRow("Thinking", detail: reasoningDetail(style, level),
+        modes.append((.effort, style.efforts.isEmpty ? "On" : "Effort"))
+        // A budget only for models that take one (most think at set levels and nothing else).
+        if style.budget != nil { modes.append((.budget, "Budget")) }
+        return SettingsGroup(label: "Reasoning", detail: reasoningSummary(choice), footer: Text(reasoningNote(style))) {
+            SettingRow("Thinking", detail: reasoningDetail(choice),
                        help: "Let the model think before answering. Thinking tokens are billed as output. Auto asks for nothing, so each model thinks as its maker set it up: some don't think unless asked, others think hard.",
                        overridden: isSet(\.reasoning), onInherit: overrideMode ? { target.reasoning = nil } : nil) {
                 EmptyView()
@@ -264,14 +264,13 @@ struct ParamsEditor: View {
                             }
                             r.auto = nil
                             r.mode = m
-                            if r.effort == nil { r.effort = .medium }
-                            if m == .budget && r.maxTokens == nil { r.maxTokens = style.defaultBudget }
+                            if r.effort == nil || r.effort == ReasoningEffort.none { r.effort = .medium }
+                            if m == .budget && r.maxTokens == nil { r.maxTokens = style.budget }
                         }
                     }), label: "Reasoning mode")
-                    if shown == .effort {
-                        // None means no thinking, which a model that always thinks doesn't offer.
-                        ChoiceStrip(options: style.efforts.filter { style.canDisable || $0 != ReasoningEffort.none }.map { (value: $0, label: shortLabel($0)) },
-                                    selection: Binding(get: { level ?? reasoning.effort ?? .medium }, set: { e in
+                    if case .level(let level) = choice {
+                        ChoiceStrip(options: style.efforts.map { (value: $0, label: shortLabel($0)) },
+                                    selection: Binding(get: { level }, set: { e in
                                         setReasoning { r in
                                             r.auto = nil
                                             r.mode = .effort
@@ -289,7 +288,7 @@ struct ParamsEditor: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .layoutPriority(1)
                             Spacer(minLength: Space.s)
-                            OptionalIntField(placeholder: "\(style.defaultBudget)", value: Binding(
+                            OptionalIntField(placeholder: "\(style.budget ?? 8000)", value: Binding(
                                 get: { reasoning.maxTokens },
                                 set: { v in setReasoning { $0.maxTokens = v } }), range: 1...200_000)
                                 .fixedSize()
@@ -305,26 +304,34 @@ struct ParamsEditor: View {
         }
     }
 
-    private func reasoningSummary(_ style: ReasoningStyle, _ level: ReasoningEffort?) -> String {
-        if reasoning.isAuto { return "Auto" }
-        if let level { return "\(level.label) effort" }
-        return switch reasoning.mode {
-        case .off: style.canDisable ? "Off" : "Always on"
-        case .effort: "\((reasoning.effort ?? .medium).label) effort"
-        case .budget: "\((reasoning.maxTokens ?? style.defaultBudget).formatted()) tokens"
+    private func reasoningNote(_ style: ReasoningStyle) -> String {
+        let name = model?.shortName ?? "This model"
+        var s = style.efforts.isEmpty ? "\(name) has no levels to choose from." : "The levels are the ones OpenRouter lists for \(name)."
+        if !style.canDisable { s += " It always thinks" + (style.efforts.isEmpty ? "." : ", so Off runs it at its lowest level.") }
+        return s + " A level kept from another model runs at the nearest this one has."
+    }
+
+    private func reasoningSummary(_ choice: ReasoningStyle.Choice) -> String {
+        switch choice {
+        case .auto: "Auto"
+        case .off: "Off"
+        case .on: "On"
+        case .level(let e): "\(e.label) effort"
+        case .budget(let n): "\(n.formatted()) tokens"
         }
     }
 
-    private func reasoningDetail(_ style: ReasoningStyle, _ level: ReasoningEffort?) -> String {
-        if reasoning.isAuto { return "Thinks as its maker set it up" }
-        if let level { return "Always thinks; at \(level.rawValue) effort" }
-        return switch reasoning.mode {
-        case .off: style.canDisable ? "Answers straight away" : "This model always reasons"
-        case .effort: "Thinks at \((reasoning.effort ?? .medium).rawValue) effort"
-        case .budget: "Up to \((reasoning.maxTokens ?? style.defaultBudget).formatted()) thinking tokens"
+    private func reasoningDetail(_ choice: ReasoningStyle.Choice) -> String {
+        switch choice {
+        case .auto: "Thinks as its maker set it up"
+        case .off: "Answers straight away"
+        case .on: "Thinks before answering"
+        case .level(let e): "Thinks at \(e.label.lowercased()) effort"
+        case .budget(let n): "Up to \(n.formatted()) thinking tokens"
         }
     }
 
+    /// Short enough for six to stand side by side.
     private func shortLabel(_ e: ReasoningEffort) -> String {
         switch e {
         case .none: "None"
@@ -332,7 +339,8 @@ struct ParamsEditor: View {
         case .low: "Low"
         case .medium: "Med"
         case .high: "High"
-        case .xhigh: "Max"
+        case .xhigh: "Extra"
+        case .max: "Max"
         }
     }
 
@@ -445,7 +453,7 @@ struct ParamsEditor: View {
     // MARK: Web search
 
     /// Web search has a card of its own: a switch, and once it's on, how many results each
-    /// request may bring back, on its own line with its own figure. (It used to share one line
+    /// search may bring back, on its own line with its own figure. (It used to share one line
     /// with a stepper and the switch, which left no room for its name.)
     private var webGroup: some View {
         let on = display.webSearch?.enabled == true
@@ -461,10 +469,10 @@ struct ParamsEditor: View {
                 .labelsHidden()
             }
             if on {
-                SettingRow("Results per request") {
+                SettingRow("Results per search") {
                     StepPill(value: Binding(get: { results }, set: { v in
                         target.webSearch = WebSearchSettings(enabled: true, maxResults: v)
-                    }), range: 1...10, label: "Results per request")
+                    }), range: 1...10, label: "Results per search")
                 }
                 .transition(.opacity)
             }
@@ -522,10 +530,11 @@ struct ParamsEditor: View {
     }
 
     private var webHelp: String {
-        var s = "Let the model search the web through OpenRouter's plugin. Billed separately"
+        var s = "Let the model search the web through OpenRouter when it needs to, up to five times a reply. Each search is billed separately"
         if let m = model, Pricing.parse(m.pricing.webSearch) > 0 {
             s += String(format: " (about $%.2f per thousand searches on this model)", Pricing.parse(m.pricing.webSearch) * 1000)
         }
+        if let m = model, !m.supportsTools { s += ". This model can't choose when to search, so the web is searched once before every reply" }
         return s + "."
     }
 
@@ -605,10 +614,11 @@ struct ParamsEditor: View {
 nonisolated private enum ThinkingChoice: Hashable {
     case auto, off, effort, budget
 
-    init(_ mode: ReasoningSettings.Mode) {
-        switch mode {
+    init(_ choice: ReasoningStyle.Choice) {
+        switch choice {
+        case .auto: self = .auto
         case .off: self = .off
-        case .effort: self = .effort
+        case .on, .level: self = .effort
         case .budget: self = .budget
         }
     }

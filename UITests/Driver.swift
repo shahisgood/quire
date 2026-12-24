@@ -20,6 +20,16 @@ struct Probe: Decodable {
     var selected: Int?
     var messages: Int?
     var draft: String?
+    /// The selection's two ends in a reply: across, and the top and bottom of the line each is on.
+    var handles: [[Double]]?
+    /// How far down the thread is, and where the message box starts below it.
+    var offset: Double?
+    var foot: Double?
+    /// The window open over the chat, and where the buttons that open them are.
+    var window: String?
+    var buttons: [String: [Double]]?
+    /// How much room the long chat takes on disk.
+    var long: Int?
 
     /// A place is showing, whole, with no chat left over it.
     var atPlace: Bool { front == nil && shown == nil && progress == 0 }
@@ -35,8 +45,9 @@ struct Probe: Decodable {
 enum Step {
     case tap(CGPoint, at: Double)
     case press(CGPoint, at: Double, held: Double)
-    /// A finger that lands, moves through the points in `lasting`, rests, and lifts.
-    case drag([CGPoint], at: Double, lasting: Double, rest: Double)
+    /// A finger that lands, holds still if it's told to, moves through the points in `lasting`,
+    /// rests, and lifts.
+    case drag([CGPoint], at: Double, lasting: Double, rest: Double, held: Double = 0)
 }
 
 @MainActor
@@ -123,12 +134,13 @@ class QuireCase: XCTestCase {
                 let f = QTFinger.down(at: p, time: at)
                 f.lift(at: at + held)
                 fingers.append(f)
-            case .drag(let points, let at, let lasting, let rest):
+            case .drag(let points, let at, let lasting, let rest, let held):
                 guard let first = points.first else { continue }
                 let f = QTFinger.down(at: first, time: at)
                 let legs = points.count - 1
                 let each = max(2, Int((lasting / Double(max(legs, 1))) / 0.008))
-                var t = at
+                var t = at + held
+                if held > 0 { f.move(to: first, time: t) }
                 for i in 0..<legs {
                     for n in 1...each {
                         let u = CGFloat(n) / CGFloat(each)
@@ -142,6 +154,33 @@ class QuireCase: XCTestCase {
             }
         }
         do { try QTPlayer.play(fingers, name: name) } catch { XCTFail("Couldn't play \(name): \(error)") }
+    }
+
+    /// Every frame of the thread and of what's selected in it while `steps` are played and for a
+    /// moment after: when, how far down, where the selection starts, and how long it is.
+    func traced(_ steps: [Step], name: String, after: Double = 0.3) -> [(time: Double, offset: Double, start: Int, length: Int)] {
+        let ask = Self.shared.appendingPathComponent("trace"), answer = Self.shared.appendingPathComponent("trace.txt")
+        try? FileManager.default.removeItem(at: answer)
+        FileManager.default.createFile(atPath: ask.path, contents: Data())
+        pause(0.1)
+        play(steps, name: name)
+        pause(after)
+        try? FileManager.default.removeItem(at: ask)
+        for _ in 0..<60 {
+            pause(0.05)
+            guard let text = try? String(contentsOf: answer, encoding: .utf8) else { continue }
+            return text.split(separator: "\n").compactMap { line in
+                let f = line.split(separator: " ").compactMap { Double($0) }
+                return f.count == 4 ? (f[0], f[1], Int(f[2]), Int(f[3])) : nil
+            }
+        }
+        return []
+    }
+
+    func open(_ title: String) {
+        tap(row(title))
+        XCTAssert(waitFor(3) { $0.inChat }, "\(title) opens")
+        pause(0.4)
     }
 
     func tap(_ p: CGPoint) { play([.tap(p, at: 0)], name: "tap") }

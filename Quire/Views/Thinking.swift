@@ -5,20 +5,23 @@ import SwiftUI
 // (never through the gap at its foot). Tapped, a menu of the model's levels, each with its own
 // little dial and a few words on what it costs.
 
-/// The levels a chat's model thinks at, in order: Off first where the model can be told not to
-/// think, then Auto, which asks for nothing, then the model's own levels; the one in use; and the
-/// budget, for a chat that thinks to a token budget instead.
+/// The levels a chat's model thinks at, in order, as OpenRouter lists them: Off first where the
+/// model can be told not to think, then Auto, which asks for nothing, then the model's own levels;
+/// the one in use; and the budget, for a chat that thinks to a token budget instead.
 struct ThinkingLevels {
     nonisolated enum Level: Hashable, Identifiable, Sendable {
         case off
         /// Nothing asked for, so the model thinks as its maker set it up, as hard as it likes.
         case auto
+        /// Thinking, on a model with no levels to choose from.
+        case on
         case effort(ReasoningEffort)
 
         var id: String {
             switch self {
             case .off: "off"
             case .auto: "auto"
+            case .on: "on"
             case .effort(let e): e.rawValue
             }
         }
@@ -27,32 +30,8 @@ struct ThinkingLevels {
             switch self {
             case .off: "Off"
             case .auto: "Auto"
-            case .effort(let e):
-                switch e {
-                case .none: "Off"
-                case .minimal: "Minimal"
-                case .low: "Low"
-                case .medium: "Medium"
-                case .high: "High"
-                case .xhigh: "Max"
-                }
-            }
-        }
-
-        /// What each level costs, in a few words.
-        var about: String {
-            switch self {
-            case .off: "Answers straight away"
-            case .auto: "As hard as the model sees fit"
-            case .effort(let e):
-                switch e {
-                case .none: "Answers straight away"
-                case .minimal: "A moment's thought"
-                case .low: "Thinks briefly"
-                case .medium: "Thinks it through"
-                case .high: "Thinks hard; costs more"
-                case .xhigh: "Longest, and costs most"
-                }
+            case .on: "On"
+            case .effort(let e): e.label
             }
         }
     }
@@ -63,59 +42,55 @@ struct ThinkingLevels {
     /// The thinking budget in tokens, for a chat set to one in its settings.
     let budget: Int?
 
+    /// What Auto comes to on this model, where OpenRouter says.
+    private let own: String?
+
     /// Nil for a model that doesn't think.
     init?(session: ChatSession) {
         guard let model = session.model, model.supportsReasoning else { return nil }
-        let style = ReasoningStyle.detect(model)
-        let efforts = style.efforts.filter { $0 != ReasoningEffort.none }
-        var levels: [Level] = []
-        if style.canDisable { levels.append(.off) }
-        // Wherever there's a level to choose, so the model's own can be had back once another is
-        // picked.
-        if efforts.count > 1 { levels.append(.auto) }
-        levels += efforts.map(Level.effort)
-        guard !levels.isEmpty else { return nil }
-        self.levels = levels
-        let r = session.effectiveSettings.reasoning
-        // Asked not to think, a model that can't be told so keeps its own level: its only one, or
-        // whichever it likes.
-        let unasked: Level = style.canDisable ? .off : (levels.count == 1 ? levels[0] : .auto)
-        if r?.isAuto == true {
-            // Nothing asked for: the model's own level, or its only one.
-            selected = levels.contains(.auto) ? .auto : levels.last
-            budget = nil
-        } else if let level = style.alwaysOnLevel(r ?? ReasoningSettings()) {
-            // A model that always thinks shows the level it's sent, Off included.
-            selected = .effort(level)
-            budget = nil
-        } else {
-            switch r?.mode {
-            case .effort?:
-                let e = r?.effort ?? .medium
-                selected = e == ReasoningEffort.none ? unasked : Self.nearest(e, in: levels)
-                budget = nil
-            case .budget?:
-                selected = nil
-                budget = r?.maxTokens ?? style.defaultBudget
-            default:
-                selected = unasked
-                budget = nil
-            }
-        }
+        self.init(style: ReasoningStyle.detect(model), setting: session.effectiveSettings.reasoning ?? ReasoningSettings())
     }
 
-    /// A level kept from another model that this one lacks shows as the nearest it has at or above
-    /// it, or its highest, as `ReasoningStyle.alwaysOnLevel` reads one.
-    private static func nearest(_ e: ReasoningEffort, in levels: [Level]) -> Level? {
-        if levels.contains(.effort(e)) { return .effort(e) }
-        let order = ReasoningEffort.allCases
-        let rank = order.firstIndex(of: e) ?? 0
-        let efforts = levels.compactMap { level -> ReasoningEffort? in
-            if case .effort(let x) = level { return x }
-            return nil
+    init(style: ReasoningStyle, setting: ReasoningSettings) {
+        var levels = style.efforts.map(Level.effort)
+        if levels.isEmpty { levels = [.on] }
+        if style.canDisable { levels.insert(.off, at: 0) }
+        // Wherever there's something to choose, so the model's own can be had back once another is
+        // picked.
+        if levels.count > 1 { levels.insert(.auto, at: style.canDisable ? 1 : 0) }
+        self.levels = levels
+        own = style.ownOn == false ? "Off" : (style.ownOn == true ? style.ownEffort?.label : nil)
+        var budget: Int? = nil
+        switch style.choice(setting) {
+        case .auto: selected = levels.contains(.auto) ? .auto : levels.last
+        case .off: selected = .off
+        case .on: selected = .on
+        case .level(let e): selected = .effort(e)
+        case .budget(let n):
+            selected = nil
+            budget = n
         }
-        let near = efforts.first { (order.firstIndex(of: $0) ?? 0) >= rank } ?? efforts.last
-        return near.map(Level.effort)
+        self.budget = budget
+    }
+
+    /// What a level costs, in a few words.
+    func about(_ level: Level) -> String {
+        if levels.count == 1 { return level == .on ? "This model always thinks" : "This model's only level" }
+        switch level {
+        case .off: return "Answers straight away"
+        case .auto: return own.map { "This model's own: \($0.lowercased())" } ?? "As hard as the model sees fit"
+        case .on: return "Thinks before answering"
+        case .effort(let e):
+            switch e {
+            case .none: return "Answers straight away"
+            case .minimal: return "A moment's thought"
+            case .low: return "Thinks briefly"
+            case .medium: return "Thinks it through"
+            case .high: return "Thinks hard; costs more"
+            case .xhigh: return "Longer still; costs more again"
+            case .max: return "Longest, and costs most"
+            }
+        }
     }
 
     /// How far round the dial a level sits: empty is Off, full is the model's most, and Auto
@@ -198,8 +173,9 @@ struct ThinkingMenu: View {
 
     var body: some View {
         if let t = ThinkingLevels(session: session) {
-            // More than four rows and they tighten, and again past six (Off, Auto and five levels),
-            // so the longest list still sits in a short window, never under a finger's 44 points.
+            // More than four rows and they tighten, and again past six (up to Off, Auto and six
+            // levels), so the longest list still sits in a short window, never under a finger's 44
+            // points.
             let rows = t.levels.count + (t.budget == nil ? 0 : 1)
             let rowHeight: CGFloat = rows > 6 ? 44 : (rows > 4 ? 46 : 50)
             VStack(alignment: .leading, spacing: 0) {
@@ -212,7 +188,7 @@ struct ThinkingMenu: View {
                     .accessibilityAddTraits(.isHeader)
                 ForEach(t.levels) { level in
                     row(dial: t.fraction(of: level), name: level.name,
-                        about: t.levels.count == 1 ? "This model's only level" : level.about,
+                        about: t.about(level),
                         ticked: t.budget == nil && t.selected == level, height: rowHeight) {
                         pick(level)
                     }
@@ -283,6 +259,7 @@ struct ThinkingMenu: View {
             switch level {
             case .off: session.setThinking(nil)
             case .auto: session.setThinkingAuto()
+            case .on: session.setThinking(.medium)
             case .effort(let e): session.setThinking(e)
             }
         }

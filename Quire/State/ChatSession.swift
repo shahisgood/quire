@@ -75,6 +75,47 @@ final class ChatSession {
         if leaf == nil { leaf = children(of: nil).last.map { deepest(from: $0.id) } }
         path = computePath(to: leaf)
         if repaired { saveMessages() }
+        if RequestRecord.needsShrinking(loaded.values) { shrinkRecords() }
+    }
+
+    /// A chat opened before the crossover reached its file (see `Store.shrinkChats`) holds its
+    /// whole old request records in memory, and would write them all back with its next save. They
+    /// are shrunk here instead, off the main thread, and put in place of just the ones they stand
+    /// for: anything said meanwhile is as it was.
+    private func shrinkRecords() {
+        let old = Array(messages.values)
+        Task { [weak self] in
+            let small = await Self.shrunk(old)
+            guard let self, !self.deleted else { return }
+            var was: [String: String] = [:]
+            for m in old { was[m.id] = m.requestSnapshot }
+            var all = self.messages
+            for m in small {
+                guard var now = all[m.id] else { continue }
+                now.lc = nil
+                if let record = was[m.id], now.requestSnapshot == record { now.requestSnapshot = m.requestSnapshot }
+                all[m.id] = now
+            }
+            self.messages = all
+            self.saveMessages()
+        }
+    }
+
+    @concurrent
+    private nonisolated static func shrunk(_ messages: [Message]) async -> [Message] { RequestRecord.shrink(messages) }
+
+    /// Every message above one on its own branch, first to last.
+    private func above(_ id: String) -> [Message] { computePath(to: id).dropLast().compactMap { messages[$0] } }
+
+    /// The request behind a reply, put back together from its record and the chat, off the main
+    /// thread since a long chat's is long.
+    func requestText(_ message: Message) async -> String? {
+        await Self.requestText(message, before: above(message.id))
+    }
+
+    @concurrent
+    private nonisolated static func requestText(_ message: Message, before: [Message]) async -> String? {
+        RequestRecord.text(of: message, before: before)
     }
 
     var thread: [Message] { path.compactMap { messages[$0] } }
@@ -85,7 +126,7 @@ final class ChatSession {
     // MARK: Tree helpers
 
     func children(of parentId: String?) -> [Message] {
-        messages.values.filter { $0.parentId == parentId }.sorted { $0.createdAt < $1.createdAt }
+        (siblingIndex()[parentId ?? ""] ?? []).compactMap { messages[$0] }
     }
 
     // Both walks remember where they've been: messages from an imported file could name each
@@ -616,7 +657,7 @@ final class ChatSession {
         }
         var out: [JSONValue] = []
         if !system.isEmpty { out.append(["role": "system", "content": .string(system.joined(separator: "\n\n"))]) }
-        for m in history { out.append(Self.param(for: m)) }
+        for m in history { out.append(RequestBuilder.param(for: m)) }
         if let partial, !partial.isEmpty {
             out.append(["role": "assistant", "content": .string(partial)])
             // Claude models from Opus 4.6 and Sonnet 4.6 on turn away a request that ends with the
@@ -657,26 +698,6 @@ final class ChatSession {
         }
         let ext = mime.split(separator: "/").last.map(String.init) ?? "png"
         return Attachment(kind: .image, mime: mime, name: "image-\(number).\(ext)", size: url.utf8.count * 3 / 4, dataUrl: url)
-    }
-
-    /// File attachments are sent as `{type: file, file: {filename, file_data}}`, images as `image_url`.
-    /// A file of plain text (a long paste, Markdown, code) goes in as text instead, inside a
-    /// `<document>` tag with its name, so every model reads it and no file parser is involved.
-    /// Only your own messages carry them; a model's images stay in the chat but go back as text.
-    static func param(for m: Message) -> JSONValue {
-        guard m.role == .user, let atts = m.attachments, !atts.isEmpty else {
-            return ["role": .string(m.role.rawValue), "content": .string(m.content)]
-        }
-        var parts: [JSONValue] = []
-        if !m.content.isEmpty { parts.append(["type": "text", "text": .string(m.content)]) }
-        for a in atts {
-            if a.kind == .image { parts.append(["type": "image_url", "image_url": ["url": .string(a.dataUrl)]]) }
-            else if let text = a.inlineText {
-                parts.append(["type": "text", "text": .string("<document name=\"\(a.name)\">\n\(text)\n</document>")])
-            }
-            else { parts.append(["type": "file", "file": ["filename": .string(a.name), "file_data": .string(a.dataUrl)]]) }
-        }
-        return ["role": .string(m.role.rawValue), "content": .array(parts)]
     }
 
     /// Two counts that may each be missing: their sum where either is known.
@@ -779,11 +800,12 @@ final class ChatSession {
             update(assistantId) { $0.attachments = all }
         }
 
+        let record = RequestRecord.keep(body, before: above(assistantId))
         update(assistantId) {
             $0.status = .streaming
             $0.modelId = modelId
             $0.settingsSnapshot = settings
-            $0.requestSnapshot = Self.snapshot(body)
+            $0.requestSnapshot = record
         }
         streamingId = assistantId
         streamContent = shown
@@ -1176,21 +1198,6 @@ final class ChatSession {
         title = title.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’.*#`_?!:…").union(.whitespaces))
         guard !title.isEmpty, title.count <= 80 else { return nil }
         return String(title.prefix(60))
-    }
-
-    private static func snapshot(_ body: [String: JSONValue]) -> String {
-        var b = body
-        if let msgs = body["messages"]?.arrayValue {
-            b["messages"] = .array(msgs.map { (m: JSONValue) -> JSONValue in
-                if m["content"]?.stringValue != nil { return m }
-                let parts = m["content"]?.arrayValue ?? []
-                let text = parts.map { (p: JSONValue) -> String in
-                    p["type"]?.stringValue == "text" ? (p["text"]?.stringValue ?? "") : "[\(p["type"]?.stringValue ?? "part")]"
-                }.joined(separator: "\n")
-                return ["role": m["role"] ?? "user", "content": .string(text)]
-            })
-        }
-        return JSONValue.object(b).text(pretty: true)
     }
 }
 

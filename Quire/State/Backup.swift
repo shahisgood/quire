@@ -152,7 +152,7 @@ extension AppModel {
         await store.flush()
         var b = BackupBundle()
         b.chats = chats
-        b.messages = chats.flatMap { allMessages($0.id) }
+        b.messages = chats.flatMap { allMessages($0.id) }.map(Self.forWebApp)
         b.folders = folders
         b.presets = presets
         b.memory = memory
@@ -163,6 +163,13 @@ extension AppModel {
         if !includeKey { s.keyMeta = nil }
         b.settings = s
         return try writeTemp(try JSONEncoder().encode(b), name: "quire-backup-\(dayKey()).json")
+    }
+
+    /// A message as the web app keeps it, with the lowercase copy of your words it searches by.
+    private static func forWebApp(_ m: Message) -> Message {
+        var m = m
+        m.lc = m.role == .user ? m.content.lowercased() : nil
+        return m
     }
 
     /// A backup has actually been handed on (saved, sent, AirDropped), not merely made: now the
@@ -191,7 +198,7 @@ extension AppModel {
             var m = m
             m.requestSnapshot = nil
             m.settingsSnapshot = nil
-            return m
+            return Self.forWebApp(m)
         }
         let used = Set(b.chats.compactMap(\.systemPromptId))
         b.presets = presets.filter { used.contains($0.id) }
@@ -215,7 +222,7 @@ extension AppModel {
 
         var byChat: [String: [Message]] = [:]
         for var m in b.messages {
-            m.lc = m.role == .user ? m.content.lowercased() : nil
+            m.lc = nil
             byChat[m.chatId, default: []].append(m)
         }
 
@@ -296,6 +303,7 @@ extension AppModel {
             result.skippedKey = true
         }
         await store.flush()
+        store.shrinkChatsAgain()
         return result
     }
 

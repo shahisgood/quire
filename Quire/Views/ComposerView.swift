@@ -38,8 +38,9 @@ struct ComposerView: View {
     /// The photo in the strip under a finger that has slid up from + (see `attachMenu`).
     @State private var lifted: String? = nil
     @State private var stripFrames = StripFrames()
-    /// + has just been held: the tap it ends in is the hold's, not a tap to open the list.
-    @State private var plusHeld = false
+    /// When the strip last went, on the clock of `CACurrentMediaTime`: a tap on + that ends in the
+    /// same moment is the hold's own lift, not a tap to open the list.
+    @State private var rowClosed: TimeInterval = 0
     /// A finger is still on + after a hold, sliding: the box keeps hold of it until it lifts.
     @GestureState private var plusDown = false
     /// The photo grid under the box, in the keyboard's place: each photo ticked there goes into
@@ -229,12 +230,18 @@ struct ComposerView: View {
             boxHeight = $0
             onBoxHeight($0)
         }
+        // With one of its windows open, a tap anywhere on the box but its buttons closes the
+        // window, as a tap on the chat does: the veil that takes those lies under the box.
         .gesture(TapGesture().onEnded {
+            if panels.open != nil {
+                panels.close()
+                return
+            }
             // The hold that raised the strip ends in a tap of its own: not one to open the box.
             guard !photoRow else { return }
             focus(true)
             if !writing { textHandle.focus() }
-        }, including: collapsed ? .all : .subviews)
+        }, including: collapsed || panels.open != nil ? .all : .subviews)
         // Away from the keyboard the box sits beside the chat's circle; typing, the circle steps
         // down and the box takes the whole width.
         // While the photo strip is up the box goes soft under it, and a tap on it (or anywhere
@@ -272,8 +279,9 @@ struct ComposerView: View {
         .onChange(of: focused) { _, isFocused in
             if isFocused {
                 onFocus()
-                // The keyboard takes the grid's place.
+                // The keyboard takes the grid's place, and a window's.
                 if photoGrid { closeGrid() }
+                if panels.open != nil { panels.close() }
             }
         }
         .onChange(of: wide) { _, isWide in onFocusChange(isWide) }
@@ -397,6 +405,16 @@ struct ComposerView: View {
                 .allowsHitTesting(expandable)
                 .animation(reduceMotion ? nil : Motion.quick, value: expandable)
         }
+        .overlay {
+            // The text takes its own touches, so while a window is open something else stands over
+            // it: a tap there closes the window and leaves the keyboard as it was.
+            if panels.open != nil {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture { panels.close() }
+                    .accessibilityHidden(true)
+            }
+        }
         // Open, the text starts a standard space in from the box's edge.
         .padding(.horizontal, collapsed ? Space.xxs : Space.l - Self.inset)
         .padding(.bottom, collapsed ? 0 : Space.m)
@@ -427,7 +445,7 @@ struct ComposerView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.qInk2)
                 .frame(width: 30, height: 30)
-                .contentShape(.rect)
+                .reach(top: 8, leading: 6, bottom: 6, trailing: 8)
         }
         .buttonStyle(.plain)
         .matchedTransitionSource(id: "write", in: writingSpace)
@@ -474,10 +492,10 @@ struct ComposerView: View {
     private var attachMenu: some View {
         let open = panels.open == .attach
         return Button {
-            if plusHeld {
-                plusHeld = false
-                return
-            }
+            // The tap a hold ends in, with the strip up or gone as the finger lifted. Judged by the
+            // strip rather than remembered from the hold, so nothing is left behind to swallow a
+            // later tap.
+            guard !photoRow, CACurrentMediaTime() - rowClosed > 0.25 else { return }
             Haptics.selection()
             panels.toggle(.attach)
         } label: {
@@ -487,7 +505,7 @@ struct ComposerView: View {
                 .rotationEffect(.degrees(open ? 45 : 0))
                 .frame(width: Size.control, height: Size.control)
                 .background(Color.qInk.opacity(open ? 0.14 : 0.08), in: .circle)
-                .contentShape(.circle)
+                .reach(top: 9, leading: 10, bottom: 10, trailing: collapsed ? 4 : 3)
                 .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
         }
         .buttonStyle(PressableStyle(scale: 0.92))
@@ -496,20 +514,11 @@ struct ComposerView: View {
         // is always the button's.
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.35)
-                .onEnded { _ in
-                    plusHeld = true
-                    holdPlus()
-                }
+                .onEnded { _ in holdPlus() }
                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                 .updating($plusDown) { _, down, _ in down = true }
                 .onChanged { value in
-                    switch value {
-                    // A new touch on +: whatever an earlier hold left behind, this touch's tap is
-                    // its own. (A hold's lift can end outside the button, with no tap to swallow.)
-                    case .first(true): if plusHeld { plusHeld = false }
-                    case .second(true, let drag?): slide(to: drag.location)
-                    default: break
-                    }
+                    if case .second(true, let drag?) = value { slide(to: drag.location) }
                 }
                 .onEnded { value in
                     if case .second(true, _) = value { dropOnStrip() }
@@ -617,12 +626,11 @@ struct ComposerView: View {
     }
 
     /// The strip goes, and what was ticked in it goes into the message, in the order ticked, and
-    /// what was unticked comes out. Gone as a finger lifts from a slide onto a photo, the hold
-    /// still has the tap that lift may end in to swallow; gone any other way, + is itself again.
-    private func closeRow(lifting: Bool = false) {
-        if !lifting { plusHeld = false }
+    /// what was unticked comes out.
+    private func closeRow() {
         lifted = nil
         guard photoRow else { return }
+        rowClosed = CACurrentMediaTime()
         let ids = rowPicked
         let dropped = rowDropped
         rowPicked = []
@@ -694,7 +702,7 @@ struct ComposerView: View {
                 atLimit()
             }
         }
-        closeRow(lifting: true)
+        closeRow()
     }
 
     private func openGrid() {
@@ -819,6 +827,7 @@ struct ComposerView: View {
             .padding(.horizontal, Space.m)
             .frame(height: Size.control)
             .modifier(PillSurface(open: open))
+            .reach(top: 9, leading: 5, bottom: 10, trailing: 3)
             .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
             .animation(Motion.quick, value: session.chat.modelId)
         }
@@ -854,6 +863,7 @@ struct ComposerView: View {
                 .padding(.horizontal, 10)
                 .frame(height: Size.control)
                 .modifier(PillSurface(open: open))
+                .reach(top: 9, leading: 3, bottom: 10, trailing: 6)
                 .animation(reduceMotion ? nil : (open ? .spring(duration: 0.34, bounce: 0.12) : .spring(duration: 0.24, bounce: 0)), value: open)
             }
             .buttonStyle(.pressable)
@@ -892,10 +902,13 @@ struct ComposerView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if isCapability {
-                Button("Switch model", action: openModels)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.qAccent)
-                    .buttonStyle(.plain)
+                Button(action: openModels) {
+                    Text("Switch model")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.qAccent)
+                        .reach(top: 14, leading: 8, bottom: 14, trailing: 8)
+                }
+                .buttonStyle(.plain)
             }
         }
         .font(.caption)
@@ -926,7 +939,7 @@ struct ComposerView: View {
                     .font(.system(size: 18))
                     .foregroundStyle(Color.qInk2)
                     .frame(width: 28, height: 28)
-                    .contentShape(.circle)
+                    .reach(top: 8, leading: 8, bottom: 8, trailing: 8)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Remove quote")
@@ -1036,10 +1049,9 @@ struct ComposerView: View {
                         .background(Color.qInk.opacity(0.08), in: .circle)
                 }
             }
-            // A bigger target than it looks.
-            .padding(Space.xs)
-            .contentShape(.circle)
-            .padding(-Space.xs)
+            // A bigger target than it looks: over a photo, down and in from its corner; in a
+            // file's card, the end of the card.
+            .reach(top: onGlass ? 4 : 21, leading: 14, bottom: onGlass ? 16 : 21, trailing: 8)
         }
         .buttonStyle(PressableStyle(scale: 0.85))
         .accessibilityLabel("Remove \(a.name)")
@@ -1105,7 +1117,7 @@ struct ComposerView: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: Size.control, height: Size.control)
                 .background(Color.qAccent.gradient, in: .circle)
-                .contentShape(.circle)
+                .reach(top: 9, leading: 8, bottom: 10, trailing: 10)
         }
         .buttonStyle(PressableStyle(scale: 0.9))
         .disabled(!session.generating && !canSend)
@@ -1130,6 +1142,7 @@ struct ComposerView: View {
             return
         }
         Haptics.tap()
+        panels.close()
         session.send(session.quote.map { Self.quoted($0) + text } ?? text, attachments: attachments)
         session.quote = nil
         text = ""
@@ -1224,7 +1237,6 @@ private struct PillSurface: ViewModifier {
         content
             .background(Color.qInk.opacity(open ? 0.13 : 0.07), in: .capsule)
             .overlay { Capsule().strokeBorder(Color.qInk.opacity(open ? 0.1 : 0.05), lineWidth: 1) }
-            .contentShape(.capsule)
     }
 }
 

@@ -113,6 +113,10 @@ struct ReplyText: View {
         return ReplyTextView(blocks: blocks, key: key, face: face, ink: ink, quoted: quoted,
                              category: category, icons: icons)
             .fixedSize(horizontal: false, vertical: true)
+            // The text view reaches out round its words, so that a handle beside them is drawn
+            // whole and answers a finger. Its place in the reply is its words' alone.
+            .padding(EdgeInsets(top: -ReplyUITextView.reach.top, leading: -ReplyUITextView.reach.left,
+                                bottom: -ReplyUITextView.reach.bottom, trailing: -ReplyUITextView.reach.right))
             // Sits on its first baseline like the SwiftUI text it stands in for, so a list's
             // marker lines up with the first line of its item.
             .alignmentGuide(.firstTextBaseline) { _ in first }
@@ -145,7 +149,7 @@ private struct ReplyTextView: UIViewRepresentable {
         tv.scrollsToTop = false
         tv.contentInsetAdjustmentBehavior = .never
         tv.backgroundColor = .clear
-        tv.textContainerInset = .zero
+        tv.textContainerInset = ReplyUITextView.reach
         tv.dataDetectorTypes = []
         // Links are coloured in the text itself (a pill's site name isn't the accent).
         tv.linkTextAttributes = [:]
@@ -259,6 +263,23 @@ final class ReplyUITextView: UITextView {
     /// swipe down leaves it alone.
     static weak var holder: ReplyUITextView? = nil
 
+    /// How far the view reaches past its words on each side. A selection's handles stand in that
+    /// room: at the start of a line, half of one is in the margin, and the last line's hangs below
+    /// it. In a view cut to the words, those were drawn cut off, and a finger on them touched
+    /// nothing.
+    static let reach = UIEdgeInsets(top: 22, left: 20, bottom: 26, right: 20)
+
+    /// Where the words are, in the view's own coordinates.
+    var words: CGRect { bounds.inset(by: textContainerInset) }
+
+    /// The room round the words is the page's own (another block's words, a button) until a handle
+    /// stands in it.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if words.contains(point) { return true }
+        guard bounds.contains(point), isFirstResponder, selectedRange.length > 0, let range = selectedTextRange else { return false }
+        return [range.start, range.end].contains { caretRect(for: $0).insetBy(dx: -22, dy: -26).contains(point) }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let done = super.becomeFirstResponder()
         if done { Self.holder = self }
@@ -267,7 +288,10 @@ final class ReplyUITextView: UITextView {
 
     override func resignFirstResponder() -> Bool {
         let done = super.resignFirstResponder()
-        if done, selectedRange.length > 0 { selectedRange = NSRange(location: 0, length: 0) }
+        if done, selectedRange.length > 0 {
+            selectedRange = NSRange(location: 0, length: 0)
+            selectionChanged()
+        }
         return done
     }
 
@@ -299,6 +323,23 @@ final class ReplyUITextView: UITextView {
         }
         lastSelection = now
         selectionChangedAt = CACurrentMediaTime()
+        var above = superview
+        while let v = above, !(v is MessageCell) { above = v.superview }
+        (above as? MessageCell)?.controller?.selectionMoved(in: self)
+    }
+
+    /// The selection a finger makes by holding a word and moving on without lifting: from that word
+    /// to the one now under the finger, a word at a time, whichever way it went.
+    func range(from word: UITextRange, to at: UITextPosition) -> UITextRange? {
+        if compare(at, to: word.end) == .orderedDescending {
+            let end = tokenizer.rangeEnclosingPosition(at, with: .word, inDirection: .storage(.backward))?.end ?? at
+            return textRange(from: word.start, to: end)
+        }
+        if compare(at, to: word.start) == .orderedAscending {
+            let start = tokenizer.rangeEnclosingPosition(at, with: .word, inDirection: .storage(.forward))?.start ?? at
+            return textRange(from: start, to: word.end)
+        }
+        return word
     }
 
     // MARK: The selection as drawn
