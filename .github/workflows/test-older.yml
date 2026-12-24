@@ -1,0 +1,128 @@
+name: Tests on the older Mac
+
+# The same as test.yml on GitHub's older Mac image, for when there's no newer one to be had. Taken
+# out before 2.0.9 is released.
+
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+concurrency:
+  group: quire-tests-older-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Choose Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Quire.xcodeproj -scheme QuireTests \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning:|BUILD|TEST" || true
+          grep -q "TEST BUILD SUCCEEDED" build.log
+
+      - name: Compiler errors
+        if: failure()
+        run: grep -E "error:|warning:" build.log | sort -u | head -100
+
+      - name: Pack what was built
+        run: tar -czf products.tgz -C build/Build/Products .
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: products
+          path: products.tgz
+          retention-days: 1
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  test:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: leaving
+            only: -only-testing:QuireUITests/LeavingTests/testInAndOutOverAndOver -only-testing:QuireUITests/LeavingTests/testCircleSoonAfterOpening -only-testing:QuireUITests/LeavingTests/testSwipeSoonAfterOpening
+          - part: leaving-at-random
+            only: -only-testing:QuireUITests/LeavingTests/testTouchesWhileLeaving -only-testing:QuireUITests/LeavingTests/testLeavingWithTheKeyboard -only-testing:QuireUITests/LeavingTests/testThumbsAtRandom
+          - part: logic-box-and-selection
+            only: -only-testing:QuireTests -only-testing:QuireUITests/BoxTests -only-testing:QuireUITests/SelectionTests
+          - part: long-chats-and-looks
+            only: -only-testing:QuireUITests/LongChatTests -only-testing:QuireUITests/LookTests
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: products
+
+      - name: Choose Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+
+      - name: Choose an iPhone
+        run: |
+          mkdir -p Products && tar -xzf products.tgz -C Products
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          found = [(r, d['udid']) for r, ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d['name'] == 'iPhone 17 Pro']
+          print(sorted(found, key=lambda f: [int(n) for n in f[0].split('iOS-')[1].split('-')])[-1][1])")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          # The software keyboard, as on a phone, rather than the Mac's own.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b | tail -1
+          # Quire sees the simulated iPhone's photos without asking, for the strip and the grid.
+          xcrun simctl privacy "$UDID" grant photos app.quire.ios || true
+
+      - name: Test
+        run: |
+          set -o pipefail
+          # Beside the tests: samples a Quire that has stopped answering.
+          bash .github/watch-for-a-standstill.sh > /dev/null 2>&1 &
+          trap "kill $! || true" EXIT
+          xcodebuild test-without-building -xctestrun "$(ls Products/*.xctestrun | head -1)" \
+            -destination "id=$UDID" -resultBundlePath result.xcresult ${{ matrix.only }} \
+            -parallel-testing-enabled NO 2>&1 | tee test.log | grep -E "QUIRE|Test Case|error:|Executed|\*\*"
+
+      - name: Collect pictures
+        if: always()
+        run: xcrun xcresulttool export attachments --path result.xcresult --output-path pictures || true
+
+      - name: Keep what it saw
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: saw-${{ matrix.part }}
+          path: |
+            test.log
+            pictures
+            stuck
+          if-no-files-found: ignore
+          retention-days: 7
