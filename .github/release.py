@@ -23,6 +23,14 @@ ITEM = re.compile(r"([-*]|\d+[.)])\s")
 MENTION = re.compile(r"(?<![\w@])@(\w+)")
 
 
+# Commits that change nothing in the app, by how their subjects begin: they stay in the history, but
+# someone installing a release has no use for them.
+UNSEEN = re.compile(r"(tests|decisions|ci):", re.IGNORECASE)
+
+# Asks GitHub not to build a commit, and says nothing to a reader.
+SKIP = re.compile(r"\s*\[(skip ci|ci skip)\]", re.IGNORECASE)
+
+
 def version(ipa):
     """Reads the version from the IPA being published, so a release can't be named for another."""
     with zipfile.ZipFile(ipa) as archive:
@@ -103,7 +111,8 @@ def literal(line):
 
 
 def notes(commits):
-    """One section per commit, oldest first: its subject as a heading, then its message."""
+    """One section per commit that changes the app, oldest first: its subject as a heading, then its
+    message."""
     log = subprocess.run(
         ["git", "log", "--reverse", "--format=%x1e%s%n%n%b", commits],
         capture_output=True,
@@ -113,7 +122,9 @@ def notes(commits):
     sections = []
     for record in log.split("\x1e")[1:]:
         subject, _, body = record.partition("\n")
-        sections.append("### " + literal(subject.strip()))
+        if UNSEEN.match(subject):
+            continue
+        sections.append("### " + literal(SKIP.sub("", subject).strip()))
         sections += ["\n".join(literal(line) for line in block) for block in blocks(body)]
     return "\n\n".join(sections)
 
