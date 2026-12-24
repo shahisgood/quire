@@ -253,6 +253,7 @@ enum TestRig {
     /// gesture recognizer that isn't at rest, and who has the keyboard.
     private static func dump() -> String {
         var out = ""
+        if UIApplication.shared.value(forKey: "ignoringInteractionEvents") as? Bool == true { out += "TOUCHES IGNORED by the whole app\n" }
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         for w in windows {
             out += "WINDOW \(type(of: w)) key=\(w.isKeyWindow) hidden=\(w.isHidden) level=\(w.windowLevel.rawValue) enabled=\(w.isUserInteractionEnabled) \(w.frame)\n"

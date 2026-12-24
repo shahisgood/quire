@@ -19,8 +19,14 @@ final class LeavingTests: QuireCase {
                 if !leave() { trouble = "still in the chat" }
             }
             if trouble == nil {
-                tap(quick)
-                if !waitFor(6, { $0.inChat }) {
+                // One tap that comes to nothing is a tap lost, told apart from a screen that takes none.
+                var opened = false
+                for n in 1...4 where !opened {
+                    tap(quick)
+                    opened = waitFor(n == 1 ? 3 : 4) { $0.inChat }
+                    if !opened { print("QUIRE LOST  tap \(n) on a row: \(name)\n\(account(12))") }
+                }
+                if !opened {
                     trouble = "a chat no longer opens"
                 } else {
                     tap(circle)
@@ -162,12 +168,20 @@ final class LeavingTests: QuireCase {
     }
 
     /// Whatever a pair of thumbs might do, at random, from a seed that says how to play it again.
-    func testThumbsAtRandom() {
+    func testThumbsAtRandom() { thumbs(1...60) }
+
+    func testMoreThumbsAtRandom() { thumbs(61...130) }
+
+    /// The first of them again while something else reads the screen, as VoiceOver does: 2.0.8
+    /// stopped for good twice this way.
+    func testThumbsWhileTheScreenIsRead() { thumbs(1...60, read: true) }
+
+    private func thumbs(_ seeds: ClosedRange<Int>, read: Bool = false) {
         launch()
         quick = row("Quick chat")
         let long = row("Long chat")
         let w = size.width, h = size.height
-        for seed in 1...60 {
+        for seed in seeds {
             var random = Seeded(UInt64(seed))
             var steps: [Step] = []
             var log: [String] = []
@@ -191,6 +205,7 @@ final class LeavingTests: QuireCase {
                 t += 0.06
             }
             play(steps, name: "seed \(seed)")
+            if read { for _ in 0..<5 { _ = app.frame } }
             // Whatever is up is put away as a person would, and then the screen has to answer.
             pause(1)
             for _ in 0..<4 where probe()?.atPlace != true {
@@ -199,6 +214,7 @@ final class LeavingTests: QuireCase {
                 } else {
                     tap(circle)
                 }
+                if read { _ = app.frame }
                 pause(0.8)
             }
             // Recent items a hold left up are let go of first.

@@ -73,6 +73,9 @@ jobs:
           - part: leaving-at-random
             phone: iPhone 11
             only: -only-testing:QuireUITests/LeavingTests/testTouchesWhileLeaving -only-testing:QuireUITests/LeavingTests/testLeavingWithTheKeyboard -only-testing:QuireUITests/LeavingTests/testThumbsAtRandom
+          - part: leaving-more
+            phone: iPhone 11
+            only: -only-testing:QuireUITests/LeavingTests/testMoreThumbsAtRandom -only-testing:QuireUITests/LeavingTests/testThumbsWhileTheScreenIsRead
           - part: logic-box-and-selection
             phone: iPhone 11
             only: -only-testing:QuireTests -only-testing:QuireUITests/BoxTests -only-testing:QuireUITests/SelectionTests
